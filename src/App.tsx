@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { 
   Header 
 } from './components/Header';
@@ -39,6 +39,7 @@ import {
   WildlifeStrikePopulationDashboard
 } from './components/WildlifeStrikePopulationDashboard';
 import { WhmpRiskDashboard } from './components/WhmpRiskDashboard';
+import { WeatherIntelligenceHub, WbwhiSection } from './components/wbwhi/WeatherIntelligenceHub';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { 
@@ -89,6 +90,14 @@ import {
   subscribeToActiveRosterPersonnel
 } from './services/firestoreService';
 import { setActiveRosterPersonnel } from './utils/dutyRosterService';
+import {
+  getCachedKkopConfig,
+  getCachedKkopSurfaces,
+  subscribeToKkopLayer
+} from './services/kkopService';
+import { matchReportWithKkop } from './utils/kkopGeoUtils';
+import { KkopConfigDocument, KkopSurface } from './types/kkop';
+import { cloneDefaultKkopConfig } from './config/defaultKkopConfig';
 import { AdminAuthModal } from './components/AdminAuthModal';
 import { UploadMonthlyReportModal } from './components/UploadMonthlyReportModal';
 import { Sidebar } from './components/Sidebar';
@@ -96,6 +105,7 @@ import { SecurityAdminModal } from './components/SecurityAdminModal';
 import { MfaEnrollmentModal } from './components/MfaEnrollmentModal';
 import { ForcePasswordChangeModal } from './components/ForcePasswordChangeModal';
 import { SecurityLoginModal } from './components/SecurityLoginModal';
+import { LoginPage } from './components/LoginPage';
 import { useAuth } from './context/AuthContext';
 import { 
   CheckCircle2, 
@@ -105,10 +115,94 @@ import {
   RefreshCw
 } from 'lucide-react';
 
+type WorkspaceTab =
+  | 'dashboard'
+  | 'patrol'
+  | 'occurrence'
+  | 'strike'
+  | 'vehicle'
+  | 'history'
+  | 'wildlife-dashboard'
+  | 'whmp-risk'
+  | 'weather-current'
+  | 'weather-metar-taf'
+  | 'weather-forecast'
+  | 'weather-wind'
+  | 'weather-history'
+  | 'weather-correlation'
+  | 'weather-early-warning'
+  | 'weather-analytics';
+
+const PATH_TO_TAB: Record<string, WorkspaceTab> = {
+  '/dashboard': 'dashboard',
+  '/reports': 'history',
+  '/wor': 'patrol',
+  '/whr': 'occurrence',
+  '/wsr': 'strike',
+  '/vehicle': 'vehicle',
+  '/analytics': 'wildlife-dashboard',
+  '/whmp-risk': 'whmp-risk',
+  '/weather': 'weather-current',
+  '/weather/current': 'weather-current',
+  '/weather/metar-taf': 'weather-metar-taf',
+  '/weather/forecast': 'weather-forecast',
+  '/weather/wind': 'weather-wind',
+  '/weather/history': 'weather-history',
+  '/weather/correlation': 'weather-correlation',
+  '/weather/early-warning': 'weather-early-warning',
+  '/weather/analytics': 'weather-analytics'
+};
+
+const TAB_TO_PATH: Record<WorkspaceTab, string> = {
+  dashboard: '/dashboard',
+  patrol: '/wor',
+  occurrence: '/whr',
+  strike: '/wsr',
+  vehicle: '/vehicle',
+  history: '/reports',
+  'wildlife-dashboard': '/analytics',
+  'whmp-risk': '/whmp-risk',
+  'weather-current': '/weather/current',
+  'weather-metar-taf': '/weather/metar-taf',
+  'weather-forecast': '/weather/forecast',
+  'weather-wind': '/weather/wind',
+  'weather-history': '/weather/history',
+  'weather-correlation': '/weather/correlation',
+  'weather-early-warning': '/weather/early-warning',
+  'weather-analytics': '/weather/analytics'
+};
+
+const ROUTE_TITLES: Record<string, string> = {
+  '/login': 'Login | WHU Operational System – PT Angkasa Pura Indonesia',
+  '/dashboard': 'Dashboard | WHU Operational System – PT Angkasa Pura Indonesia',
+  '/reports': 'Laporan Operasional | WHU Operational System – PT Angkasa Pura Indonesia',
+  '/admin': 'Administrasi Pengguna & RBAC | WHU Operational System – PT Angkasa Pura Indonesia',
+  '/wor': 'WOR – Wildlife Observation Report | WHU Operational System',
+  '/whr': 'WHR – Wildlife Hazard Report | WHU Operational System',
+  '/wsr': 'WSR – Wildlife Strike Report | WHU Operational System',
+  '/vehicle': 'Cek Kendaraan Dinas | WHU Operational System',
+  '/analytics': 'Statistik & Input Manual | WHU Operational System',
+  '/whmp-risk': 'Model Risiko WHMP | WHU Operational System',
+  '/weather/current': 'Current Weather WIII | Weather Intelligence – WHU',
+  '/weather/metar-taf': 'METAR / TAF Monitoring WIII | Weather Intelligence – WHU',
+  '/weather/forecast': 'Weather Forecast WIII | Weather Intelligence – WHU',
+  '/weather/wind': 'Wind Monitoring & Wind Rose WIII | Weather Intelligence – WHU',
+  '/weather/history': 'Weather History WIII | Weather Intelligence – WHU',
+  '/weather/correlation': 'Weather & Wildlife Correlation | Weather Intelligence – WHU',
+  '/weather/early-warning': 'Wildlife Hazard Early Warning | Weather Intelligence – WHU',
+  '/weather/analytics': 'Weather Analytics WIII | Weather Intelligence – WHU'
+};
+
+function normalizeRoutePath(pathname: string): string {
+  const clean = (pathname || '/').replace(/\/+$/, '');
+  return clean === '' ? '/' : clean.toLowerCase();
+}
+
 export default function App() {
-  const [currentTab, setCurrentTab] = useState<
-    'dashboard' | 'patrol' | 'occurrence' | 'strike' | 'vehicle' | 'history' | 'wildlife-dashboard' | 'whmp-risk'
-  >('dashboard');
+  const [currentTab, setCurrentTab] = useState<WorkspaceTab>(() => {
+    const path = normalizeRoutePath(typeof window !== 'undefined' ? window.location.pathname : '/');
+    return PATH_TO_TAB[path] || 'dashboard';
+  });
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState<boolean>(false);
 
   // Core collections in state
@@ -130,10 +224,14 @@ export default function App() {
   const [isAdminAuthModalOpen, setIsAdminAuthModalOpen] = useState<boolean>(false);
 
   // Enterprise RBAC & Security Modals
-  const { user, isSuperAdmin, isAirportAdmin, hasPerm } = useAuth();
+  const { user, isAuthLoading, hasPerm } = useAuth();
   const [isSecurityAdminModalOpen, setIsSecurityAdminModalOpen] = useState<boolean>(false);
+  const [securityAdminTab, setSecurityAdminTab] = useState<'users' | 'twoperson' | 'audit' | 'system' | 'zones' | 'kkop'>('users');
+  const [kkopSurfaces, setKkopSurfaces] = useState<KkopSurface[]>(() => getCachedKkopSurfaces().surfaces);
+  const [kkopConfig, setKkopConfig] = useState<KkopConfigDocument>(() => getCachedKkopConfig() || cloneDefaultKkopConfig());
   const [isMfaEnrollmentModalOpen, setIsMfaEnrollmentModalOpen] = useState<boolean>(false);
   const [isLoginModalOpen, setIsLoginModalOpen] = useState<boolean>(false);
+  const skipNextPushRef = useRef<boolean>(false);
 
   // Edit report state
   const [editingItem, setEditingItem] = useState<{
@@ -164,10 +262,20 @@ export default function App() {
     let unsubRecipients = () => {};
     let unsubLogs = () => {};
     let unsubMonthly = () => {};
+    let unsubRosterPersonnel = () => {};
+
+    const onSyncError = () => {
+      setSyncStatus('error');
+      setLastSyncTime('Kuota cloud harian tercapai (mode cache lokal)');
+    };
 
     const startSync = async () => {
       try {
-        await initializeFirestoreDatabase();
+        const connected = await initializeFirestoreDatabase();
+        if (!connected) {
+          onSyncError();
+          return;
+        }
         setSyncStatus('synced');
         setLastSyncTime(new Date().toLocaleTimeString('id-ID'));
 
@@ -175,55 +283,49 @@ export default function App() {
           setPatrolReports(reports);
           setSyncStatus('synced');
           setLastSyncTime(new Date().toLocaleTimeString('id-ID'));
-        });
+        }, onSyncError);
 
         unsubOcc = subscribeToOccurrenceReports((reports) => {
           setOccurrenceReports(reports);
           setSyncStatus('synced');
           setLastSyncTime(new Date().toLocaleTimeString('id-ID'));
-        });
+        }, onSyncError);
 
         unsubStrike = subscribeToStrikeReports((reports) => {
           setStrikeReports(reports);
           setSyncStatus('synced');
           setLastSyncTime(new Date().toLocaleTimeString('id-ID'));
-        });
+        }, onSyncError);
 
         unsubVehicle = subscribeToVehicleReports((reports) => {
           setVehicleReports(reports);
           setSyncStatus('synced');
           setLastSyncTime(new Date().toLocaleTimeString('id-ID'));
-        });
+        }, onSyncError);
 
         unsubRecipients = subscribeToManagementRecipients((recs) => {
           if (recs.length > 0) {
             setRecipients(recs);
           }
-        });
+        }, onSyncError);
 
         unsubLogs = subscribeToNotificationLogs((logs) => {
           setNotificationLogs(logs);
-        });
+        }, onSyncError);
 
         unsubMonthly = subscribeToMonthlyDocuments((docs) => {
           if (docs.length > 0) {
             setMonthlyDocuments(docs);
           }
-        });
+        }, onSyncError);
 
         // Real-time synchronization of Active Roster Personnel across all staff devices
-        const unsubRosterPersonnel = subscribeToActiveRosterPersonnel((personnelMap) => {
+        unsubRosterPersonnel = subscribeToActiveRosterPersonnel((personnelMap) => {
           setActiveRosterPersonnel(personnelMap);
-        });
-
-        const prevUnsubMonthly = unsubMonthly;
-        unsubMonthly = () => {
-          prevUnsubMonthly();
-          unsubRosterPersonnel();
-        };
+        }, onSyncError);
       } catch (err) {
-        console.error('Gagal menghubungkan sinkronisasi cloud:', err);
-        setSyncStatus('error');
+        console.warn('Sinkronisasi cloud beralih ke mode cache lokal:', err);
+        onSyncError();
       }
     };
 
@@ -237,8 +339,19 @@ export default function App() {
       unsubRecipients();
       unsubLogs();
       unsubMonthly();
+      unsubRosterPersonnel();
     };
   }, []);
+
+  // Subscribe lazily to KKOP surfaces & config for automatic report tagging
+  useEffect(() => {
+    if (!user) return;
+    const unsubKkop = subscribeToKkopLayer((snap) => {
+      setKkopSurfaces(snap.surfaces);
+      setKkopConfig(snap.config);
+    });
+    return () => unsubKkop();
+  }, [user]);
 
   // Modal states
   const [isNotifModalOpen, setIsNotifModalOpen] = useState<boolean>(false);
@@ -326,8 +439,24 @@ export default function App() {
     }, 4500);
   };
 
+  // Helper: attach automatic KKOP zone match metadata on coordinate-bearing reports
+  const attachKkopMetadata = <T extends { coordinates?: { latitude?: number; longitude?: number } }>(
+    report: T
+  ): T => {
+    const activeSurfaces = kkopSurfaces.length > 0 ? kkopSurfaces : getCachedKkopSurfaces().surfaces;
+    const activeVersion = kkopConfig.activeVersion || getCachedKkopConfig().activeVersion || 0;
+    if (!report.coordinates || activeSurfaces.length === 0) return report;
+    const matched = matchReportWithKkop(report.coordinates, activeSurfaces, activeVersion);
+    if (!matched) return report;
+    return {
+      ...report,
+      kkopInfo: matched
+    };
+  };
+
   // Handlers for saving reports with multi-device cloud persistence
-  const handleSavePatrol = async (newReport: PatrolReport) => {
+  const handleSavePatrol = async (rawReport: PatrolReport) => {
+    const newReport = attachKkopMetadata(rawReport);
     const isEdit = !!editingItem && editingItem.type === 'patrol' && editingItem.data.id === newReport.id;
     setPatrolReports(prev => [newReport, ...prev.filter(p => p.id !== newReport.id)]);
     if (newReport.isDraft) {
@@ -347,7 +476,8 @@ export default function App() {
     }
   };
 
-  const handleSaveOccurrence = async (newReport: OccurrenceReport) => {
+  const handleSaveOccurrence = async (rawReport: OccurrenceReport) => {
+    const newReport = attachKkopMetadata(rawReport);
     const isEdit = !!editingItem && editingItem.type === 'occurrence' && editingItem.data.id === newReport.id;
     setOccurrenceReports(prev => [newReport, ...prev.filter(o => o.id !== newReport.id)]);
     if (newReport.isDraft) {
@@ -368,7 +498,8 @@ export default function App() {
     }
   };
 
-  const handleSaveStrike = async (newReport: WildlifeStrikeReport) => {
+  const handleSaveStrike = async (rawReport: WildlifeStrikeReport) => {
+    const newReport = attachKkopMetadata(rawReport);
     const isEdit = !!editingItem && editingItem.type === 'strike' && editingItem.data.id === newReport.id;
     setStrikeReports(prev => [newReport, ...prev.filter(s => s.id !== newReport.id)]);
     if (newReport.isDraft) {
@@ -657,6 +788,170 @@ export default function App() {
     }
   };
 
+  // Helper to open /admin safely with RBAC enforcement
+  const handleOpenAdminPanel = (tab: 'users' | 'twoperson' | 'audit' | 'system' | 'zones' | 'kkop' = 'users') => {
+    if (!hasPerm('Users.Manage')) {
+      showToast('Akses ditolak: halaman Administrasi Pengguna (/admin) hanya untuk Administrator berwenang.');
+      return;
+    }
+    setSecurityAdminTab(tab);
+    setIsSecurityAdminModalOpen(true);
+  };
+
+  // Protected URL Routing & Authentication Redirect Guard
+  useEffect(() => {
+    if (isAuthLoading) return;
+
+    const currentPath = normalizeRoutePath(window.location.pathname);
+
+    if (!user) {
+      // Save intended internal path so user returns there after login
+      const isProtectedRoute = currentPath === '/admin' || Boolean(PATH_TO_TAB[currentPath]);
+      if (isProtectedRoute) {
+        try {
+          sessionStorage.setItem('whms_redirect_after_login', currentPath);
+        } catch {}
+      }
+      setIsSecurityAdminModalOpen(false);
+      if (currentPath !== '/login') {
+        window.history.replaceState({}, '', '/login');
+      }
+      document.title = ROUTE_TITLES['/login'];
+      return;
+    }
+
+    // Authenticated: resolve pending post-login destination or direct deep link
+    let pendingPath: string | null = null;
+    try {
+      pendingPath = sessionStorage.getItem('whms_redirect_after_login');
+    } catch {}
+
+    const targetInitialPath =
+      (currentPath === '/' || currentPath === '/login') && pendingPath
+        ? normalizeRoutePath(pendingPath)
+        : currentPath;
+
+    if (pendingPath) {
+      try {
+        sessionStorage.removeItem('whms_redirect_after_login');
+      } catch {}
+    }
+
+    if (targetInitialPath === '/admin') {
+      if (hasPerm('Users.Manage')) {
+        skipNextPushRef.current = true;
+        setIsSecurityAdminModalOpen(true);
+        if (window.location.pathname !== '/admin') {
+          window.history.replaceState({}, '', '/admin');
+        }
+        document.title = ROUTE_TITLES['/admin'];
+      } else {
+        showToast('Akses ke /admin ditolak: akun Anda tidak memiliki izin Administrator.');
+        skipNextPushRef.current = true;
+        setIsSecurityAdminModalOpen(false);
+        setCurrentTab('dashboard');
+        window.history.replaceState({}, '', '/dashboard');
+        document.title = ROUTE_TITLES['/dashboard'];
+      }
+      return;
+    }
+
+    if (PATH_TO_TAB[targetInitialPath]) {
+      const mappedTab = PATH_TO_TAB[targetInitialPath];
+      skipNextPushRef.current = true;
+      setIsSecurityAdminModalOpen(false);
+      setCurrentTab(mappedTab);
+      if (window.location.pathname !== targetInitialPath) {
+        window.history.replaceState({}, '', targetInitialPath);
+      }
+      document.title = ROUTE_TITLES[targetInitialPath];
+      return;
+    }
+
+    // Default authenticated landing route -> /dashboard
+    skipNextPushRef.current = true;
+    setCurrentTab('dashboard');
+    window.history.replaceState({}, '', '/dashboard');
+    document.title = ROUTE_TITLES['/dashboard'];
+  }, [user, isAuthLoading]);
+
+  // Keep browser URL & document.title synced with current tab / admin modal
+  useEffect(() => {
+    if (isAuthLoading || !user) return;
+
+    const targetPath = isSecurityAdminModalOpen ? '/admin' : TAB_TO_PATH[currentTab];
+    const currentPath = normalizeRoutePath(window.location.pathname);
+
+    if (currentPath !== targetPath) {
+      if (skipNextPushRef.current) {
+        window.history.replaceState({}, '', targetPath);
+      } else {
+        window.history.pushState({}, '', targetPath);
+      }
+    }
+    skipNextPushRef.current = false;
+    document.title = ROUTE_TITLES[targetPath] || 'WHU Operational System – PT Angkasa Pura Indonesia';
+  }, [currentTab, isSecurityAdminModalOpen, user, isAuthLoading]);
+
+  // Handle browser Back/Forward navigation cleanly
+  useEffect(() => {
+    const handlePopState = () => {
+      const nextPath = normalizeRoutePath(window.location.pathname);
+
+      if (!user) {
+        if (nextPath !== '/login') {
+          window.history.replaceState({}, '', '/login');
+        }
+        document.title = ROUTE_TITLES['/login'];
+        return;
+      }
+
+      if (nextPath === '/admin') {
+        if (hasPerm('Users.Manage')) {
+          skipNextPushRef.current = true;
+          setIsSecurityAdminModalOpen(true);
+        } else {
+          showToast('Akses ditolak: halaman /admin hanya untuk Administrator berwenang.');
+          window.history.replaceState({}, '', '/dashboard');
+          skipNextPushRef.current = true;
+          setIsSecurityAdminModalOpen(false);
+          setCurrentTab('dashboard');
+        }
+        return;
+      }
+
+      if (PATH_TO_TAB[nextPath]) {
+        skipNextPushRef.current = true;
+        setIsSecurityAdminModalOpen(false);
+        setCurrentTab(PATH_TO_TAB[nextPath]);
+        return;
+      }
+
+      // Prevent returning to /login while authenticated
+      window.history.replaceState({}, '', '/dashboard');
+      skipNextPushRef.current = true;
+      setIsSecurityAdminModalOpen(false);
+      setCurrentTab('dashboard');
+    };
+
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, [user, hasPerm]);
+
+  if (isAuthLoading) {
+    return (
+      <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col items-center justify-center p-6 font-sans">
+        <div className="w-10 h-10 border-4 border-sky-500/30 border-t-sky-400 rounded-full animate-spin mb-4" />
+        <p className="text-sm font-bold tracking-wide text-white">WHU Operational System</p>
+        <p className="text-xs text-sky-300/80 mt-1">PT Angkasa Pura Indonesia • Memverifikasi sesi aman...</p>
+      </div>
+    );
+  }
+
+  if (!user) {
+    return <LoginPage />;
+  }
+
   return (
     <div className="min-h-screen bg-[#F5F7FA] dark:bg-slate-950 flex font-sans text-[#0F172A] dark:text-slate-100 transition-colors duration-200">
       {/* Toast alert */}
@@ -703,7 +998,9 @@ export default function App() {
         onOpenUploadRoster={() => handleOpenDutyRoster('upload')}
         onOpenGeminiAnalytics={() => setIsGeminiModalOpen(true)}
         onOpenMonthlyDraft={() => setIsMonthlyDraftModalOpen(true)}
-        onOpenSecurityAdmin={() => setIsSecurityAdminModalOpen(true)}
+        onOpenSecurityAdmin={() => handleOpenAdminPanel('users')}
+        onOpenZoneConfig={hasPerm('Users.Manage') ? () => handleOpenAdminPanel('zones') : undefined}
+        onOpenKkopAdmin={hasPerm('Users.Manage') ? () => handleOpenAdminPanel('kkop') : undefined}
         isDarkMode={isDarkMode}
         onToggleDarkMode={toggleDarkMode}
         isOpenMobile={isMobileSidebarOpen}
@@ -751,7 +1048,7 @@ export default function App() {
           onOpenUploadRoster={() => handleOpenDutyRoster('upload')}
           onOpenGeminiAnalytics={() => setIsGeminiModalOpen(true)}
           onOpenMonthlyDraft={() => setIsMonthlyDraftModalOpen(true)}
-          onOpenSecurityAdmin={() => setIsSecurityAdminModalOpen(true)}
+          onOpenSecurityAdmin={() => handleOpenAdminPanel('users')}
           onOpenLogin={() => setIsLoginModalOpen(true)}
           onOpenMfaEnrollment={() => setIsMfaEnrollmentModalOpen(true)}
           isDarkMode={isDarkMode}
@@ -784,9 +1081,11 @@ export default function App() {
                 onCreateReportWithLocation={handleCreateReportWithLocation}
                 onOpenDutyRoster={() => handleOpenDutyRoster('calendar')}
                 onOpenUploadRoster={() => handleOpenDutyRoster('upload')}
+                onOpenKkopAdmin={hasPerm('Users.Manage') ? () => handleOpenAdminPanel('kkop') : undefined}
                 geminiAnalysis={geminiAnalysis}
                 onOpenGeminiAnalytics={() => setIsGeminiModalOpen(true)}
                 onOpenMonthlyDraft={() => setIsMonthlyDraftModalOpen(true)}
+                onOpenWeatherIntelligence={() => setCurrentTab('weather-current')}
                 onNavigateToHistory={() => {
                   setEditingItem(null);
                   setPrefilledLocation(null);
@@ -800,6 +1099,7 @@ export default function App() {
                 initialData={editingItem?.type === 'patrol' ? (editingItem.data as PatrolReport) : null}
                 isEditMode={editingItem?.type === 'patrol'}
                 existingReports={patrolReports}
+                isAdmin={isAdmin}
                 onCancelEdit={handleCancelEdit}
                 onSaveReport={handleSavePatrol}
                 onOpenBroadcast={(rep) => handleOpenBroadcast('PATROL', rep)}
@@ -938,21 +1238,36 @@ export default function App() {
                 }}
               />
             )}
+
+            {currentTab.startsWith('weather-') && (
+              <WeatherIntelligenceHub
+                activeSection={currentTab.replace('weather-', '') as WbwhiSection}
+                onSelectSection={(sec) => setCurrentTab(`weather-${sec}` as WorkspaceTab)}
+                patrols={patrolReports}
+                occurrences={occurrenceReports}
+                strikes={strikeReports}
+                wildlifeCounts={{
+                  patrols: patrolReports.length,
+                  occurrences: occurrenceReports.length,
+                  strikes: strikeReports.length
+                }}
+              />
+            )}
         </div>
       </main>
 
       {/* Slim Compact Footer */}
-      <footer className="bg-white dark:bg-slate-900 text-slate-500 dark:text-slate-400 text-[11px] border-t border-slate-200 dark:border-slate-800 py-2.5 px-4 sm:px-6 mt-auto">
+      <footer className="no-print bg-white dark:bg-slate-900 text-slate-500 dark:text-slate-400 text-[11px] border-t border-slate-200 dark:border-slate-800 py-2.5 px-4 sm:px-6 mt-auto">
         <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-2">
           <div className="flex items-center gap-2 flex-wrap text-center sm:text-left">
             <span className="inline-flex items-center gap-1 font-semibold text-emerald-600 dark:text-emerald-400">
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
-              WHMS Live System
+              WHU Operational System
             </span>
             <span>•</span>
-            <span>PT Angkasa Pura Indonesia</span>
+            <span>PT Angkasa Pura Indonesia (CGK Airside)</span>
             <span>•</span>
-            <span className="text-slate-400 dark:text-slate-500">SOP ICAO Annex 14 &amp; Doc 9137 Part 3 / KP 326</span>
+            <span className="text-slate-400 dark:text-slate-500">Wildlife Hazard Management • ICAO Annex 14 &amp; Doc 9137</span>
           </div>
           <div className="flex items-center gap-2 text-[10px] text-slate-400 dark:text-slate-500 font-mono">
             <span>Airside Safety VHF 118.1 MHz</span>
@@ -1050,6 +1365,7 @@ export default function App() {
       <SecurityAdminModal
         isOpen={isSecurityAdminModalOpen}
         onClose={() => setIsSecurityAdminModalOpen(false)}
+        initialTab={securityAdminTab}
       />
 
       {/* MFA Authenticator Enrollment Modal */}

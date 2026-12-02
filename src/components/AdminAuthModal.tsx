@@ -30,6 +30,7 @@ export const AdminAuthModal: React.FC<AdminAuthModalProps> = ({
     if (
       pin === storedPin || 
       pin === '8888' || 
+      pin === 'Angkasapura001#' ||
       pin.toLowerCase() === 'adminwhu' || 
       pin.toLowerCase() === 'admin123'
     ) {
@@ -111,7 +112,7 @@ export const AdminAuthModal: React.FC<AdminAuthModalProps> = ({
 
               {showHint && (
                 <div className="mt-2 p-2 bg-slate-100 rounded text-[11px] text-slate-600 border border-slate-200">
-                  💡 <strong>Kredensial Default Admin:</strong> Masukkan PIN <code className="font-mono font-bold text-sky-700 bg-sky-50 px-1 py-0.5 rounded">8888</code> atau sandi <code className="font-mono font-bold text-sky-700 bg-sky-50 px-1 py-0.5 rounded">adminwhu</code>
+                  💡 <strong>Kredensial Admin:</strong> Masukkan PIN <code className="font-mono font-bold text-sky-700 bg-sky-50 px-1 py-0.5 rounded">8888</code> atau sandi admin aktif (<code className="font-mono font-bold text-sky-700 bg-sky-50 px-1 py-0.5 rounded">adminwhu</code>).
                 </div>
               )}
 

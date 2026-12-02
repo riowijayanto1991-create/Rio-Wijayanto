@@ -8,6 +8,64 @@ export type StrikeDamage = 'Tidak ada' | 'Ada' | 'Belum diketahui';
 export type StrikeStatus = 'Initial Report' | 'Preliminary Report' | 'Final Report';
 export type SourceInfo = 'ATC' | 'Pilot/Crew' | 'AMC' | 'WHU' | 'Lainnya';
 
+import type {
+  ZoneConfigItem,
+  ZoneConfigDocument,
+  ZoneSubArea,
+  ZoneStatus,
+  ObservationBehavior,
+  PatrolZoneEntry,
+  PatrolZoneFinding,
+  ZoneComputedSummary,
+  SpeciesCrossZoneRecap
+} from './zoneConfig';
+
+export type {
+  ZoneConfigItem,
+  ZoneConfigDocument,
+  ZoneSubArea,
+  ZoneStatus,
+  ObservationBehavior,
+  PatrolZoneEntry,
+  PatrolZoneFinding,
+  ZoneComputedSummary,
+  SpeciesCrossZoneRecap
+};
+
+import type {
+  KkopRunwayCode,
+  KkopHeightDatum,
+  KkopHatchPatternType,
+  KkopObjectType,
+  KkopScreeningStatus,
+  KkopSurfaceTypeConfig,
+  KkopHeightLimit,
+  KkopDocumentSource,
+  KkopSurface,
+  KkopConfigDocument,
+  KkopVersionRecord,
+  KkopPointCheckInput,
+  KkopPointCheckResult,
+  ReportKkopMatch
+} from './kkop';
+
+export type {
+  KkopRunwayCode,
+  KkopHeightDatum,
+  KkopHatchPatternType,
+  KkopObjectType,
+  KkopScreeningStatus,
+  KkopSurfaceTypeConfig,
+  KkopHeightLimit,
+  KkopDocumentSource,
+  KkopSurface,
+  KkopConfigDocument,
+  KkopVersionRecord,
+  KkopPointCheckInput,
+  KkopPointCheckResult,
+  ReportKkopMatch
+};
+
 export interface SpeciesObservation {
   id: string;
   spesies: string;
@@ -19,6 +77,10 @@ export interface SelectiveLethalItem {
   id: string;
   spesies: string;
   jumlah: number;
+  zoneId?: number;
+  zoneNama?: string;
+  subAreaId?: string;
+  subAreaNama?: string;
 }
 
 export interface OfficerDigitalSignature {
@@ -58,6 +120,7 @@ export interface PatrolReport {
 
   // II. RUTE PATROLI
   rutePatroli: string;
+  ruteZonaIds?: number[]; // Zona 1..6 yang dicakup rute patroli
   gridLocation?: string; // e.g. "F8 - RWY 1 Infield", "C5 - RWY 2"
   whmpZoneId?: string;   // e.g. "zone-1"
   whmpZoneName?: string; // e.g. "Zona 1: Runway Strips & RESA"
@@ -73,8 +136,13 @@ export interface PatrolReport {
     verifiedAt?: string;
     confirmedOutsideReason?: string;
   };
+  kkopInfo?: ReportKkopMatch;
 
-  // III. TEMUAN SATWA LIAR
+  // III. TEMUAN SATWA LIAR (Berbasis Zona 1-6 & Sub-Area + kompatibilitas data lama)
+  zoneConfigVersion?: number;
+  zoneConfigSnapshot?: ZoneConfigItem[];
+  zoneEntries?: PatrolZoneEntry[];
+  zoneFindings?: PatrolZoneFinding[];
   temuanSatwa: SpeciesObservation[];
   totalPopulasiTeramati: number;
 
@@ -137,6 +205,7 @@ export interface OccurrenceReport {
     longitude: number;
     distanceFromArpKm?: number;
   };
+  kkopInfo?: ReportKkopMatch;
 
   // II. KRONOLOGI KEJADIAN
   kronologi: string;
@@ -209,6 +278,7 @@ export interface WildlifeStrikeReport {
     longitude: number;
     distanceFromArpKm?: number;
   };
+  kkopInfo?: ReportKkopMatch;
   sumberInformasi: SourceInfo;
   sumberInformasiLainnya?: string;
 

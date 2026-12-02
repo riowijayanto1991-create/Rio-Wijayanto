@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { 
   FileText, 
   Plus, 
@@ -20,15 +20,31 @@ import {
   Users,
   Sun,
   Moon,
-  Bookmark
+  Bookmark,
+  Slash
 } from 'lucide-react';
 import { getActiveDutyInfo } from '../utils/dutyRosterService';
 import { PatrolReport, Pleton, Dinas, Cuaca, SpeciesObservation, SelectiveLethalItem } from '../types';
+import { ZoneConfigDocument, PatrolZoneEntry, PatrolZoneFinding } from '../types/zoneConfig';
 import { exportPatrolPDF } from '../utils/pdfExport';
 import { exportSinglePatrolToExcel } from '../utils/excelExport';
 import { CoordinateChecker } from './CoordinateChecker';
 import { DateTimeCalendarPicker } from './DateTimeCalendarPicker';
 import { DocumentationUpload } from './DocumentationUpload';
+import { PatrolZoneObservationSection } from './PatrolZoneObservationSection';
+import { ZoneConfigAdminPanel } from './ZoneConfigAdminPanel';
+import { useAuth } from '../context/AuthContext';
+import { getLocalZoneConfig, subscribeToZoneConfig } from '../services/firestoreService';
+import {
+  initializeZoneEntries,
+  normalizeEntriesWithFindings,
+  syncLegacyTemuanSatwaFromZones,
+  validatePatrolZonesForFinalization,
+  getSortedActiveZones,
+  deriveZoneStatus,
+  isLegacyPatrolReport,
+  ZoneValidationError
+} from '../utils/patrolZoneCalculator';
 import { 
   DEFAULT_AIRPORT_ARP, 
   evaluatePatrolCoordinates, 
@@ -46,6 +62,7 @@ interface PatrolFormProps {
   onCancelEdit?: () => void;
   onOpenDutyRoster?: () => void;
   existingReports?: PatrolReport[];
+  isAdmin?: boolean;
 }
 
 export const PatrolForm: React.FC<PatrolFormProps> = ({
@@ -56,7 +73,8 @@ export const PatrolForm: React.FC<PatrolFormProps> = ({
   isEditMode = false,
   onCancelEdit,
   onOpenDutyRoster,
-  existingReports = []
+  existingReports = [],
+  isAdmin = false
 }) => {
   const [createdAt] = useState<string>(() => initialData?.createdAt || new Date().toISOString());
   const [reportNumber, setReportNumber] = useState<string>(() => {
@@ -104,8 +122,33 @@ export const PatrolForm: React.FC<PatrolFormProps> = ({
     setPodList(calculatedRoster.podFormattedList);
   };
 
+  const { currentUser, isSuperAdmin, isAirportAdmin, hasPerm } = useAuth();
+  const canManageZoneConfig = isSuperAdmin || isAirportAdmin || hasPerm('Users.Manage') || isAdmin;
+
+  // Zone Configuration (from zone_config Firestore collection + localStorage cache)
+  const [zoneConfig, setZoneConfig] = useState<ZoneConfigDocument>(() => getLocalZoneConfig());
+  const [isZoneConfigModalOpen, setIsZoneConfigModalOpen] = useState<boolean>(false);
+
+  useEffect(() => {
+    const unsub = subscribeToZoneConfig((cfg) => setZoneConfig(cfg));
+    return () => unsub();
+  }, []);
+
+  const effectiveZones = useMemo(() => {
+    if (initialData?.zoneConfigSnapshot && initialData.zoneConfigSnapshot.length > 0) {
+      return initialData.zoneConfigSnapshot;
+    }
+    return zoneConfig.zones;
+  }, [initialData, zoneConfig.zones]);
+
+  const activeZones = useMemo(() => getSortedActiveZones(effectiveZones), [effectiveZones]);
+
   // II. Rute Patroli
   const [rutePatroli, setRutePatroli] = useState<string>(initialData?.rutePatroli || '');
+  const [ruteZonaIds, setRuteZonaIds] = useState<number[]>(
+    initialData?.ruteZonaIds || [1, 2, 3, 4, 5, 6]
+  );
+  const [routeMarkNotice, setRouteMarkNotice] = useState<string | null>(null);
   const [gridLocation, setGridLocation] = useState<string>(initialData?.gridLocation || '');
   const [whmpZoneId, setWhmpZoneId] = useState<string>(initialData?.whmpZoneId || 'zone-1');
 
@@ -134,8 +177,21 @@ export const PatrolForm: React.FC<PatrolFormProps> = ({
     );
   }, [patrolLatitude, patrolLongitude, operationalRadiusKm]);
 
-  // III. Temuan Satwa Liar
+  // III. Temuan Satwa Liar (Berbasis Zona 1-6 & Sub-Area)
+  const [zoneEntries, setZoneEntries] = useState<PatrolZoneEntry[]>(() =>
+    initializeZoneEntries(effectiveZones, initialData?.zoneEntries)
+  );
+  const [zoneFindings, setZoneFindings] = useState<PatrolZoneFinding[]>(
+    initialData?.zoneFindings || []
+  );
   const [temuanSatwa, setTemuanSatwa] = useState<SpeciesObservation[]>(initialData?.temuanSatwa || []);
+  const [zoneValidationErrors, setZoneValidationErrors] = useState<ZoneValidationError[]>([]);
+  const sectionIIIRef = useRef<HTMLDivElement | null>(null);
+
+  // Keep zoneEntries synced if zoneConfig loads more zones cleanly
+  useEffect(() => {
+    setZoneEntries((prev) => normalizeEntriesWithFindings(effectiveZones, prev, zoneFindings));
+  }, [effectiveZones, zoneFindings]);
 
   // IV. Monitoring Habitat dan Vegetasi
   const [kondisiVegetasi, setKondisiVegetasi] = useState<string>(initialData?.kondisiVegetasi || '');
@@ -190,6 +246,19 @@ export const PatrolForm: React.FC<PatrolFormProps> = ({
         setOperationalRadiusKm(initialData.coordinates.maxRadiusAllowedKm || 8.0);
         setConfirmedOutsideReason(initialData.coordinates.confirmedOutsideReason || '');
       }
+      if (initialData.ruteZonaIds) {
+        setRuteZonaIds(initialData.ruteZonaIds);
+      }
+      if (initialData.zoneEntries) {
+        setZoneEntries(initializeZoneEntries(effectiveZones, initialData.zoneEntries));
+      } else {
+        setZoneEntries(initializeZoneEntries(effectiveZones));
+      }
+      if (initialData.zoneFindings) {
+        setZoneFindings(initialData.zoneFindings);
+      } else {
+        setZoneFindings([]);
+      }
       if (initialData.temuanSatwa) {
         setTemuanSatwa(initialData.temuanSatwa);
       }
@@ -219,32 +288,95 @@ export const PatrolForm: React.FC<PatrolFormProps> = ({
     }
   }, [initialData]);
 
-  // Calculations
-  const totalPopulasi = temuanSatwa.reduce((acc, curr) => acc + (Number(curr.jumlah) || 0), 0);
+  // Derived Calculations (Always computed from data)
+  const isEditingLegacyWithoutZoneData = Boolean(initialData && isLegacyPatrolReport(initialData) && zoneEntries.every(e => e.status === 'belum') && zoneFindings.length === 0);
+
+  const syncedSpeciesSummary = useMemo(() => {
+    if (isEditingLegacyWithoutZoneData && temuanSatwa.length > 0) {
+      return {
+        temuanSatwa,
+        totalPopulasiTeramati: temuanSatwa.reduce((acc, curr) => acc + (Number(curr.jumlah) || 0), 0)
+      };
+    }
+    return syncLegacyTemuanSatwaFromZones(effectiveZones, zoneFindings);
+  }, [isEditingLegacyWithoutZoneData, temuanSatwa, effectiveZones, zoneFindings]);
+
   const totalLethal = lethalItems.reduce((acc, curr) => acc + (Number(curr.jumlah) || 0), 0);
-
-  // Handlers for Satwa Liar
-  const handleAddSatwa = () => {
-    setTemuanSatwa([...temuanSatwa, { id: String(Date.now()), spesies: '', jumlah: 1, keterangan: '' }]);
-  };
-
-  const handleUpdateSatwa = (index: number, field: keyof SpeciesObservation, value: any) => {
-    const updated = [...temuanSatwa];
-    updated[index] = { ...updated[index], [field]: value };
-    setTemuanSatwa(updated);
-  };
-
-  const handleRemoveSatwa = (index: number) => {
-    setTemuanSatwa(temuanSatwa.filter((_, i) => i !== index));
-  };
 
   // Handlers for Lethal
   const handleAddLethal = () => {
-    setLethalItems([...lethalItems, { id: String(Date.now()), spesies: '', jumlah: 1 }]);
+    setLethalItems([
+      ...lethalItems,
+      {
+        id: String(Date.now()),
+        spesies: '',
+        jumlah: 1,
+        zoneId: activeZones[0]?.id || 1,
+        zoneNama: activeZones[0]?.nama || 'Zona 1'
+      }
+    ]);
   };
 
   const handleRemoveLethal = (index: number) => {
     setLethalItems(lethalItems.filter((_, i) => i !== index));
+  };
+
+  const handleMarkUncoveredZonesNotObserved = () => {
+    const uncoveredIds = activeZones
+      .filter((z) => !ruteZonaIds.includes(z.id))
+      .map((z) => z.id);
+
+    if (uncoveredIds.length === 0) {
+      setRouteMarkNotice('Seluruh zona aktif masuk dalam rute patroli (tidak ada zona di luar rute).');
+      return;
+    }
+
+    let skippedCount = 0;
+    const nextEntries = zoneEntries.map((entry) => {
+      if (!uncoveredIds.includes(entry.zoneId)) return entry;
+      const zoneFindingsList = zoneFindings.filter((f) => f.zoneId === entry.zoneId);
+      const currentStatus = deriveZoneStatus(entry, zoneFindingsList);
+      if (currentStatus === 'ada_temuan') {
+        skippedCount++;
+        return entry;
+      }
+      return {
+        ...entry,
+        status: 'tidak_diamati' as const,
+        alasan: 'Di luar rute'
+      };
+    });
+
+    onChangeEntriesSafe(nextEntries);
+    const markedCount = uncoveredIds.length - skippedCount;
+    setRouteMarkNotice(
+      skippedCount > 0
+        ? `${markedCount} zona di luar rute ditandai "Tidak diamati (Di luar rute)". ${skippedCount} zona dilewati karena sudah memiliki temuan satwa.`
+        : `${markedCount} zona di luar rute otomatis ditandai "Tidak diamati (Di luar rute)".`
+    );
+  };
+
+  const onChangeEntriesSafe = (nextEntries: PatrolZoneEntry[]) => {
+    setZoneEntries(normalizeEntriesWithFindings(effectiveZones, nextEntries, zoneFindings));
+    if (zoneValidationErrors.length > 0) {
+      setZoneValidationErrors([]);
+    }
+  };
+
+  const onChangeFindingsSafe = (nextFindings: PatrolZoneFinding[]) => {
+    setZoneFindings(nextFindings);
+    setZoneEntries((prev) => normalizeEntriesWithFindings(effectiveZones, prev, nextFindings));
+    if (zoneValidationErrors.length > 0) {
+      setZoneValidationErrors([]);
+    }
+  };
+
+  const onChangeZoneStateSafe = (nextEntries: PatrolZoneEntry[], nextFindings: PatrolZoneFinding[]) => {
+    setZoneFindings(nextFindings);
+    setZoneEntries(normalizeEntriesWithFindings(effectiveZones, nextEntries, nextFindings));
+    if (zoneValidationErrors.length > 0) {
+      setZoneValidationErrors([]);
+    }
   };
 
   // Build Report Object
@@ -263,6 +395,7 @@ export const PatrolForm: React.FC<PatrolFormProps> = ({
     suhu,
     situasiOperasional,
     rutePatroli,
+    ruteZonaIds,
     gridLocation,
     coordinates: coordEval.isValidCoordinate ? {
       latitude: coordEval.latitude,
@@ -275,8 +408,12 @@ export const PatrolForm: React.FC<PatrolFormProps> = ({
       verifiedAt: new Date().toISOString(),
       confirmedOutsideReason: !coordEval.isWithinRadius ? confirmedOutsideReason : undefined
     } : undefined,
-    temuanSatwa,
-    totalPopulasiTeramati: totalPopulasi,
+    zoneConfigVersion: initialData?.zoneConfigVersion || zoneConfig.version,
+    zoneConfigSnapshot: effectiveZones,
+    zoneEntries: isEditingLegacyWithoutZoneData ? undefined : zoneEntries,
+    zoneFindings: isEditingLegacyWithoutZoneData ? undefined : zoneFindings,
+    temuanSatwa: syncedSpeciesSummary.temuanSatwa,
+    totalPopulasiTeramati: syncedSpeciesSummary.totalPopulasiTeramati,
     kondisiVegetasi,
     kondisiDrainase,
     potensiAttractant,
@@ -333,10 +470,13 @@ export const PatrolForm: React.FC<PatrolFormProps> = ({
         if (d.suhu) setSuhu(d.suhu);
         if (d.situasiOperasional) setSituasiOperasional(d.situasiOperasional);
         if (d.rutePatroli) setRutePatroli(d.rutePatroli);
+        if (Array.isArray(d.ruteZonaIds)) setRuteZonaIds(d.ruteZonaIds);
         if (d.gridLocation) setGridLocation(d.gridLocation);
         if (d.whmpZoneId) setWhmpZoneId(d.whmpZoneId);
         if (d.patrolLatitude) setPatrolLatitude(d.patrolLatitude);
         if (d.patrolLongitude) setPatrolLongitude(d.patrolLongitude);
+        if (Array.isArray(d.zoneEntries)) setZoneEntries(d.zoneEntries);
+        if (Array.isArray(d.zoneFindings)) setZoneFindings(d.zoneFindings);
         if (d.temuanSatwa || d.observations) setTemuanSatwa(d.temuanSatwa || d.observations);
         if (d.kondisiVegetasi) setKondisiVegetasi(d.kondisiVegetasi);
         if (d.kondisiDrainase) setKondisiDrainase(d.kondisiDrainase);
@@ -371,7 +511,13 @@ export const PatrolForm: React.FC<PatrolFormProps> = ({
     if (!initialData && !savedSuccess) {
       const timer = setTimeout(() => {
         try {
-          if (hariTanggal || rutePatroli || (podList.length > 0 && podList[0].trim() !== '')) {
+          if (
+            hariTanggal ||
+            rutePatroli ||
+            zoneFindings.length > 0 ||
+            zoneEntries.some((e) => e.status !== 'belum') ||
+            (podList.length > 0 && podList[0].trim() !== '')
+          ) {
             const draftData = {
               hariTanggal,
               waktuPatroli,
@@ -383,10 +529,13 @@ export const PatrolForm: React.FC<PatrolFormProps> = ({
               suhu,
               situasiOperasional,
               rutePatroli,
+              ruteZonaIds,
               gridLocation,
               whmpZoneId,
               patrolLatitude,
               patrolLongitude,
+              zoneEntries,
+              zoneFindings,
               temuanSatwa,
               kondisiVegetasi,
               kondisiDrainase,
@@ -423,9 +572,12 @@ export const PatrolForm: React.FC<PatrolFormProps> = ({
     suhu,
     situasiOperasional,
     rutePatroli,
+    ruteZonaIds,
     gridLocation,
     patrolLatitude,
     patrolLongitude,
+    zoneEntries,
+    zoneFindings,
     temuanSatwa,
     kondisiVegetasi,
     kondisiDrainase,
@@ -473,6 +625,7 @@ export const PatrolForm: React.FC<PatrolFormProps> = ({
       pod: podList.filter(p => p.trim() !== '').length > 0 ? podList.filter(p => p.trim() !== '') : [asDraft ? 'Petugas WHU (Draft)' : 'Petugas Pelaksana WHU']
     };
     onSaveReport(finalReport);
+    setZoneValidationErrors([]);
     setIsLastSavedDraft(asDraft);
     setSavedSuccess(true);
     setShowOutsideRadiusWarningModal(false);
@@ -487,6 +640,17 @@ export const PatrolForm: React.FC<PatrolFormProps> = ({
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
+
+    // Validate Zone 1-6 completeness on finalization (unless editing legacy report untouched)
+    if (!isEditingLegacyWithoutZoneData) {
+      const validation = validatePatrolZonesForFinalization(effectiveZones, zoneEntries, zoneFindings);
+      if (!validation.isValid) {
+        setZoneValidationErrors(validation.errors);
+        sectionIIIRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        return;
+      }
+    }
+
     // Jika koordinat berada di luar radius operasional dan belum diisi justifikasi alasan luar perimeter
     if (coordEval.isValidCoordinate && !coordEval.isWithinRadius && !confirmedOutsideReason.trim()) {
       setShowOutsideRadiusWarningModal(true);
@@ -930,47 +1094,8 @@ export const PatrolForm: React.FC<PatrolFormProps> = ({
       {/* II. RUTE PATROLI */}
       <div className="space-y-3">
         <div className="bg-slate-100 px-3 py-1.5 rounded text-sm font-bold text-slate-800 border-l-4 border-sky-600 flex items-center justify-between">
-          <span>II. RUTE PATROLI &amp; SEKTOR GRID MAP</span>
-          <span className="text-xs text-sky-700 font-mono">WHMP Bab II &amp; Grid Map 2025</span>
-        </div>
-
-        {/* Alokasi Zonasi Risiko WHMP (Bab II) */}
-        <div className="bg-sky-50/70 border border-sky-200 rounded-lg p-3">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-2">
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="text-xs font-bold text-slate-800">Alokasi Zonasi Risiko WHMP (Bab II)</span>
-                {WHMP_ZONES.find(z => z.id === whmpZoneId)?.isCritical ? (
-                  <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-[11px] font-bold bg-rose-100 text-rose-700 border border-rose-300">
-                    <span className="w-1.5 h-1.5 rounded-full bg-rose-600 animate-pulse"></span>
-                    CRITICAL ZONE 1-3
-                  </span>
-                ) : (
-                  <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-[11px] font-medium bg-emerald-100 text-emerald-700 border border-emerald-300">
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-600"></span>
-                    NON-CRITICAL ZONE (4-6)
-                  </span>
-                )}
-              </div>
-              <p className="text-[11px] text-slate-500">
-                Pilih zonasi sesuai dokumen Wildlife Hazard Management Plan. Zona 1–3 merupakan area kritis pergerakan pesawat.
-              </p>
-            </div>
-            <div className="text-[11px] bg-white border border-sky-200 rounded px-2.5 py-1 text-slate-600 font-mono">
-              Cakupan: <span className="font-semibold text-sky-800">{WHMP_ZONES.find(z => z.id === whmpZoneId)?.airsideArea || '-'}</span>
-            </div>
-          </div>
-          <select
-            value={whmpZoneId}
-            onChange={e => setWhmpZoneId(e.target.value)}
-            className="w-full px-3 py-2 text-xs border border-sky-300 rounded bg-white font-medium text-slate-800 focus:ring-1 focus:ring-sky-500"
-          >
-            {WHMP_ZONES.map(z => (
-              <option key={z.id} value={z.id}>
-                {z.name} {z.isCritical ? '⚠️ [CRITICAL ZONE]' : ''} — {z.description}
-              </option>
-            ))}
-          </select>
+          <span>II. RUTE PATROLI &amp; CAKUPAN ZONA 1–6</span>
+          <span className="text-xs text-sky-700 font-mono">Konfigurasi Zona v{currentReport.zoneConfigVersion || zoneConfig.version}</span>
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <div className="sm:col-span-2">
@@ -1020,6 +1145,63 @@ export const PatrolForm: React.FC<PatrolFormProps> = ({
           </div>
         </div>
 
+        {/* Cakupan Zona 1-6 pada Rute Patroli */}
+        <div className="bg-white border border-slate-300 rounded-xl p-3.5 space-y-2.5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div>
+              <p className="text-sm font-extrabold text-slate-900">
+                Zona yang Dicakup Rute Patroli (Zona 1–6)
+              </p>
+              <p className="text-xs text-slate-600">
+                Pilih zona yang dilewati tim patroli. Zona yang tidak dicentang dapat langsung ditandai Tidak diamati di Bagian III.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={handleMarkUncoveredZonesNotObserved}
+              className="min-h-[44px] px-3 py-2 rounded-lg bg-amber-100 hover:bg-amber-200 border border-amber-300 text-amber-950 text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+            >
+              <Slash className="w-4 h-4 text-amber-800 shrink-0" />
+              <span>Tandai zona di luar rute sebagai Tidak diamati (di luar rute)</span>
+            </button>
+          </div>
+
+          <div className="flex flex-wrap gap-2">
+            {activeZones.map((z) => {
+              const checked = ruteZonaIds.includes(z.id);
+              return (
+                <button
+                  key={z.id}
+                  type="button"
+                  onClick={() =>
+                    setRuteZonaIds((prev) =>
+                      prev.includes(z.id)
+                        ? prev.filter((id) => id !== z.id)
+                        : [...prev, z.id].sort((a, b) => a - b)
+                    )
+                  }
+                  className={`min-h-[44px] px-3 py-1.5 rounded-lg border text-sm font-bold inline-flex items-center gap-1.5 cursor-pointer transition ${
+                    checked
+                      ? 'bg-sky-700 text-white border-sky-800'
+                      : 'bg-slate-50 text-slate-800 border-slate-300 hover:bg-slate-100'
+                  }`}
+                >
+                  <span>Z{z.id}</span>
+                  <span className="font-medium text-xs sm:text-sm">
+                    {z.nama.replace(/^Zona \d+\s*[—-]\s*/i, '')}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          {routeMarkNotice && (
+            <p className="text-xs font-semibold text-amber-950 bg-amber-50 border border-amber-200 px-3 py-2 rounded-lg">
+              {routeMarkNotice}
+            </p>
+          )}
+        </div>
+
         {/* Pemeriksaan Koordinat GPS & Validasi Radius Operasional */}
         <div className="mt-3">
           <CoordinateChecker
@@ -1040,89 +1222,29 @@ export const PatrolForm: React.FC<PatrolFormProps> = ({
         </div>
       </div>
 
-      {/* III. TEMUAN SATWA LIAR */}
-      <div className="space-y-3">
-        <div className="flex items-center justify-between bg-slate-100 px-3 py-1.5 rounded border-l-4 border-sky-600">
-          <span className="text-sm font-bold text-slate-800">III. TEMUAN SATWA LIAR</span>
-          <button
-            type="button"
-            onClick={handleAddSatwa}
-            className="text-xs bg-sky-600 hover:bg-sky-500 text-white px-2.5 py-1 rounded flex items-center gap-1 cursor-pointer"
-          >
-            <Plus className="w-3.5 h-3.5" /> Tambah Satwa
-          </button>
-        </div>
+      {/* III. TEMUAN SATWA LIAR (PER ZONA 1-6 & SUB-AREA) */}
+      <div ref={sectionIIIRef} className="scroll-mt-20 space-y-3">
+        {isEditingLegacyWithoutZoneData && (
+          <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-300 text-amber-950 text-sm space-y-1">
+            <p className="font-extrabold">Laporan Data Lama — Tanpa zona (data lama)</p>
+            <p className="text-xs sm:text-sm">
+              Laporan ini tersimpan sebelum pembaruan Zona 1–6 ({temuanSatwa.length} jenis satwa, total {syncedSpeciesSummary.totalPopulasiTeramati} ekor). Anda dapat menyimpan ulang apa adanya atau mulai mengisi Zona 1–6 di bawah untuk memigrasikan rinciannya.
+            </p>
+          </div>
+        )}
 
-        <div className="overflow-x-auto border border-slate-200 rounded">
-          <table className="w-full text-xs text-left">
-            <thead className="bg-slate-50 text-slate-700 font-semibold border-b border-slate-200">
-              <tr>
-                <th className="p-2 w-10 text-center">No</th>
-                <th className="p-2">Jenis / Nama Satwa</th>
-                <th className="p-2 w-28 text-center">Jumlah (Ekor)</th>
-                <th className="p-2">Keterangan / Lokasi</th>
-                <th className="p-2 w-12 text-center">Hapus</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {temuanSatwa.length === 0 ? (
-                <tr>
-                  <td colSpan={5} className="p-4 text-center text-slate-400 italic">
-                    Belum ada data temuan satwa liar. Klik tombol <span className="font-semibold text-sky-600">"+ Tambah Satwa"</span> di atas untuk mencatat observasi.
-                  </td>
-                </tr>
-              ) : (
-                temuanSatwa.map((item, idx) => (
-                  <tr key={item.id} className="hover:bg-slate-50">
-                    <td className="p-2 text-center font-mono text-slate-400">{idx + 1}</td>
-                    <td className="p-2">
-                      <input
-                        type="text"
-                        value={item.spesies}
-                        onChange={e => handleUpdateSatwa(idx, 'spesies', e.target.value)}
-                        placeholder="e.g. Burung Kuntul Kerbau (Bubulcus ibis)"
-                        className="w-full px-2 py-1 border border-slate-300 rounded text-xs"
-                      />
-                    </td>
-                    <td className="p-2 text-center">
-                      <input
-                        type="number"
-                        min={0}
-                        value={item.jumlah}
-                        onChange={e => handleUpdateSatwa(idx, 'jumlah', parseInt(e.target.value) || 0)}
-                        className="w-20 px-2 py-1 border border-slate-300 rounded text-center text-xs font-semibold"
-                      />
-                    </td>
-                    <td className="p-2">
-                      <input
-                        type="text"
-                        value={item.keterangan || ''}
-                        onChange={e => handleUpdateSatwa(idx, 'keterangan', e.target.value)}
-                        placeholder="Lokasi dan aktivitas..."
-                        className="w-full px-2 py-1 border border-slate-300 rounded text-xs"
-                      />
-                    </td>
-                    <td className="p-2 text-center">
-                      <button
-                        type="button"
-                        onClick={() => handleRemoveSatwa(idx)}
-                        className="text-slate-400 hover:text-red-600 p-1"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
-
-        <div className="flex justify-end p-2 bg-slate-50 rounded border border-slate-200">
-          <p className="text-xs font-bold text-slate-800">
-            Total Populasi Teramati : <span className="text-sky-700 text-sm">{totalPopulasi} ekor</span>
-          </p>
-        </div>
+        <PatrolZoneObservationSection
+          zones={effectiveZones}
+          zoneConfigVersion={currentReport.zoneConfigVersion || zoneConfig.version}
+          zoneEntries={zoneEntries}
+          zoneFindings={zoneFindings}
+          onChangeZoneEntries={onChangeEntriesSafe}
+          onChangeZoneFindings={onChangeFindingsSafe}
+          onChangeZoneState={onChangeZoneStateSafe}
+          canManageZoneConfig={canManageZoneConfig}
+          onOpenZoneConfigAdmin={() => setIsZoneConfigModalOpen(true)}
+          validationErrors={zoneValidationErrors}
+        />
       </div>
 
       {/* IV. MONITORING HABITAT DAN VEGETASI */}
@@ -1259,49 +1381,108 @@ export const PatrolForm: React.FC<PatrolFormProps> = ({
             </button>
           </div>
 
-          <div className="space-y-2">
+          <div className="space-y-2.5">
             {lethalItems.length === 0 ? (
-              <p className="text-xs text-slate-400 italic py-1 bg-slate-50 px-3 rounded border border-dashed border-slate-200">
+              <p className="text-xs text-slate-500 italic py-2 bg-slate-50 px-3 rounded border border-dashed border-slate-200">
                 Tidak ada satwa yang menjadi target selective lethal control pada patroli ini.
               </p>
             ) : (
-              lethalItems.map((item, idx) => (
-                <div key={item.id} className="flex items-center space-x-2 text-xs">
-                  <span className="text-slate-400 font-mono">•</span>
-                  <input
-                    type="text"
-                    value={item.spesies}
-                    onChange={e => {
-                      const next = [...lethalItems];
-                      next[idx].spesies = e.target.value;
-                      setLethalItems(next);
-                    }}
-                    placeholder="Spesies target selective lethal"
-                    className="flex-1 px-3 py-1.5 border border-slate-300 rounded"
-                  />
-                  <div className="flex items-center space-x-1">
-                    <input
-                      type="number"
-                      min={0}
-                      value={item.jumlah}
-                      onChange={e => {
-                        const next = [...lethalItems];
-                        next[idx].jumlah = parseInt(e.target.value) || 0;
-                        setLethalItems(next);
-                      }}
-                      className="w-20 px-2 py-1.5 border border-slate-300 rounded text-center font-bold"
-                    />
-                    <span className="text-slate-500">ekor</span>
+              lethalItems.map((item, idx) => {
+                const selectedZoneObj = activeZones.find((z) => z.id === item.zoneId);
+                const subAreasForLethal = selectedZoneObj?.subAreas.filter((sa) => sa.aktif) || [];
+                return (
+                  <div key={item.id} className="p-2.5 rounded-lg border border-slate-200 bg-slate-50/70 space-y-2 text-xs">
+                    <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+                      <input
+                        type="text"
+                        value={item.spesies}
+                        onChange={e => {
+                          const next = [...lethalItems];
+                          next[idx] = { ...next[idx], spesies: e.target.value };
+                          setLethalItems(next);
+                        }}
+                        placeholder="Spesies target selective lethal"
+                        className="flex-1 min-h-[40px] px-3 py-1.5 border border-slate-300 rounded bg-white"
+                      />
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="number"
+                          min={1}
+                          value={item.jumlah}
+                          onChange={e => {
+                            const next = [...lethalItems];
+                            next[idx] = { ...next[idx], jumlah: Math.max(1, parseInt(e.target.value, 10) || 1) };
+                            setLethalItems(next);
+                          }}
+                          className="w-20 min-h-[40px] px-2 py-1.5 border border-slate-300 rounded text-center font-bold bg-white"
+                        />
+                        <span className="text-slate-600 font-semibold">ekor</span>
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveLethal(idx)}
+                          className="min-h-[40px] min-w-[40px] flex items-center justify-center text-slate-500 hover:text-red-600 cursor-pointer"
+                          title="Hapus baris"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <select
+                        value={item.zoneId || ''}
+                        onChange={e => {
+                          const zId = Number(e.target.value) || undefined;
+                          const zObj = activeZones.find((z) => z.id === zId);
+                          const next = [...lethalItems];
+                          next[idx] = {
+                            ...next[idx],
+                            zoneId: zId,
+                            zoneNama: zObj?.nama,
+                            subAreaId: undefined,
+                            subAreaNama: undefined
+                          };
+                          setLethalItems(next);
+                        }}
+                        className="min-h-[40px] px-2.5 py-1.5 border border-slate-300 rounded bg-white"
+                      >
+                        <option value="">-- Pilih Zona --</option>
+                        {activeZones.map((z) => (
+                          <option key={z.id} value={z.id}>
+                            {z.nama}
+                          </option>
+                        ))}
+                      </select>
+
+                      <select
+                        value={item.subAreaId || ''}
+                        disabled={subAreasForLethal.length === 0}
+                        onChange={e => {
+                          const saId = e.target.value || undefined;
+                          const saObj = subAreasForLethal.find((sa) => sa.id === saId);
+                          const next = [...lethalItems];
+                          next[idx] = {
+                            ...next[idx],
+                            subAreaId: saId,
+                            subAreaNama: saObj?.nama
+                          };
+                          setLethalItems(next);
+                        }}
+                        className="min-h-[40px] px-2.5 py-1.5 border border-slate-300 rounded bg-white disabled:bg-slate-100 disabled:text-slate-400"
+                      >
+                        <option value="">
+                          {subAreasForLethal.length === 0 ? 'Tidak ada sub-area' : '-- Pilih Sub-area (opsional) --'}
+                        </option>
+                        {subAreasForLethal.map((sa) => (
+                          <option key={sa.id} value={sa.id}>
+                            {sa.nama}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => handleRemoveLethal(idx)}
-                    className="p-1 text-slate-400 hover:text-red-600"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              ))
+                );
+              })
             )}
           </div>
           <p className="text-xs font-bold text-slate-700 text-right">
@@ -1625,6 +1806,31 @@ export const PatrolForm: React.FC<PatrolFormProps> = ({
                   </button>
                 </div>
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Zone Config Admin Modal (accessible directly by Admin from PatrolForm) */}
+      {isZoneConfigModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-xs p-3 sm:p-5">
+          <div className="bg-white rounded-2xl shadow-2xl max-w-4xl w-full max-h-[90vh] flex flex-col overflow-hidden border border-slate-300">
+            <div className="px-5 py-3.5 bg-slate-900 text-white flex items-center justify-between">
+              <span className="font-bold text-sm">Administrator — Konfigurasi Zona WOR</span>
+              <button
+                type="button"
+                onClick={() => setIsZoneConfigModalOpen(false)}
+                className="p-1 text-slate-300 hover:text-white cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="p-4 sm:p-5 overflow-y-auto flex-1">
+              <ZoneConfigAdminPanel
+                zoneConfig={zoneConfig}
+                updatedByName={currentUser?.fullName || currentUser?.email || 'Administrator WHU'}
+                onSaved={(saved) => setZoneConfig(saved)}
+              />
             </div>
           </div>
         </div>

@@ -3,11 +3,18 @@ import autoTable, { CellDef, RowInput } from 'jspdf-autotable';
 import { PatrolReport, OccurrenceReport, WildlifeStrikeReport, VehicleCheckReport, ReportSignatures } from '../types';
 import { 
   getSoekarnoHattaLogoDataUrl, 
-  getAirsideSafetySealDataUrl, 
-  getQrCodeDataUrl, 
-  generateRealisticSignatureDataUrl 
+  getAirsideSafetySealDataUrl
 } from './airportAssets';
 import { lookupPersonnelNip } from './personnelHelper';
+import {
+  computeZoneSummaries,
+  computeSpeciesCrossZoneRecap,
+  computeTotalPopulasiFromFindings,
+  formatZoneStatusLabel,
+  isLegacyPatrolReport,
+  resolveZonesForReport
+} from './patrolZoneCalculator';
+import { getLocalZoneConfig } from '../services/firestoreService';
 
 // Theme color definitions for reports
 interface ReportTheme {
@@ -279,7 +286,7 @@ const drawNarrativeCard = (
 };
 
 /**
- * Draw formal 2-column signature / validation box with digital signatures, stamp & QR code verification
+ * Draw formal 2-column sign-off / verification box (manual wet-ink signature space, without digital signature/QR)
  */
 const drawSignatureBlock = async (
   doc: jsPDF,
@@ -289,7 +296,7 @@ const drawSignatureBlock = async (
   createdByTitle: string,
   createdByName: string,
   theme: ReportTheme,
-  docNumber: string,
+  _docNumber: string,
   signatures?: ReportSignatures
 ) => {
   const y = ensureSpace(doc, currentY, 46);
@@ -322,33 +329,8 @@ const drawSignatureBlock = async (
   const supervisorSig = signatures?.supervisor;
   const supName = supervisorSig?.signerName || verifiedByName || 'RACHMADITYA';
   const supNipp = supervisorSig?.signerNipp || lookupPersonnelNip(supName, 'supervisor');
-  const supSigImg = supervisorSig?.signatureDataUrl || generateRealisticSignatureDataUrl(supName, verifiedByTitle);
 
-  // Draw Digital Signature stroke
-  if (supSigImg) {
-    try {
-      doc.addImage(supSigImg, 'PNG', 18, y + 11, 36, 14);
-    } catch {
-      // ignore
-    }
-  }
-
-  // Draw 2D QR Code Verification Matrix
-  const supQrPayload = `PT ANGKASA PURA INDONESIA\nVERIFIED SUPERVISOR\nDoc: ${docNumber}\nSigner: ${supName}\nNIP: ${supNipp}\nSecurity: E-VERIFIED`;
-  try {
-    const qrUrl = await getQrCodeDataUrl(supQrPayload);
-    if (qrUrl) {
-      doc.addImage(qrUrl, 'PNG', 14 + boxWidth - 18, y + 8.5, 14, 14);
-      doc.setFont('helvetica', 'bold');
-      doc.setFontSize(5.5);
-      doc.setTextColor(30, 41, 59);
-      doc.text('E-VERIFIED', 14 + boxWidth - 11, y + 24.5, { align: 'center' });
-    }
-  } catch {
-    // ignore
-  }
-
-  // Supervisor Name & NIP (clean, without stamp)
+  // Supervisor Name & NIP (clean space for manual signature)
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(8.5);
   doc.setTextColor(15, 23, 42);
@@ -383,33 +365,8 @@ const drawSignatureBlock = async (
   const officerSig = signatures?.officer;
   const offName = officerSig?.signerName || createdByName || 'RIO WIJAYANTO';
   const offNipp = officerSig?.signerNipp || lookupPersonnelNip(offName, 'officer');
-  const offSigImg = officerSig?.signatureDataUrl || generateRealisticSignatureDataUrl(offName, createdByTitle);
 
-  // Draw Digital Signature stroke
-  if (offSigImg) {
-    try {
-      doc.addImage(offSigImg, 'PNG', box2X + 4, y + 11, 36, 14);
-    } catch {
-      // ignore
-    }
-  }
-
-  // Draw 2D QR Code Verification Matrix Box 2
-  const offQrPayload = `PT ANGKASA PURA INDONESIA\nOFFICER DIGITAL SIGNATURE\nDoc: ${docNumber}\nOfficer: ${offName}\nNIP: ${offNipp}\nRole: ${createdByTitle}`;
-  try {
-    const qrUrl2 = await getQrCodeDataUrl(offQrPayload);
-    if (qrUrl2) {
-      doc.addImage(qrUrl2, 'PNG', box2X + boxWidth - 18, y + 8.5, 14, 14);
-      doc.setFont('helvetica', 'bold');
-      doc.setFontSize(5.5);
-      doc.setTextColor(theme.primary[0], theme.primary[1], theme.primary[2]);
-      doc.text('E-VERIFIED', box2X + boxWidth - 11, y + 24.5, { align: 'center' });
-    }
-  } catch {
-    // ignore
-  }
-
-  // Officer Name & NIP (clean, without stamp)
+  // Officer Name & NIP (clean space for manual signature)
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(8.5);
   doc.setTextColor(15, 23, 42);
@@ -697,50 +654,176 @@ export const exportPatrolPDF = async (report: PatrolReport, sequentialDocNumber?
   // @ts-expect-error autoTable adds lastAutoTable
   y = doc.lastAutoTable.finalY + 3.5;
 
-  // III. TEMUAN SATWA LIAR
+  // III. TEMUAN SATWA LIAR (PER ZONA 1-6 & SUB-AREA + KOMPATIBILITAS DATA LAMA)
   y = drawSectionBanner(doc, y, 'III. HASIL OBSERVASI TEMUAN SATWA LIAR', theme);
-  const satwaRows = (report.temuanSatwa || []).map((item, idx) => [
-    `${idx + 1}`,
-    item.spesies,
-    `${item.jumlah} ekor`,
-    item.keterangan || '-'
-  ]);
+  const isLegacy = isLegacyPatrolReport(report);
 
-  if (satwaRows.length === 0) {
-    satwaRows.push(['-', 'Nihil / Tidak ditemukan aktivitas satwa liar', '0 ekor', 'Area aman terkendali']);
+  if (isLegacy) {
+    const satwaRows = (report.temuanSatwa || []).map((item, idx) => [
+      `${idx + 1}`,
+      item.spesies,
+      `${item.jumlah} ekor`,
+      `Tanpa zona (data lama)${item.keterangan ? ` • ${item.keterangan}` : ''}`
+    ]);
+
+    if (satwaRows.length === 0) {
+      satwaRows.push(['-', 'Nihil / Tidak ditemukan aktivitas satwa liar', '0 ekor', 'Tanpa zona (data lama)']);
+    }
+
+    autoTable(doc, {
+      startY: y,
+      theme: 'grid',
+      head: [['No.', 'Jenis / Nama Spesies Satwa', 'Jumlah', 'Keterangan (Tanpa zona / data lama)']],
+      body: satwaRows,
+      headStyles: {
+        fillColor: [30, 41, 59],
+        textColor: [255, 255, 255],
+        fontStyle: 'bold',
+        fontSize: 8,
+        cellPadding: 2.2
+      },
+      bodyStyles: { fontSize: 8, cellPadding: 2, textColor: [15, 23, 42], lineColor: [226, 232, 240], lineWidth: 0.2 },
+      columnStyles: {
+        0: { cellWidth: 10, halign: 'center' },
+        1: { cellWidth: 70 },
+        2: { cellWidth: 24, halign: 'center', fontStyle: 'bold' },
+        3: { cellWidth: 78 }
+      },
+      margin: { left: 14, right: 14 }
+    });
+
+    // @ts-expect-error autoTable adds lastAutoTable
+    y = doc.lastAutoTable.finalY + 2;
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8.2);
+    doc.setTextColor(3, 105, 161);
+    doc.text(`Total Populasi Satwa Teramati: ${report.totalPopulasiTeramati || 0} ekor (Tanpa zona - data lama)`, 15, y + 2.5);
+    y += 5.5;
+  } else {
+    const activeZones = resolveZonesForReport(report, getLocalZoneConfig().zones);
+    const summaries = computeZoneSummaries(activeZones, report.zoneEntries || [], report.zoneFindings || []);
+    const findings = report.zoneFindings || [];
+    const speciesRecap = computeSpeciesCrossZoneRecap(activeZones, findings);
+    const totalPop = computeTotalPopulasiFromFindings(findings);
+
+    // 3.1 Tabel Ringkasan per Zona
+    const zoneTableRows = summaries.map((s) => [
+      `Z${s.zoneId}`,
+      s.zoneName.replace(/^Zona \d+\s*[—-]\s*/i, ''),
+      s.status === 'tidak_diamati' && s.alasan ? `${formatZoneStatusLabel(s.status)} (${s.alasan})` : formatZoneStatusLabel(s.status),
+      s.status === 'tidak_diamati' ? '-' : `${s.durasiMenit} mnt / ${s.jumlahTitik} ttk`,
+      `${s.speciesCount}`,
+      `${s.totalEkor} ekor`
+    ]);
+
+    autoTable(doc, {
+      startY: y,
+      theme: 'grid',
+      head: [['Zona', 'Area Zona', 'Status Pengamatan', 'Upaya (Durasi/Titik)', 'Spesies', 'Subtotal']],
+      body: zoneTableRows,
+      headStyles: {
+        fillColor: [30, 41, 59],
+        textColor: [255, 255, 255],
+        fontStyle: 'bold',
+        fontSize: 7.5,
+        cellPadding: 2
+      },
+      bodyStyles: { fontSize: 7.5, cellPadding: 1.8, textColor: [15, 23, 42], lineColor: [226, 232, 240], lineWidth: 0.2 },
+      columnStyles: {
+        0: { cellWidth: 12, halign: 'center', fontStyle: 'bold' },
+        1: { cellWidth: 50 },
+        2: { cellWidth: 44 },
+        3: { cellWidth: 32, halign: 'center' },
+        4: { cellWidth: 18, halign: 'center' },
+        5: { cellWidth: 26, halign: 'right', fontStyle: 'bold' }
+      },
+      margin: { left: 14, right: 14 }
+    });
+
+    // @ts-expect-error autoTable adds lastAutoTable
+    y = doc.lastAutoTable.finalY + 3;
+
+    // 3.2 Rincian Temuan per Zona & Sub-Area (hanya jika ada temuan)
+    if (findings.length > 0) {
+      const detailRows = findings.map((f, idx) => [
+        `${idx + 1}`,
+        `Zona ${f.zoneId}`,
+        f.subAreaNama || '-',
+        f.speciesNama,
+        `${f.count} ekor`,
+        [f.behavior, f.note].filter(Boolean).join(' • ') || '-'
+      ]);
+
+      autoTable(doc, {
+        startY: y,
+        theme: 'grid',
+        head: [['No', 'Zona', 'Sub-Area', 'Spesies', 'Jumlah', 'Perilaku & Keterangan']],
+        body: detailRows,
+        headStyles: {
+          fillColor: [3, 105, 161],
+          textColor: [255, 255, 255],
+          fontStyle: 'bold',
+          fontSize: 7.5,
+          cellPadding: 1.8
+        },
+        bodyStyles: { fontSize: 7.5, cellPadding: 1.8, textColor: [15, 23, 42], lineColor: [226, 232, 240], lineWidth: 0.2 },
+        columnStyles: {
+          0: { cellWidth: 10, halign: 'center' },
+          1: { cellWidth: 18, halign: 'center', fontStyle: 'bold' },
+          2: { cellWidth: 32 },
+          3: { cellWidth: 48 },
+          4: { cellWidth: 22, halign: 'center', fontStyle: 'bold' },
+          5: { cellWidth: 52 }
+        },
+        margin: { left: 14, right: 14 }
+      });
+
+      // @ts-expect-error autoTable adds lastAutoTable
+      y = doc.lastAutoTable.finalY + 3;
+    }
+
+    // 3.3 Rekap per Spesies Lintas Zona
+    const recapRows =
+      speciesRecap.length > 0
+        ? speciesRecap.map((sp, idx) => [`${idx + 1}`, sp.speciesName, `${sp.totalEkor} ekor`, sp.zoneSpreadText])
+        : [['-', 'Nihil temuan satwa di seluruh zona', '0 ekor', '-']];
+
+    autoTable(doc, {
+      startY: y,
+      theme: 'grid',
+      head: [['No', 'Rekap Spesies Lintas Zona', 'Total', 'Sebaran Zona']],
+      body: recapRows,
+      headStyles: {
+        fillColor: [51, 65, 85],
+        textColor: [255, 255, 255],
+        fontStyle: 'bold',
+        fontSize: 7.5,
+        cellPadding: 1.8
+      },
+      bodyStyles: { fontSize: 7.5, cellPadding: 1.8, textColor: [15, 23, 42], lineColor: [226, 232, 240], lineWidth: 0.2 },
+      columnStyles: {
+        0: { cellWidth: 10, halign: 'center' },
+        1: { cellWidth: 72 },
+        2: { cellWidth: 26, halign: 'center', fontStyle: 'bold' },
+        3: { cellWidth: 74 }
+      },
+      margin: { left: 14, right: 14 }
+    });
+
+    // @ts-expect-error autoTable adds lastAutoTable
+    y = doc.lastAutoTable.finalY + 2;
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8.2);
+    doc.setTextColor(3, 105, 161);
+    doc.text(
+      `Total Populasi Teramati: ${totalPop} ekor (Konfigurasi Zona v${report.zoneConfigVersion || 1})`,
+      15,
+      y + 2.5
+    );
+    y += 5.5;
   }
-
-  autoTable(doc, {
-    startY: y,
-    theme: 'grid',
-    head: [['No.', 'Jenis / Nama Spesies Satwa', 'Jumlah', 'Keterangan & Lokasi Spesifik']],
-    body: satwaRows,
-    headStyles: {
-      fillColor: [30, 41, 59],
-      textColor: [255, 255, 255],
-      fontStyle: 'bold',
-      fontSize: 8,
-      cellPadding: 2.2
-    },
-    bodyStyles: { fontSize: 8, cellPadding: 2, textColor: [15, 23, 42], lineColor: [226, 232, 240], lineWidth: 0.2 },
-    columnStyles: {
-      0: { cellWidth: 10, halign: 'center' },
-      1: { cellWidth: 70 },
-      2: { cellWidth: 24, halign: 'center', fontStyle: 'bold' },
-      3: { cellWidth: 78 }
-    },
-    margin: { left: 14, right: 14 }
-  });
-
-  // @ts-expect-error autoTable adds lastAutoTable
-  y = doc.lastAutoTable.finalY + 2;
-
-  // Summary badge for total satwa
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(8.2);
-  doc.setTextColor(3, 105, 161);
-  doc.text(`Total Populasi Satwa Teramati: ${report.totalPopulasiTeramati || 0} ekor`, 15, y + 2.5);
-  y += 5.5;
 
   // IV. MONITORING HABITAT DAN VEGETASI
   y = drawSectionBanner(doc, y, 'IV. MONITORING HABITAT DAN VEGETASI', theme);
@@ -770,7 +853,12 @@ export const exportPatrolPDF = async (report: PatrolReport, sequentialDocNumber?
   // V. TINDAKAN PENGENDALIAN
   y = drawSectionBanner(doc, y, 'V. TINDAKAN PENGENDALIAN SATWA', theme);
   const lethalText = report.selectiveLethal?.items && report.selectiveLethal.items.length > 0
-    ? report.selectiveLethal.items.map(it => `• ${it.spesies}: ${it.jumlah} ekor`).join('\n') + `\n(Total: ${report.selectiveLethal.totalLethal || 0} ekor)`
+    ? report.selectiveLethal.items
+        .map(it => {
+          const zLoc = it.zoneId ? ` [Zona ${it.zoneId}${it.subAreaNama ? ` - ${it.subAreaNama}` : ''}]` : '';
+          return `• ${it.spesies}: ${it.jumlah} ekor${zLoc}`;
+        })
+        .join('\n') + `\n(Total: ${report.selectiveLethal.totalLethal || 0} ekor)`
     : 'Nihil / Tidak ada selective lethal control yang dilakukan';
 
   const pengendalianRows: RowInput[] = [
@@ -1785,7 +1873,7 @@ export const exportVehiclePDF = async (report: VehicleCheckReport, sequentialDoc
   // Ensure sufficient vertical space for signatures
   y = ensureSpace(doc, y, 44);
 
-  // Section 6: 3-Column Handover Signatures: Menyerahkan, Menerima, Mengetahui (Supervisor)
+  // Section 6: 3-Column Handover Sign-Off: Menyerahkan, Menerima, Mengetahui (Supervisor)
   const pageWidth = doc.internal.pageSize.getWidth();
   const boxWidth = (pageWidth - 28 - 8) / 3;
   const boxHeight = 38;
@@ -1809,10 +1897,6 @@ export const exportVehiclePDF = async (report: VehicleCheckReport, sequentialDoc
   const offSig = report.signatures?.officer;
   const offName = offSig?.signerName || report.petugasMenyerahkan || 'NURJAYA';
   const offNipp = offSig?.signerNipp || lookupPersonnelNip(offName, 'officer');
-  const offSigImg = offSig?.signatureDataUrl || generateRealisticSignatureDataUrl(offName, 'Dinas Lepas');
-  if (offSigImg) {
-    try { doc.addImage(offSigImg, 'PNG', 16, y + 10.5, 28, 12); } catch {}
-  }
 
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(7.5);
@@ -1843,10 +1927,6 @@ export const exportVehiclePDF = async (report: VehicleCheckReport, sequentialDoc
   const recSig = report.signatures?.receiver;
   const recName = recSig?.signerName || report.petugasMenerima || 'MOHAMAD DANIL';
   const recNipp = recSig?.signerNipp || lookupPersonnelNip(recName, 'receiver');
-  const recSigImg = recSig?.signatureDataUrl || generateRealisticSignatureDataUrl(recName, 'Dinas Berjalan');
-  if (recSigImg) {
-    try { doc.addImage(recSigImg, 'PNG', box2X + 2, y + 10.5, 28, 12); } catch {}
-  }
 
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(7.5);
@@ -1877,19 +1957,6 @@ export const exportVehiclePDF = async (report: VehicleCheckReport, sequentialDoc
   const supSig = report.signatures?.supervisor;
   const supName = supSig?.signerName || report.supervisorLead || 'RACHMADITYA';
   const supNipp = supSig?.signerNipp || lookupPersonnelNip(supName, 'supervisor');
-  const supSigImg = supSig?.signatureDataUrl || generateRealisticSignatureDataUrl(supName, 'Lead WHU');
-  if (supSigImg) {
-    try { doc.addImage(supSigImg, 'PNG', box3X + 2, y + 10.5, 28, 12); } catch {}
-  }
-
-  // Draw QR Code in Box 3
-  const vQrPayload = `PT ANGKASA PURA INDONESIA\nHANDOVER VERIFIED\nDoc: ${docNumber}\nVehicle: ${report.platNomor || report.nomorLambung || 'WHU-01'}\nSupervisor: ${supName}\nNIP: ${supNipp}`;
-  try {
-    const vQrUrl = await getQrCodeDataUrl(vQrPayload);
-    if (vQrUrl) {
-      doc.addImage(vQrUrl, 'PNG', box3X + boxWidth - 17, y + 7.5, 13, 13);
-    }
-  } catch {}
 
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(7.5);

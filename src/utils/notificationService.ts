@@ -33,85 +33,125 @@ export const playNotificationSound = () => {
   }
 };
 
+import {
+  computeZoneSummaries,
+  computeTotalPopulasiFromFindings,
+  isLegacyPatrolReport,
+  resolveZonesForReport
+} from './patrolZoneCalculator';
+import { getLocalZoneConfig } from '../services/firestoreService';
+
 /**
- * Generates exact, full detailed WhatsApp messages matching the official paper/PDF report layout
+ * Generates clean, natural Indonesian WhatsApp message for WOR (Stage 1: Zona 1-6 & Sub-area)
+ * without horizontal divider lines.
  */
 export const generateDetailedPatrolWhatsApp = (p: PatrolReport): string => {
-  const satwaList = p.temuanSatwa && p.temuanSatwa.length > 0
-    ? p.temuanSatwa.map((s, idx) => `  ${idx + 1}. *${s.spesies}* : ${s.jumlah} ekor${s.keterangan ? ` _(${s.keterangan})_` : ''}`).join('\n')
-    : '  - Nihil temuan populasi satwa liar';
+  const isLegacy = isLegacyPatrolReport(p);
+  const activeZones = resolveZonesForReport(p, getLocalZoneConfig().zones);
+
+  let bagianIIIContent = '';
+  let totalPopulasi = p.totalPopulasiTeramati || 0;
+
+  if (isLegacy) {
+    const legacyLines =
+      p.temuanSatwa && p.temuanSatwa.length > 0
+        ? p.temuanSatwa.map((s) => `• ${s.spesies}: ${s.jumlah} ekor${s.keterangan ? ` (${s.keterangan})` : ''}`).join('\n')
+        : '• Nihil temuan populasi satwa liar';
+    bagianIIIContent = `• Status Data: Tanpa zona (data lama)\n${legacyLines}`;
+  } else {
+    const summaries = computeZoneSummaries(activeZones, p.zoneEntries || [], p.zoneFindings || []);
+    const findings = p.zoneFindings || [];
+    totalPopulasi = computeTotalPopulasiFromFindings(findings);
+
+    const findingLines: string[] = [];
+    summaries
+      .filter((s) => s.status === 'ada_temuan')
+      .forEach((s) => {
+        const zoneRows = findings.filter((f) => f.zoneId === s.zoneId && f.count >= 1);
+        const itemText = zoneRows
+          .map((f) => {
+            const subPart = f.subAreaNama ? ` [${f.subAreaNama}]` : '';
+            const behaviorPart = f.behavior ? `, ${f.behavior}` : '';
+            const notePart = f.note ? ` (${f.note})` : '';
+            return `${f.speciesNama} ${f.count} ekor${subPart}${behaviorPart}${notePart}`;
+          })
+          .join('; ');
+        findingLines.push(`• Zona ${s.zoneId}: ${itemText} (Subtotal ${s.totalEkor} ekor)`);
+      });
+
+    const nihilZones = summaries
+      .filter((s) => s.status === 'nihil')
+      .map((s) => `Zona ${s.zoneId}`);
+
+    const notObservedZones = summaries
+      .filter((s) => s.status === 'tidak_diamati')
+      .map((s) => `Zona ${s.zoneId}${s.alasan ? ` (${s.alasan})` : ''}`);
+
+    const parts: string[] = [];
+    if (findingLines.length > 0) {
+      parts.push(...findingLines);
+    } else {
+      parts.push('• Tidak ada temuan satwa liar di seluruh zona yang diamati.');
+    }
+    if (nihilZones.length > 0) {
+      parts.push(`• Zona nihil: ${nihilZones.join(', ')}`);
+    }
+    if (notObservedZones.length > 0) {
+      parts.push(`• Zona tidak diamati: ${notObservedZones.join(', ')}`);
+    }
+    bagianIIIContent = parts.join('\n');
+  }
 
   const lethalItems = p.selectiveLethal?.items && p.selectiveLethal.items.length > 0
-    ? p.selectiveLethal.items.map(item => `  - ${item.spesies}: ${item.jumlah} ekor`).join('\n')
-    : '  - Nihil tindakan lethal';
+    ? p.selectiveLethal.items
+        .map((item) => {
+          const zInfo = item.zoneId ? ` [Z${item.zoneId}${item.subAreaNama ? ` - ${item.subAreaNama}` : ''}]` : '';
+          return `• ${item.spesies}: ${item.jumlah} ekor${zInfo}`;
+        })
+        .join('\n')
+    : '• Nihil tindakan selective lethal';
 
   const kesimpulanList = p.kesimpulan && p.kesimpulan.length > 0
-    ? p.kesimpulan.map((k, idx) => `  ${idx + 1}. ${k}`).join('\n')
-    : '  1. Situasi pergerakan satwa di landasan pacu dan perimeter terpantau aman terkendali.';
+    ? p.kesimpulan.map((k, idx) => `• ${idx + 1}. ${k}`).join('\n')
+    : '• Pergerakan satwa di airside terpantau aman dan terkendali.';
 
   const mitigasiList = p.mitigasi && p.mitigasi.length > 0
-    ? p.mitigasi.map((m, idx) => `  ${idx + 1}. ${m}`).join('\n')
-    : '  1. Melanjutkan patroli rutin dan monitoring berkala pada titik rawan.';
+    ? p.mitigasi.map((m, idx) => `• ${idx + 1}. ${m}`).join('\n')
+    : '• Melanjutkan patroli rutin dan monitoring berkala pada titik rawan.';
 
-  const coordsInfo = p.coordinates 
-    ? `• Koordinat GPS : Lat ${p.coordinates.latitude.toFixed(5)}, Long ${p.coordinates.longitude.toFixed(5)} (${p.coordinates.distanceFromArpKm.toFixed(2)} km dari ARP WIII)\n• Status Radius : ${p.coordinates.isWithinOperationalRadius ? '✓ Dalam Radius Operasional (' + p.coordinates.maxRadiusAllowedKm + ' km)' : '⚠️ Di Luar Radius Operasional'}${p.coordinates.confirmedOutsideReason ? `\n• Justifikasi Luar Perimeter : ${p.coordinates.confirmedOutsideReason}` : ''}`
+  const coordsInfo = p.coordinates
+    ? `• Koordinat GPS: Lat ${p.coordinates.latitude.toFixed(5)}, Long ${p.coordinates.longitude.toFixed(5)} (${p.coordinates.distanceFromArpKm.toFixed(2)} km dari ARP WIII)`
     : '';
 
-  return `*PT ANGKASA PURA INDONESIA*
-*ARFF DIVISION & SAFETY - WILDLIFE HAZARD MANAGEMENT UNIT*
-*BANDAR UDARA INTERNASIONAL SOEKARNO-HATTA (CGK/WIII)*
-━━━━━━━━━━━━━━━━━━━━━━━━━━
-📋 *WOR — WILDLIFE OBSERVATION REPORT*
-_Observasi dan pengumpulan data satwa liar_
-*No. Registrasi:* ${p.reportNumber}
-*Tanggal Laporan:* ${p.hariTanggal}
-━━━━━━━━━━━━━━━━━━━━━━━━━━
+  return `*WOR — WILDLIFE OBSERVATION REPORT*
+*PT Angkasa Pura Indonesia • Wildlife Hazard Unit (CGK/WIII)*
+No. Dokumen: ${p.reportNumber}
 
-*I. DATA KEGIATAN*
-• Hari / Tanggal : ${p.hariTanggal}
-• Waktu Patroli : ${p.waktuPatroli} (Durasi: ${p.durasi})
-• Pleton / Dinas : ${p.pleton} - ${p.dinas}
-• Cuaca / Suhu : ${p.cuaca}, ${p.suhu}
-• Situasi Operasional : ${p.situasiOperasional || 'Normal Runway Traffic'}
-• Person on Duty (POD) : ${Array.isArray(p.pod) ? p.pod.join(', ') : p.pod}
-
-*II. RUTE PATROLI & GEOSPASIAL*
-• Rute Patroli : ${p.rutePatroli}
-• Sektor Grid Peta : ${p.gridLocation ? `[CGK ${p.gridLocation}]` : '-'}
+*Identitas Kegiatan*
+• Hari / Tanggal: ${p.hariTanggal}
+• Waktu Patroli: ${p.waktuPatroli} (Durasi: ${p.durasi})
+• Pleton / Dinas: ${p.pleton} (${p.dinas})
+• Cuaca / Suhu: ${p.cuaca}, ${p.suhu}
+• Situasi Operasional: ${p.situasiOperasional || 'Normal'}
+• Person on Duty (POD): ${Array.isArray(p.pod) ? p.pod.join(', ') : p.pod}
+• Rute Patroli: ${p.rutePatroli || '-'}${p.gridLocation ? ` (${p.gridLocation})` : ''}
 ${coordsInfo ? coordsInfo + '\n' : ''}
-*III. TEMUAN SATWA LIAR*
-${satwaList}
-• *Total Populasi Teramati : ${p.totalPopulasiTeramati} ekor*
+*Temuan Satwa Liar (Zona 1–6)*
+${bagianIIIContent}
+• *Total Populasi Teramati: ${totalPopulasi} ekor*
 
-*IV. MONITORING HABITAT DAN VEGETASI*
-1. Kondisi Vegetasi / Rumput : ${p.kondisiVegetasi || 'Normal terpotong rapi'}
-2. Kondisi Drainase / Genangan : ${p.kondisiDrainase || 'Kering / Lancar'}
-3. Potensi Wildlife Attractant : ${p.potensiAttractant || 'Nihil'}
-4. Habitat Management : ${p.habitatManagement || 'Pemotongan rumput berkala'}
-5. Area Perhatian : ${p.areaPerhatian || 'Sepanjang Shoulder & Perimeter'}
-
-*V. TINDAKAN PENGENDALIAN*
-*5.1 Non-Lethal Control:*
-- Mobile dispersal : ${p.nonLethal?.mobileDispersal || 'Patroli mobile rutin'}
-- Auditory deterrent : ${p.nonLethal?.auditoryDeterrent || 'Sirene armada & Megaphone Bird Scarer'}
-- Visual deterrent : ${p.nonLethal?.visualDeterrent || 'Rotary strobo & Green Laser'}
-- Monitoring flyway movement : ${p.nonLethal?.monitoringFlyway || 'Terpantau normal'}
-
-*5.2 Selective Lethal Control:*
+*Monitoring Habitat & Tindakan Pengendalian*
+• Vegetasi / Drainase: ${p.kondisiVegetasi || '-'} | ${p.kondisiDrainase || '-'}
+• Potensi Attractant: ${p.potensiAttractant || 'Nihil'}
+• Non-Lethal Control: ${p.nonLethal?.mobileDispersal || 'Patroli mobile rutin'}
+• Selective Lethal (${p.selectiveLethal?.totalLethal || 0} ekor):
 ${lethalItems}
-- *Total Selective Lethal : ${p.selectiveLethal?.totalLethal || 0} ekor*
 
-*VI. KESIMPULAN*
+*Kesimpulan & Mitigasi*
 ${kesimpulanList}
-
-*VII. MITIGASI DAN TINDAK LANJUT*
 ${mitigasiList}
 
-*VIII. DOKUMENTASI & STATUS OPERASIONAL*
-• Bukti Foto Lapangan : ${p.fotos && p.fotos.length > 0 ? `✓ ${p.fotos.length} Foto Terlampir` : 'Nihil'}
-${p.keteranganDokumentasi ? `• Catatan Dokumentasi : ${p.keteranganDokumentasi}\n` : ''}• Status Landasan Pacu & Perimeter : *TERKENDALI & AMAN*
-━━━━━━━━━━━━━━━━━━━━━━━━━━
-_Dokumen resmi tervalidasi Standar Keselamatan Operasi Bandara KP 326 & ICAO Doc 9137 Wildlife Control and Reduction._`;
+• Dokumentasi Foto: ${p.fotos && p.fotos.length > 0 ? `${p.fotos.length} foto terlampir` : 'Nihil'}`;
 };
 
 export const generateDetailedOccurrenceWhatsApp = (o: OccurrenceReport): string => {
@@ -378,18 +418,38 @@ export const generateWhatsAppMessage = (
 *Hasil / Status:* ${o.hasilPenanganan} (${o.status.toUpperCase()})`;
   }
 
-  // PATROL
+  // PATROL (Ringkas tanpa garis pemisah)
   const p = report as PatrolReport;
-  return `📋 *[LAPORAN PATROLI / INSPEKSI WHU]*
-*PT ANGKASA PURA INDONESIA - CGK*
-----------------------------------------
-*No. Laporan:* ${p.reportNumber}
-*Hari / Tanggal:* ${p.hariTanggal} (${p.waktuPatroli})
-*Pleton / Dinas:* ${p.pleton} - ${p.dinas}
-*POD:* ${Array.isArray(p.pod) ? p.pod.join(', ') : p.pod}
-*Populasi Satwa Teramati:* ${p.totalPopulasiTeramati} ekor
-*Dispersal:* ${p.nonLethal?.mobileDispersal || '-'} | Selective Lethal: ${p.selectiveLethal?.totalLethal || 0} ekor
-*Status Landasan & Perimeter:* *TERKENDALI & AMAN*`;
+  const isLegacy = isLegacyPatrolReport(p);
+  if (isLegacy) {
+    return `*WOR — WILDLIFE OBSERVATION REPORT*
+No. Laporan: ${p.reportNumber}
+• Tanggal: ${p.hariTanggal} (${p.waktuPatroli})
+• Pleton / Dinas: ${p.pleton} - ${p.dinas}
+• POD: ${Array.isArray(p.pod) ? p.pod.join(', ') : p.pod}
+• Data Zona: Tanpa zona (data lama)
+• Total Populasi Teramati: ${p.totalPopulasiTeramati} ekor`;
+  }
+
+  const activeZones = resolveZonesForReport(p, getLocalZoneConfig().zones);
+  const summaries = computeZoneSummaries(activeZones, p.zoneEntries || [], p.zoneFindings || []);
+  const findings = p.zoneFindings || [];
+  const totalPopulasi = computeTotalPopulasiFromFindings(findings);
+  const zoneHighlights = summaries
+    .filter((s) => s.status === 'ada_temuan')
+    .map((s) => `• Zona ${s.zoneId}: ${s.totalEkor} ekor (${s.speciesCount} spesies)`)
+    .join('\n');
+  const nihil = summaries.filter((s) => s.status === 'nihil').map((s) => `Zona ${s.zoneId}`);
+  const notObs = summaries
+    .filter((s) => s.status === 'tidak_diamati')
+    .map((s) => `Zona ${s.zoneId}${s.alasan ? ` (${s.alasan})` : ''}`);
+
+  return `*WOR — WILDLIFE OBSERVATION REPORT*
+No. Laporan: ${p.reportNumber}
+• Tanggal: ${p.hariTanggal} (${p.waktuPatroli})
+• Pleton / Dinas: ${p.pleton} - ${p.dinas}
+• POD: ${Array.isArray(p.pod) ? p.pod.join(', ') : p.pod}
+${zoneHighlights ? zoneHighlights + '\n' : ''}${nihil.length > 0 ? `• Zona nihil: ${nihil.join(', ')}\n` : ''}${notObs.length > 0 ? `• Zona tidak diamati: ${notObs.join(', ')}\n` : ''}• Total Populasi Teramati: ${totalPopulasi} ekor`;
 };
 
 export const createNotificationLogsForRecipients = (

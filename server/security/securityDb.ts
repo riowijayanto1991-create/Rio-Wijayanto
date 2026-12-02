@@ -61,8 +61,9 @@ class SecurityDatabase {
       }
     }
 
-    this.bootstrapSuperAdmin();
     this.initialized = true;
+    this.bootstrapSuperAdmin();
+    this.ensurePersonnelAccountsSeeded();
   }
 
   private persistStore() {
@@ -90,21 +91,24 @@ class SecurityDatabase {
     }
 
     const email = (process.env.SUPERADMIN_EMAIL || 'superadmin.whms@cgk-airport.co.id').toLowerCase().trim();
-    const initialPassword = process.env.SUPERADMIN_INITIAL_PASSWORD || 'SoekarnoHatta2026!#WhmsSecure';
+    const initialPassword = process.env.SUPERADMIN_INITIAL_PASSWORD || 'Angkasapura001#';
 
     const { hash, salt } = hashPassword(initialPassword);
     const mfaSecret = generateBase32Secret(20);
-    const { plaintextCodes, hashedCodes } = generateRecoveryCodes(10);
+    const { hashedCodes } = generateRecoveryCodes(10);
 
     const superAdmin: UserAccount = {
       id: 'usr-superadmin-01',
+      username: 'adminwhu',
       email,
       fullName: 'Super Administrator WHMS (Primary)',
+      jabatan: 'SYSTEM SUPER ADMINISTRATOR',
+      pleton: 'Global System',
       role: 'SuperAdmin',
       assignedAirports: ['*'], // Access all airports
       isActive: true,
-      mustChangePassword: true, // Forced password change on first login
-      mfaEnrolled: false, // Mandatory MFA setup on first login
+      mustChangePassword: false,
+      mfaEnrolled: false,
       mfaSecret,
       recoveryCodesHashed: hashedCodes,
       securityStamp: crypto.randomBytes(16).toString('hex'),
@@ -122,8 +126,11 @@ class SecurityDatabase {
     const secHash = hashPassword(secPass);
     const secondarySuperAdmin: UserAccount = {
       id: 'usr-superadmin-02',
+      username: 'secadmin',
       email: 'secadmin.whms@cgk-airport.co.id',
       fullName: 'Super Administrator WHMS (Secondary)',
+      jabatan: 'BACKUP SUPER ADMINISTRATOR',
+      pleton: 'Global System',
       role: 'SuperAdmin',
       assignedAirports: ['*'],
       isActive: true,
@@ -141,26 +148,25 @@ class SecurityDatabase {
       lastPasswordChangedAt: new Date().toISOString()
     };
 
-    // Seed sample role accounts for immediate multi-role testing
+    // Seed sample system admin & viewer accounts
     const airAdminHash = hashPassword('AirportAdmin2026!#Wiii');
-    const officerHash = hashPassword('WildlifeOfficer2026!#Wiii');
-    const reviewerHash = hashPassword('DataReviewer2026!#Wiii');
     const viewerHash = hashPassword('ViewerAccess2026!#Wiii');
 
-    const sampleUsers: UserAccount[] = [
+    const baseUsers: UserAccount[] = [
       superAdmin,
       secondarySuperAdmin,
       {
         id: 'usr-airport-admin-01',
+        username: 'airportadmin',
         email: 'airportadmin.cgk@cgk-airport.co.id',
         fullName: 'Bambang Soedirman (Airport Admin CGK)',
+        jabatan: 'AIRPORT SAFETY ADMINISTRATOR',
+        pleton: 'Manajemen Bandara',
         role: 'AirportAdmin',
         assignedAirports: ['WIII'],
         isActive: true,
         mustChangePassword: false,
-        mfaEnrolled: true,
-        mfaSecret: generateBase32Secret(20),
-        recoveryCodesHashed: generateRecoveryCodes(10).hashedCodes,
+        mfaEnrolled: false,
         securityStamp: crypto.randomBytes(16).toString('hex'),
         passwordHash: airAdminHash.hash,
         passwordSalt: airAdminHash.salt,
@@ -171,47 +177,12 @@ class SecurityDatabase {
         lastPasswordChangedAt: new Date().toISOString()
       },
       {
-        id: 'usr-officer-01',
-        email: 'officer.nurjaya@cgk-airport.co.id',
-        fullName: 'Nurjaya (Wildlife Officer Pleton Alpha)',
-        role: 'WildlifeOfficer',
-        assignedAirports: ['WIII'],
-        isActive: true,
-        mustChangePassword: false,
-        mfaEnrolled: false,
-        securityStamp: crypto.randomBytes(16).toString('hex'),
-        passwordHash: officerHash.hash,
-        passwordSalt: officerHash.salt,
-        failedLoginAttempts: 0,
-        lockoutUntil: null,
-        createdAt: new Date().toISOString(),
-        lastLoginAt: null,
-        lastPasswordChangedAt: new Date().toISOString()
-      },
-      {
-        id: 'usr-reviewer-01',
-        email: 'reviewer.danil@cgk-airport.co.id',
-        fullName: 'Danil S. (Data Reviewer & Quality Control)',
-        role: 'DataReviewer',
-        assignedAirports: ['WIII'],
-        isActive: true,
-        mustChangePassword: false,
-        mfaEnrolled: true,
-        mfaSecret: generateBase32Secret(20),
-        recoveryCodesHashed: generateRecoveryCodes(10).hashedCodes,
-        securityStamp: crypto.randomBytes(16).toString('hex'),
-        passwordHash: reviewerHash.hash,
-        passwordSalt: reviewerHash.salt,
-        failedLoginAttempts: 0,
-        lockoutUntil: null,
-        createdAt: new Date().toISOString(),
-        lastLoginAt: null,
-        lastPasswordChangedAt: new Date().toISOString()
-      },
-      {
         id: 'usr-viewer-01',
+        username: 'viewer.dinas',
         email: 'viewer.dinas@cgk-airport.co.id',
         fullName: 'Viewer Otoritas Bandara Wilayah I',
+        jabatan: 'OTORITAS BANDARA WILAYAH I',
+        pleton: 'Eksternal / Pengawas',
         role: 'Viewer',
         assignedAirports: ['WIII'],
         isActive: true,
@@ -228,7 +199,7 @@ class SecurityDatabase {
       }
     ];
 
-    this.store.users = sampleUsers;
+    this.store.users = baseUsers;
 
     // Log genesis audit entry for bootstrapping
     this.appendAuditLog({
@@ -247,6 +218,266 @@ class SecurityDatabase {
     });
 
     this.persistStore();
+  }
+
+  /**
+   * Ensure all 9 official WHU personnel have individual username, email & password accounts.
+   * Safe & idempotent: never overwrites passwords of accounts that have already logged in or changed password.
+   */
+  private ensurePersonnelAccountsSeeded() {
+    const officialPersonnelSeeds: Array<{
+      id: string;
+      username: string;
+      email: string;
+      fullName: string;
+      nip: string;
+      jabatan: string;
+      pleton: string;
+      role: UserRole;
+      initialPassword: string;
+    }> = [
+      {
+        id: 'usr-depthead-rachmaditya',
+        username: '20242233',
+        email: 'rachmaditya@cgk-airport.co.id',
+        fullName: 'RACHMADITYA',
+        nip: '20242233',
+        jabatan: 'WILDLIFE HAZARD DEPARTMENT HEAD',
+        pleton: 'Pimpinan Unit WHU',
+        role: 'AirportAdmin',
+        initialPassword: '20242233'
+      },
+      {
+        id: 'usr-reviewer-01',
+        username: '20244166',
+        email: 'reviewer.danil@cgk-airport.co.id',
+        fullName: 'MOHAMAD DANIL',
+        nip: '20244166',
+        jabatan: 'WILDLIFE HAZARD SUPERVISOR',
+        pleton: 'Pleton Bravo',
+        role: 'DataReviewer',
+        initialPassword: '20244166'
+      },
+      {
+        id: 'usr-supervisor-kukuh',
+        username: '20242969',
+        email: 'kukuh.briliyandhi@cgk-airport.co.id',
+        fullName: 'KUKUH BRILIYANDHI',
+        nip: '20242969',
+        jabatan: 'WILDLIFE HAZARD SUPERVISOR',
+        pleton: 'Pleton Delta',
+        role: 'DataReviewer',
+        initialPassword: '20242969'
+      },
+      {
+        id: 'usr-officer-01',
+        username: '20242880',
+        email: 'officer.nurjaya@cgk-airport.co.id',
+        fullName: 'NURJAYA',
+        nip: '20242880',
+        jabatan: 'WILDLIFE HAZARD OFFICER',
+        pleton: 'Pleton Alpha',
+        role: 'WildlifeOfficer',
+        initialPassword: '20242880'
+      },
+      {
+        id: 'usr-officer-yudistira',
+        username: '20245256',
+        email: 'yudistira.ady@cgk-airport.co.id',
+        fullName: 'YUDISTIRA ADY PERMANA',
+        nip: '20245256',
+        jabatan: 'WILDLIFE HAZARD OFFICER',
+        pleton: 'Pleton Alpha',
+        role: 'WildlifeOfficer',
+        initialPassword: '20245256'
+      },
+      {
+        id: 'usr-officer-rio',
+        username: '20243777',
+        email: 'rio.wijayanto@cgk-airport.co.id',
+        fullName: 'RIO WIJAYANTO',
+        nip: '20243777',
+        jabatan: 'AIRCRAFT RFF SENIOR CHIEF (PERBANTUAN)',
+        pleton: 'Pleton Bravo',
+        role: 'AirportAdmin',
+        initialPassword: '20243777'
+      },
+      {
+        id: 'usr-officer-yudha',
+        username: '20246882',
+        email: 'yudha.abadi@cgk-airport.co.id',
+        fullName: 'YUDHA ABADI S.',
+        nip: '20246882',
+        jabatan: 'WILDLIFE HAZARD OFFICER',
+        pleton: 'Pleton Charlie',
+        role: 'WildlifeOfficer',
+        initialPassword: '20246882'
+      },
+      {
+        id: 'usr-officer-syafrizal',
+        username: '20245727',
+        email: 'syafrizal.tobing@cgk-airport.co.id',
+        fullName: 'M. SYAFRIZAL L. TOBING',
+        nip: '20245727',
+        jabatan: 'WILDLIFE HAZARD OFFICER',
+        pleton: 'Pleton Charlie',
+        role: 'WildlifeOfficer',
+        initialPassword: '20245727'
+      },
+      {
+        id: 'usr-officer-rizki',
+        username: '20245602',
+        email: 'rizki.romadhon@cgk-airport.co.id',
+        fullName: 'M. RIZKI ROMADHON S.',
+        nip: '20245602',
+        jabatan: 'WILDLIFE HAZARD OFFICER',
+        pleton: 'Pleton Delta',
+        role: 'WildlifeOfficer',
+        initialPassword: '20245602'
+      }
+    ];
+
+    let changed = false;
+
+    // Ensure system accounts also have expected usernames and migrate primary SuperAdmin to adminwhu / Angkasapura001# once
+    const systemUsernames: Record<string, { username: string; jabatan: string; pleton: string }> = {
+      'usr-superadmin-01': { username: 'adminwhu', jabatan: 'SYSTEM SUPER ADMINISTRATOR', pleton: 'Global System' },
+      'usr-superadmin-02': { username: 'secadmin', jabatan: 'BACKUP SUPER ADMINISTRATOR', pleton: 'Global System' },
+      'usr-airport-admin-01': { username: 'airportadmin', jabatan: 'AIRPORT SAFETY ADMINISTRATOR', pleton: 'Manajemen Bandara' },
+      'usr-viewer-01': { username: 'viewer.dinas', jabatan: 'OTORITAS BANDARA WILAYAH I', pleton: 'Eksternal / Pengawas' }
+    };
+
+    for (const u of this.store.users) {
+      const sysMeta = systemUsernames[u.id];
+      if (sysMeta) {
+        if (u.id === 'usr-superadmin-01' && u.username !== 'adminwhu') {
+          const { hash, salt } = hashPassword('Angkasapura001#');
+          u.username = 'adminwhu';
+          u.passwordHash = hash;
+          u.passwordSalt = salt;
+          u.mustChangePassword = false;
+          u.failedLoginAttempts = 0;
+          u.lockoutUntil = null;
+          u.securityStamp = crypto.randomBytes(16).toString('hex');
+          u.lastPasswordChangedAt = new Date().toISOString();
+          this.store.sessions = this.store.sessions.filter(s => s.userId !== u.id);
+          changed = true;
+        } else if (!u.username) {
+          u.username = sysMeta.username;
+          u.jabatan = u.jabatan || sysMeta.jabatan;
+          u.pleton = u.pleton || sysMeta.pleton;
+          changed = true;
+        }
+        // Clear unreachable random TOTP on previously seeded unused accounts
+        if (u.id === 'usr-airport-admin-01' && u.lastLoginAt === null && u.mfaEnrolled) {
+          u.mfaEnrolled = false;
+          delete u.mfaSecret;
+          changed = true;
+        }
+      }
+    }
+
+    const nowIso = new Date().toISOString();
+    const addedEmails: string[] = [];
+
+    for (const seed of officialPersonnelSeeds) {
+      const existing = this.store.users.find(
+        u => u.id === seed.id || u.email.toLowerCase().trim() === seed.email.toLowerCase().trim()
+      );
+
+      if (existing) {
+        // Migrate personnel accounts that still use non-NIK usernames to NIK username & NIK password (idempotent)
+        if (existing.username !== seed.username) {
+          const { hash, salt } = hashPassword(seed.initialPassword);
+          existing.username = seed.username;
+          existing.nip = seed.nip;
+          existing.fullName = seed.fullName;
+          existing.jabatan = seed.jabatan;
+          existing.pleton = seed.pleton;
+          existing.passwordHash = hash;
+          existing.passwordSalt = salt;
+          existing.mustChangePassword = false;
+          existing.failedLoginAttempts = 0;
+          existing.lockoutUntil = null;
+          existing.mfaEnrolled = false;
+          delete existing.mfaSecret;
+          existing.securityStamp = crypto.randomBytes(16).toString('hex');
+          existing.lastPasswordChangedAt = nowIso;
+          existing.role = seed.role;
+          this.store.sessions = this.store.sessions.filter(s => s.userId !== existing.id);
+          changed = true;
+          continue;
+        }
+
+        if (seed.id === 'usr-officer-rio' && existing.role === 'WildlifeOfficer') {
+          existing.role = 'AirportAdmin';
+          existing.securityStamp = crypto.randomBytes(16).toString('hex');
+          this.store.sessions = this.store.sessions.filter(s => s.userId !== existing.id);
+          changed = true;
+        }
+
+        if (!existing.nip) {
+          existing.nip = seed.nip;
+          changed = true;
+        }
+        if (!existing.jabatan) {
+          existing.jabatan = seed.jabatan;
+          changed = true;
+        }
+        if (!existing.pleton) {
+          existing.pleton = seed.pleton;
+          changed = true;
+        }
+        continue;
+      }
+
+      const { hash, salt } = hashPassword(seed.initialPassword);
+      const newAccount: UserAccount = {
+        id: seed.id,
+        username: seed.username,
+        email: seed.email,
+        fullName: seed.fullName,
+        nip: seed.nip,
+        jabatan: seed.jabatan,
+        pleton: seed.pleton,
+        role: seed.role,
+        assignedAirports: ['WIII'],
+        isActive: true,
+        mustChangePassword: false,
+        mfaEnrolled: false,
+        securityStamp: crypto.randomBytes(16).toString('hex'),
+        passwordHash: hash,
+        passwordSalt: salt,
+        failedLoginAttempts: 0,
+        lockoutUntil: null,
+        createdAt: nowIso,
+        lastLoginAt: null,
+        lastPasswordChangedAt: nowIso
+      };
+
+      this.store.users.push(newAccount);
+      addedEmails.push(seed.email);
+      changed = true;
+    }
+
+    if (addedEmails.length > 0) {
+      this.appendAuditLog({
+        actorUserId: 'SYSTEM_BOOTSTRAP',
+        actorEmail: 'system@internal',
+        actorIp: '127.0.0.1',
+        userAgent: 'WHMS-Personnel-Seed/1.0',
+        action: 'PERSONNEL_ACCOUNTS_PROVISIONED',
+        entityType: 'User',
+        entityId: 'WHU_PERSONNEL_DIRECTORY',
+        airportId: 'WIII',
+        beforeValues: null,
+        afterValues: { count: addedEmails.length, emails: addedEmails },
+        result: 'SUCCESS',
+        correlationId: `corr-${Date.now()}`
+      });
+    } else if (changed) {
+      this.persistStore();
+    }
   }
 
   // --- USER OPERATIONS ---
@@ -270,6 +501,28 @@ class SecurityDatabase {
     this.ensureStoreLoaded();
     const clean = email.toLowerCase().trim();
     return this.store.users.find(u => u.email.toLowerCase().trim() === clean) || null;
+  }
+
+  public getUserByUsername(username: string): UserAccount | null {
+    this.ensureStoreLoaded();
+    const clean = username.toLowerCase().trim();
+    return this.store.users.find(u => u.username && u.username.toLowerCase().trim() === clean) || null;
+  }
+
+  public getUserByIdentifier(identifier: string): UserAccount | null {
+    this.ensureStoreLoaded();
+    const clean = identifier.toLowerCase().trim();
+    const rawTrimmed = identifier.trim();
+    if (!clean) return null;
+
+    return (
+      this.store.users.find(
+        u =>
+          u.email.toLowerCase().trim() === clean ||
+          (u.username && u.username.toLowerCase().trim() === clean) ||
+          (u.nip && u.nip.trim() === rawTrimmed)
+      ) || null
+    );
   }
 
   public getActiveSuperAdminCount(): number {

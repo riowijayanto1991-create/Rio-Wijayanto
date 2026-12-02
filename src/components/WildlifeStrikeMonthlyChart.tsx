@@ -1,52 +1,45 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { 
-  ResponsiveContainer, 
-  ComposedChart, 
-  BarChart,
-  Bar, 
-  Line, 
-  AreaChart, 
-  Area, 
-  XAxis, 
-  YAxis, 
-  CartesianGrid, 
-  Tooltip, 
-  Legend, 
-  ReferenceArea,
-  ReferenceLine,
-  Cell
-} from 'recharts';
-import { 
-  TrendingUp, 
-  TrendingDown,
-  AlertTriangle, 
-  Calendar, 
-  Info, 
-  ShieldAlert, 
-  CloudRain, 
+import {
+  AlertTriangle,
   BarChart3,
-  Layers,
-  Sparkles,
-  ArrowUpRight,
-  ArrowDownRight,
-  Minus,
-  Table,
-  SlidersHorizontal,
-  ChevronDown,
-  ChevronUp,
-  ShieldCheck,
-  AlertOctagon,
-  FileText,
-  FileSpreadsheet,
-  Upload,
+  Calendar,
+  CheckCircle2,
+  CloudRain,
+  DownloadCloud,
   Edit3,
-  Sliders
+  FileSpreadsheet,
+  Info,
+  RotateCcw,
+  Save,
+  ShieldCheck,
+  Sliders,
+  Trash2,
+  Upload,
+  Bird,
+  Eye,
+  EyeOff,
+  Printer
 } from 'lucide-react';
+import {
+  ResponsiveContainer,
+  BarChart,
+  Bar,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+  Legend,
+  LabelList
+} from 'recharts';
 import { WildlifeStrikeReport, MonthlyReportDocument, ManualMonthlyWSREntry } from '../types';
 import { getNormalizedMonthIndex } from '../utils/dateUtils';
-import { toNumber, calculateSafeMoM } from '../utils/monthlyExcelParser';
-import { subscribeToManualMonthlyWSR } from '../services/firestoreService';
-import { ManualMonthlyWSRModal } from './ManualMonthlyWSRModal';
+import { toNumber } from '../utils/monthlyExcelParser';
+import { printChartSection } from '../utils/printChart';
+import {
+  subscribeToManualMonthlyWSR,
+  saveManualMonthlyWSRToFirestore,
+  clearManualMonthlyWSRFromFirestore
+} from '../services/firestoreService';
 
 interface WildlifeStrikeMonthlyChartProps {
   strikes: WildlifeStrikeReport[];
@@ -55,193 +48,203 @@ interface WildlifeStrikeMonthlyChartProps {
   onOpenFullPopulationDashboard?: () => void;
 }
 
-export interface MonthlyDataPoint {
-  monthKey: string;          // '01', '02', etc.
-  monthName: string;         // 'Januari', etc.
-  shortMonth: string;        // 'Jan', etc.
-  strikes: number;           // Live / active data for current year
-  prevMonthStrikes: number;  // Previous month count for MoM calculation
-  momDelta: number;          // strikes - prevMonthStrikes
-  momPercent: number;        // ((strikes - prevMonthStrikes) / prevMonthStrikes) * 100
-  trendDirection: 'up' | 'down' | 'stable';
-  strikesWithDamage: number;
-  strikesNoDamage: number;
-  priorYearStrikes: number;  // Comparison with previous year (YoY)
-  yoyDelta: number;          // strikes - priorYearStrikes
-  yoyPercent: number;        // ((strikes - priorYearStrikes) / priorYearStrikes) * 100
-  ytdStrikes: number;        // Cumulative Year to Date
-  priorYtdStrikes: number;   // Prior Year cumulative YTD
-  safetyTargetThreshold: number; // ICAO safety benchmark target per month
-  season: 'migrasi' | 'pancaroba' | 'kemarau';
-  seasonLabel: string;
-  weatherRisk: string;
-  recommendedMitigation: string;
-  hasMonthlyDocument?: boolean;
-  monthlyDocumentName?: string;
-  monthlyDocumentFormat?: 'pdf' | 'word' | 'excel';
-  monthlyPatrols?: number;
-  monthlyOccurrences?: number;
-  monthlySatwa?: number;
-  hasManualOverride?: boolean;
-  manualNotes?: string;
-  isManualVerified?: boolean;
-}
-
 const MONTH_NAMES = [
-  { 
-    key: '01', 
-    short: 'Jan', 
-    full: 'Januari', 
-    season: 'migrasi' as const, 
-    seasonLabel: 'Musim Migrasi Burung Air (EAAF) & Curah Hujan Tinggi', 
-    weather: 'Hujan Monsun Barat',
+  {
+    key: '01',
+    short: 'Jan',
+    full: 'Januari',
+    season: 'migrasi' as const,
+    seasonLabel: 'Musim Migrasi Burung Air (EAAF) & Curah Hujan Tinggi',
     mitigation: 'Tingkatkan patroli mobile dispersal subuh/senja, aktifkan pyrotechnics flare di holding pond.'
   },
-  { 
-    key: '02', 
-    short: 'Feb', 
-    full: 'Februari', 
-    season: 'migrasi' as const, 
-    seasonLabel: 'Puncak Musim Migrasi Burung Air Lintas Benua', 
-    weather: 'Curah Hujan Tinggi & Genangan Airside',
+  {
+    key: '02',
+    short: 'Feb',
+    full: 'Februari',
+    season: 'migrasi' as const,
+    seasonLabel: 'Puncak Musim Migrasi Burung Air Lintas Benua',
     mitigation: 'Pompa genangan airside taxiway, sweeping satwa di runway 07L/25R dan 07R/25L secara periodik.'
   },
-  { 
-    key: '03', 
-    short: 'Mar', 
-    full: 'Maret', 
-    season: 'pancaroba' as const, 
-    seasonLabel: 'Pancaroba Awal (Transisi Hujan-Kemarau)', 
-    weather: 'Pancaroba & Angin Fluktuatif',
+  {
+    key: '03',
+    short: 'Mar',
+    full: 'Maret',
+    season: 'pancaroba' as const,
+    seasonLabel: 'Pancaroba Awal (Transisi Hujan-Kemarau)',
     mitigation: 'Pengendalian kawanan burung pemakan serangga (layang-layang/pipit) pasca hujan reda.'
   },
-  { 
-    key: '04', 
-    short: 'Apr', 
-    full: 'April', 
-    season: 'pancaroba' as const, 
-    seasonLabel: 'Pancaroba (Pergerakan Serangga Rumput & Pipit)', 
-    weather: 'Lembab & Terik Siang Hari',
+  {
+    key: '04',
+    short: 'Apr',
+    full: 'April',
+    season: 'pancaroba' as const,
+    seasonLabel: 'Pancaroba (Pergerakan Serangga Rumput & Pipit)',
     mitigation: 'Pemotongan rumput berkala 15–20 cm untuk menekan habitat belalang & serangga airside.'
   },
-  { 
-    key: '05', 
-    short: 'Mei', 
-    full: 'Mei', 
-    season: 'pancaroba' as const, 
-    seasonLabel: 'Pancaroba Akhir Menuju Kemarau', 
-    weather: 'Cerah Berawan & Terik',
+  {
+    key: '05',
+    short: 'Mei',
+    full: 'Mei',
+    season: 'pancaroba' as const,
+    seasonLabel: 'Pancaroba Akhir Menuju Kemarau',
     mitigation: 'Pengawasan area shoulder runway terhadap aktivitas biawak & burung raptor berburu.'
   },
-  { 
-    key: '06', 
-    short: 'Jun', 
-    full: 'Juni', 
-    season: 'kemarau' as const, 
-    seasonLabel: 'Musim Kemarau (Konsentrasi Satwa di Kolam Retensi)', 
-    weather: 'Kemarau & Suhu Tinggi',
+  {
+    key: '06',
+    short: 'Jun',
+    full: 'Juni',
+    season: 'kemarau' as const,
+    seasonLabel: 'Musim Kemarau (Konsentrasi Satwa di Kolam Retensi)',
     mitigation: 'Inspeksi jaring penghalau satwa di kolam retensi, cegah satwa mendekati zona pendaratan.'
   },
-  { 
-    key: '07', 
-    short: 'Jul', 
-    full: 'Juli', 
-    season: 'kemarau' as const, 
-    seasonLabel: 'Musim Kemarau (Thermal Soaring Burung Pemangsa)', 
-    weather: 'Kering & Angin Kencang',
+  {
+    key: '07',
+    short: 'Jul',
+    full: 'Juli',
+    season: 'kemarau' as const,
+    seasonLabel: 'Musim Kemarau (Thermal Soaring Burung Pemangsa)',
     mitigation: 'Pemantauan thermal soaring elang bondol di approach zone runway dengan teropong binokular.'
   },
-  { 
-    key: '08', 
-    short: 'Ags', 
-    full: 'Agustus', 
-    season: 'kemarau' as const, 
-    seasonLabel: 'Puncak Musim Kemarau', 
-    weather: 'Kering & Debu Runway',
+  {
+    key: '08',
+    short: 'Ags',
+    full: 'Agustus',
+    season: 'kemarau' as const,
+    seasonLabel: 'Puncak Musim Kemarau',
     mitigation: 'Water cannon deterrent di area hijau, pembersihan bangkai serangga di lampu runway.'
   },
-  { 
-    key: '09', 
-    short: 'Sep', 
-    full: 'September', 
-    season: 'pancaroba' as const, 
-    seasonLabel: 'Pancaroba Awal Menuju Hujan', 
-    weather: 'Pancaroba & Hujan Awal',
+  {
+    key: '09',
+    short: 'Sep',
+    full: 'September',
+    season: 'pancaroba' as const,
+    seasonLabel: 'Pancaroba Awal Menuju Hujan',
     mitigation: 'Pembersihan saluran drainase airside dari tumpukan ranting & satwa pengerat.'
   },
-  { 
-    key: '10', 
-    short: 'Okt', 
-    full: 'Oktober', 
-    season: 'pancaroba' as const, 
-    seasonLabel: 'Pancaroba & Mulai Arus Masuk Migrasi Burung', 
-    weather: 'Frekuensi Hujan Meningkat',
+  {
+    key: '10',
+    short: 'Okt',
+    full: 'Oktober',
+    season: 'pancaroba' as const,
+    seasonLabel: 'Pancaroba & Mulai Arus Masuk Migrasi Burung',
     mitigation: 'Peningkatan frekuensi patroli runway inspection sebelum jam sibuk keberangkatan & kedatangan.'
   },
-  { 
-    key: '11', 
-    short: 'Nov', 
-    full: 'November', 
-    season: 'migrasi' as const, 
-    seasonLabel: 'Awal Musim Migrasi Penuh (East Asian-Australasian Flyway)', 
-    weather: 'Curah Hujan Lebat',
+  {
+    key: '11',
+    short: 'Nov',
+    full: 'November',
+    season: 'migrasi' as const,
+    seasonLabel: 'Awal Musim Migrasi Penuh (East Asian-Australasian Flyway)',
     mitigation: 'Operasikan sound cannon bio-akustik dan laser repellent pada pagi dan malam hari.'
   },
-  { 
-    key: '12', 
-    short: 'Des', 
-    full: 'Desember', 
-    season: 'migrasi' as const, 
-    seasonLabel: 'Puncak Musim Migrasi & Monsun Hujan Akhir Tahun', 
-    weather: 'Curah Hujan Monsun Ekstrem',
+  {
+    key: '12',
+    short: 'Des',
+    full: 'Desember',
+    season: 'migrasi' as const,
+    seasonLabel: 'Puncak Musim Migrasi & Monsun Hujan Akhir Tahun',
     mitigation: 'Siaga 24 jam unit WHU bersama tim ARFF & ATC untuk respons darurat strike di runway.'
   }
 ];
 
-// Baseline historical benchmarks (CGK Aerodrome & ICAO Doc 9137 Part 3 averages)
-// Used for comprehensive annual comparison & baseline target
-const PRIOR_YEAR_2025_BENCHMARK = [7, 8, 5, 4, 3, 2, 2, 3, 4, 6, 8, 9];
-const BASELINE_HISTORICAL_STRIKES = [6, 7, 4, 3, 2, 1, 2, 2, 3, 5, 7, 8];
-const SAFETY_TARGET_BENCHMARK = [4, 4, 3, 2, 2, 2, 2, 2, 3, 3, 4, 4]; // Safety Performance Target
+const createEmptyMonthEntries = (yearNum: number): Record<number, ManualMonthlyWSREntry> => {
+  const empty: Record<number, ManualMonthlyWSREntry> = {};
+  MONTH_NAMES.forEach((m, idx) => {
+    empty[idx] = {
+      monthIndex: idx,
+      monthName: m.full,
+      year: yearNum,
+      totalStrike: 0,
+      strikeWithDamage: 0,
+      strikeNoDamage: 0,
+      totalOccurrence: 0,
+      totalPatroli: 0,
+      totalSatwa: 0,
+      notes: ''
+    };
+  });
+  return empty;
+};
 
-export const WildlifeStrikeMonthlyChart: React.FC<WildlifeStrikeMonthlyChartProps> = ({ 
+export const WildlifeStrikeMonthlyChart: React.FC<WildlifeStrikeMonthlyChartProps> = ({
   strikes,
   monthlyDocuments = [],
   onOpenUploadMonthly,
   onOpenFullPopulationDashboard
 }) => {
-  // Chart visual modes
-  const [chartMode, setChartMode] = useState<'mom' | 'annual-trend' | 'yoy' | 'damage'>('mom');
-  const [barChartMetric, setBarChartMetric] = useState<'strikes' | 'patrols' | 'occurrences' | 'satwa' | 'multi'>('strikes');
   const [selectedYear, setSelectedYear] = useState<string>('2026');
-  const [useIntegratedBaseline, setUseIntegratedBaseline] = useState<boolean>(true);
-  const [showTableDetails, setShowTableDetails] = useState<boolean>(false);
-  const [showTargetLine, setShowTargetLine] = useState<boolean>(true);
+  const [savedManualEntries, setSavedManualEntries] = useState<Record<number, ManualMonthlyWSREntry>>({});
+  const [formData, setFormData] = useState<Record<number, ManualMonthlyWSREntry>>(() =>
+    createEmptyMonthEntries(2026)
+  );
+  const [officerName, setOfficerName] = useState<string>('Petugas Unit WHU');
+  const [isSaving, setIsSaving] = useState<boolean>(false);
+  const [hasUnsavedChanges, setHasUnsavedChanges] = useState<boolean>(false);
+  const [feedbackMsg, setFeedbackMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [confirmClearCloud, setConfirmClearCloud] = useState<boolean>(false);
   const [showBirdPopulationTable, setShowBirdPopulationTable] = useState<boolean>(false);
+  const [showBarChart, setShowBarChart] = useState<boolean>(true);
+  const [barMetric, setBarMetric] = useState<'strikes' | 'occurrences' | 'patrols' | 'satwa' | 'multi'>('strikes');
 
-  // Manual Monthly WSR states
-  const [manualEntries, setManualEntries] = useState<Record<number, ManualMonthlyWSREntry>>({});
-  const [isManualModalOpen, setIsManualModalOpen] = useState<boolean>(false);
-  const [manualModalFocusMonth, setManualModalFocusMonth] = useState<number | undefined>(undefined);
-  const [isManualEnabled, setIsManualEnabled] = useState<boolean>(true);
-
-  // Real-time synchronization of manual entries from Firestore across all devices
-  useEffect(() => {
-    const effectiveYear = selectedYear === 'all' ? '2026' : selectedYear;
-    const unsubscribe = subscribeToManualMonthlyWSR(effectiveYear, (entries) => {
-      setManualEntries(entries || {});
+  const availableYears = useMemo(() => {
+    const years = new Set<string>(['2025', '2026', '2027']);
+    strikes.forEach((s) => {
+      if (s.createdAt) {
+        const y = new Date(s.createdAt).getFullYear();
+        if (!isNaN(y)) years.add(String(y));
+      }
+      const match = s.hariTanggal?.match(/\b(20\d{2})\b/);
+      if (match) years.add(match[1]);
     });
+    monthlyDocuments.forEach((doc) => {
+      if (doc.periodeTahun) years.add(String(doc.periodeTahun));
+    });
+    return Array.from(years).sort().reverse();
+  }, [strikes, monthlyDocuments]);
+
+  // Subscribe to Firestore manual entries for selected year
+  useEffect(() => {
+    const yNum = Number(selectedYear) || 2026;
+    setSavedManualEntries({});
+    setFormData(createEmptyMonthEntries(yNum));
+    setHasUnsavedChanges(false);
+    setConfirmClearCloud(false);
+
+    const unsubscribe = subscribeToManualMonthlyWSR(selectedYear, (entries) => {
+      const normalized = createEmptyMonthEntries(yNum);
+      if (entries) {
+        Object.keys(entries).forEach((k) => {
+          const idx = Number(k);
+          const item = entries[idx];
+          if (idx >= 0 && idx < 12 && item) {
+            normalized[idx] = {
+              monthIndex: idx,
+              monthName: MONTH_NAMES[idx].full,
+              year: yNum,
+              totalStrike: toNumber(item.totalStrike),
+              strikeWithDamage: toNumber(item.strikeWithDamage),
+              strikeNoDamage: Math.max(
+                0,
+                toNumber(item.totalStrike) - toNumber(item.strikeWithDamage)
+              ),
+              totalOccurrence: toNumber(item.totalOccurrence),
+              totalPatroli: toNumber(item.totalPatroli),
+              totalSatwa: toNumber(item.totalSatwa),
+              notes: item.notes || '',
+              updatedAt: item.updatedAt,
+              updatedBy: item.updatedBy
+            };
+          }
+        });
+        setSavedManualEntries(entries);
+      }
+      setFormData(normalized);
+      setHasUnsavedChanges(false);
+    });
+
     return () => unsubscribe();
   }, [selectedYear]);
 
-  // Count active manual entries for current view
-  const manualCountForYear = useMemo(() => {
-    return Object.values(manualEntries).filter(
-      e => (e.totalStrike > 0 || e.strikeWithDamage > 0 || (e.notes && e.notes.trim().length > 0))
-    ).length;
-  }, [manualEntries]);
-
-  // Check if any uploaded monthly document contains bird population matrix from sheet 1.7.2
   const activeBirdPopulation = useMemo(() => {
     for (const doc of monthlyDocuments) {
       if (doc.birdPopulationData && doc.birdPopulationData.species && doc.birdPopulationData.species.length > 0) {
@@ -251,633 +254,392 @@ export const WildlifeStrikeMonthlyChart: React.FC<WildlifeStrikeMonthlyChartProp
     return null;
   }, [monthlyDocuments]);
 
-  // Extract available years from strike reports + monthly documents + current year
-  const availableYears = useMemo(() => {
-    const years = new Set<string>();
-    years.add('2026');
-    years.add('2025');
-
-    strikes.forEach(s => {
-      if (s.createdAt) {
-        const y = new Date(s.createdAt).getFullYear();
-        if (!isNaN(y)) years.add(String(y));
-      }
-      const match = s.hariTanggal?.match(/\b(20\d{2})\b/);
-      if (match) years.add(match[1]);
-    });
-
-    monthlyDocuments.forEach(doc => {
-      if (doc.periodeTahun) {
-        years.add(String(doc.periodeTahun));
-      }
-    });
-
-    return Array.from(years).sort().reverse();
-  }, [strikes, monthlyDocuments]);
-
-  // Robust parsing of strike date to month (0 - 11)
   const parseStrikeMonth = (s: WildlifeStrikeReport): { month: number; year: number } | null => {
-    // 1. Try ISO createdAt
     if (s.createdAt) {
       const d = new Date(s.createdAt);
       if (!isNaN(d.getTime())) {
         return { month: d.getMonth(), year: d.getFullYear() };
       }
     }
-    // 2. Try hariTanggal string
     if (s.hariTanggal) {
-      // Check year
       const yMatch = s.hariTanggal.match(/\b(20\d{2})\b/);
       const foundYear = yMatch ? parseInt(yMatch[1], 10) : 2026;
-
-      // Use normalized month index
       const mIdx = getNormalizedMonthIndex(s.hariTanggal);
-      if (mIdx !== -1) {
-        return { month: mIdx, year: foundYear };
-      }
+      if (mIdx !== -1) return { month: mIdx, year: foundYear };
 
-      // Check YYYY-MM-DD
       const isoMatch = s.hariTanggal.match(/(\d{4})-(\d{2})-(\d{2})/);
-      if (isoMatch) {
-        return {
-          month: parseInt(isoMatch[2], 10) - 1,
-          year: parseInt(isoMatch[1], 10)
-        };
-      }
+      if (isoMatch) return { month: parseInt(isoMatch[2], 10) - 1, year: parseInt(isoMatch[1], 10) };
 
-      // Check DD/MM/YYYY or DD-MM-YYYY
       const dmyMatch = s.hariTanggal.match(/(\d{1,2})[/-](\d{1,2})[/-](\d{4})/);
-      if (dmyMatch) {
-        return {
-          month: parseInt(dmyMatch[2], 10) - 1,
-          year: parseInt(dmyMatch[3], 10)
-        };
-      }
+      if (dmyMatch) return { month: parseInt(dmyMatch[2], 10) - 1, year: parseInt(dmyMatch[3], 10) };
     }
-
     return null;
   };
 
-  // Compile monthly data points with MoM and YoY calculations
-  const monthlyData: MonthlyDataPoint[] = useMemo(() => {
-    const liveCounts = new Array(12).fill(0);
-    const liveDamageCounts = new Array(12).fill(0);
+  const handleFieldChange = (
+    monthIdx: number,
+    field: keyof ManualMonthlyWSREntry,
+    rawValue: string
+  ) => {
+    const yNum = Number(selectedYear) || 2026;
+    setFormData((prev) => {
+      const current = prev[monthIdx] || createEmptyMonthEntries(yNum)[monthIdx];
+      const updated: ManualMonthlyWSREntry = { ...current };
 
-    // Tally strikes from live database
-    strikes.forEach(s => {
-      const parsed = parseStrikeMonth(s);
-      if (!parsed) return;
-
-      // Filter by selected year if not 'all'
-      if (selectedYear !== 'all' && String(parsed.year) !== selectedYear) {
-        return;
+      if (field === 'notes') {
+        updated.notes = rawValue;
+      } else {
+        const numVal = Math.max(0, parseInt(rawValue, 10) || 0);
+        if (field === 'totalStrike') {
+          updated.totalStrike = numVal;
+          if (updated.strikeWithDamage > numVal) {
+            updated.strikeWithDamage = numVal;
+          }
+          updated.strikeNoDamage = Math.max(0, updated.totalStrike - updated.strikeWithDamage);
+        } else if (field === 'strikeWithDamage') {
+          updated.strikeWithDamage = numVal;
+          if (numVal > updated.totalStrike) {
+            updated.totalStrike = numVal;
+          }
+          updated.strikeNoDamage = Math.max(0, updated.totalStrike - updated.strikeWithDamage);
+        } else if (field === 'totalOccurrence') {
+          updated.totalOccurrence = numVal;
+        } else if (field === 'totalPatroli') {
+          updated.totalPatroli = numVal;
+        } else if (field === 'totalSatwa') {
+          updated.totalSatwa = numVal;
+        }
       }
 
-      if (parsed.month >= 0 && parsed.month < 12) {
-        liveCounts[parsed.month]++;
+      return {
+        ...prev,
+        [monthIdx]: updated
+      };
+    });
+    setHasUnsavedChanges(true);
+  };
+
+  const handleAutofillFromLiveAndDocs = () => {
+    const targetYearNum = Number(selectedYear) || 2026;
+    const liveStrikes = new Array(12).fill(0);
+    const liveDamage = new Array(12).fill(0);
+
+    strikes.forEach((s) => {
+      const parsed = parseStrikeMonth(s);
+      if (parsed && parsed.year === targetYearNum && parsed.month >= 0 && parsed.month < 12) {
+        liveStrikes[parsed.month]++;
         if (s.indikasiKerusakan === 'Ada') {
-          liveDamageCounts[parsed.month]++;
+          liveDamage[parsed.month]++;
         }
       }
     });
 
-    // Check if live data has any entries
-    const hasLiveEntries = liveCounts.some(c => c > 0);
+    const docStrikes = new Array(12).fill(0);
+    const docDamage = new Array(12).fill(0);
+    const docOcc = new Array(12).fill(0);
+    const docPatrol = new Array(12).fill(0);
+    const docSatwa = new Array(12).fill(0);
 
-    // Group and aggregate uploaded monthly documents for the current selectedYear
-    interface MonthlyGroup {
-      docs: MonthlyReportDocument[];
-      primaryDoc: MonthlyReportDocument;
-      totalStrike: number;
-      strikeWithDamage: number;
-      totalPatrol: number;
-      totalOccurrence: number;
-      totalSatwa: number;
-    }
-    const monthDocMap = new Map<number, MonthlyGroup>();
-
-    monthlyDocuments.forEach(doc => {
-      // 1. Process breakdown records if available (from multi-month Excel attachment)
+    monthlyDocuments.forEach((doc) => {
       if (doc.monthlyBreakdown && doc.monthlyBreakdown.length > 0) {
-        doc.monthlyBreakdown.forEach(rec => {
-          const isYearMatch = selectedYear === 'all' || rec.tahun === Number(selectedYear);
-          if (!isYearMatch) return;
-
-          const monthIdx = rec.bulanIndex;
-          if (monthIdx >= 0 && monthIdx < 12) {
-            const existing = monthDocMap.get(monthIdx);
-            const docStrikes = toNumber(rec.totalStrike);
-            const docDamage = toNumber(rec.strikeWithDamage);
-            const docOccurrences = toNumber(rec.totalOccurrence);
-            const docSatwa = toNumber(rec.totalSatwa);
-            const docPatrols = 0;
-
-            if (existing) {
-              if (!existing.docs.includes(doc)) existing.docs.push(doc);
-              existing.totalStrike = Math.max(existing.totalStrike, docStrikes);
-              existing.strikeWithDamage = Math.max(existing.strikeWithDamage, docDamage);
-              existing.totalOccurrence = Math.max(existing.totalOccurrence, docOccurrences);
-              existing.totalSatwa = Math.max(existing.totalSatwa, docSatwa);
-            } else {
-              monthDocMap.set(monthIdx, {
-                docs: [doc],
-                primaryDoc: doc,
-                totalStrike: docStrikes,
-                strikeWithDamage: docDamage,
-                totalPatrol: docPatrols,
-                totalOccurrence: docOccurrences,
-                totalSatwa: docSatwa
-              });
-            }
+        doc.monthlyBreakdown.forEach((mb) => {
+          if (mb.tahun === targetYearNum && mb.bulanIndex >= 0 && mb.bulanIndex < 12) {
+            docStrikes[mb.bulanIndex] = Math.max(docStrikes[mb.bulanIndex], toNumber(mb.totalStrike));
+            docDamage[mb.bulanIndex] = Math.max(docDamage[mb.bulanIndex], toNumber(mb.strikeWithDamage));
+            docOcc[mb.bulanIndex] = Math.max(docOcc[mb.bulanIndex], toNumber(mb.totalOccurrence));
+            docSatwa[mb.bulanIndex] = Math.max(docSatwa[mb.bulanIndex], toNumber(mb.totalSatwa));
           }
         });
       }
-
-      // 2. Also process primary document fields
-      const docYear = Number(doc.periodeTahun);
-      const isYearMatch = selectedYear === 'all' || docYear === Number(selectedYear);
-      if (!isYearMatch) return;
-
-      const monthIdx = getNormalizedMonthIndex(doc.periodeBulan);
-      if (monthIdx >= 0 && monthIdx < 12) {
-        const existing = monthDocMap.get(monthIdx);
-        const docStrikes = toNumber(doc.totalStrikeBulanIni);
-        const docDamage = toNumber(doc.strikeWithDamageBulanIni);
-        const docPatrols = toNumber(doc.totalPatroliBulanIni);
-        const docOccurrences = toNumber(doc.totalOccurrenceBulanIni);
-        const docSatwa = toNumber(doc.totalSatwaBulanIni);
-
-        if (existing) {
-          if (!existing.docs.includes(doc)) existing.docs.push(doc);
-          existing.totalStrike = Math.max(existing.totalStrike, docStrikes);
-          existing.strikeWithDamage = Math.max(existing.strikeWithDamage, docDamage);
-          existing.totalPatrol = Math.max(existing.totalPatrol, docPatrols);
-          existing.totalOccurrence = Math.max(existing.totalOccurrence, docOccurrences);
-          existing.totalSatwa = Math.max(existing.totalSatwa, docSatwa);
-        } else {
-          monthDocMap.set(monthIdx, {
-            docs: [doc],
-            primaryDoc: doc,
-            totalStrike: docStrikes,
-            strikeWithDamage: docDamage,
-            totalPatrol: docPatrols,
-            totalOccurrence: docOccurrences,
-            totalSatwa: docSatwa
-          });
+      if (Number(doc.periodeTahun) === targetYearNum) {
+        const mIdx = getNormalizedMonthIndex(doc.periodeBulan);
+        if (mIdx >= 0 && mIdx < 12) {
+          docStrikes[mIdx] = Math.max(docStrikes[mIdx], toNumber(doc.totalStrikeBulanIni));
+          docDamage[mIdx] = Math.max(docDamage[mIdx], toNumber(doc.strikeWithDamageBulanIni));
+          docOcc[mIdx] = Math.max(docOcc[mIdx], toNumber(doc.totalOccurrenceBulanIni));
+          docPatrol[mIdx] = Math.max(docPatrol[mIdx], toNumber(doc.totalPatroliBulanIni));
+          docSatwa[mIdx] = Math.max(docSatwa[mIdx], toNumber(doc.totalSatwaBulanIni));
         }
       }
     });
 
-    let cumulativeYtd = 0;
-    let priorCumulativeYtd = 0;
-
-    return MONTH_NAMES.map((m, idx) => {
-      let count = liveCounts[idx];
-      let damage = liveDamageCounts[idx];
-      const uploadedGroup = monthDocMap.get(idx);
-      const manualEntry = isManualEnabled ? manualEntries[idx] : undefined;
-
-      let hasManualOverride = false;
-      let manualNotes = '';
-
-      // 1. Manual Monthly WSR Input (Highest priority if present)
-      if (manualEntry && (manualEntry.totalStrike > 0 || manualEntry.strikeWithDamage > 0 || (manualEntry.notes && manualEntry.notes.trim().length > 0))) {
-        count = manualEntry.totalStrike;
-        damage = manualEntry.strikeWithDamage;
-        hasManualOverride = true;
-        manualNotes = manualEntry.notes || '';
-      } else if (uploadedGroup) {
-        // 2. Document data from official uploaded reports
-        count = Math.max(count, uploadedGroup.totalStrike);
-        damage = Math.max(damage, uploadedGroup.strikeWithDamage);
-        // CRITICAL: Do NOT let baseline overwrite uploaded document data!
-      } else if (useIntegratedBaseline && !hasLiveEntries) {
-        // Full baseline display when database is empty
-        count = BASELINE_HISTORICAL_STRIKES[idx];
-        damage = idx % 3 === 0 ? 1 : 0;
-      } else if (useIntegratedBaseline && hasLiveEntries) {
-        // If live entries exist, blend live records on top of baseline for prior months without documents
-        if (count === 0 && idx < 9) { // Months Jan - Sep (past months up to current time Sept 2026)
-          count = BASELINE_HISTORICAL_STRIKES[idx];
-          damage = idx % 4 === 0 ? 1 : 0;
-        }
-      }
-
-      // Prior year reference count (e.g. 2025 or selectedYear - 1)
-      let priorYearCount = PRIOR_YEAR_2025_BENCHMARK[idx];
-      const targetPriorYear = parseInt(selectedYear === 'all' ? '2026' : selectedYear, 10) - 1;
-      
-      let foundPriorBreakdownCount: number | null = null;
-      for (const d of monthlyDocuments) {
-        if (d.monthlyBreakdown && d.monthlyBreakdown.length > 0) {
-          const matched = d.monthlyBreakdown.find(r => r.bulanIndex === idx && r.tahun === targetPriorYear);
-          if (matched) {
-            foundPriorBreakdownCount = toNumber(matched.totalStrike);
-            break;
-          }
-        }
-      }
-
-      if (foundPriorBreakdownCount !== null) {
-        priorYearCount = foundPriorBreakdownCount;
-      } else {
-        const priorYearDocs = monthlyDocuments.filter(
-          d => getNormalizedMonthIndex(d.periodeBulan) === idx && Number(d.periodeTahun) === targetPriorYear
-        );
-        if (priorYearDocs.length > 0) {
-          priorYearCount = priorYearDocs.reduce((acc, d) => acc + toNumber(d.totalStrikeBulanIni), 0);
-        }
-      }
-
-      const targetThreshold = SAFETY_TARGET_BENCHMARK[idx];
-
-      // Prior month count for MoM calculation
-      let prevCount = 0;
-      if (idx === 0) {
-        // Check prior year Dec document or breakdown if exists
-        const priorYear = parseInt(selectedYear === 'all' ? '2026' : selectedYear, 10) - 1;
-        let foundDecBreakdownCount: number | null = null;
-        for (const d of monthlyDocuments) {
-          if (d.monthlyBreakdown && d.monthlyBreakdown.length > 0) {
-            const matched = d.monthlyBreakdown.find(r => r.bulanIndex === 11 && r.tahun === priorYear);
-            if (matched) {
-              foundDecBreakdownCount = toNumber(matched.totalStrike);
-              break;
-            }
-          }
-        }
-
-        if (foundDecBreakdownCount !== null) {
-          prevCount = foundDecBreakdownCount;
-        } else {
-          const decDoc = monthlyDocuments.find(
-            d => getNormalizedMonthIndex(d.periodeBulan) === 11 && Number(d.periodeTahun) === priorYear
-          );
-          if (decDoc && decDoc.totalStrikeBulanIni !== undefined) {
-            prevCount = toNumber(decDoc.totalStrikeBulanIni);
-          } else {
-            prevCount = PRIOR_YEAR_2025_BENCHMARK[11]; // Dec prior year
-          }
-        }
-      } else {
-        // Check previous month uploaded document or live count
-        const prevGroup = monthDocMap.get(idx - 1);
-        if (prevGroup) {
-          prevCount = Math.max(liveCounts[idx - 1], prevGroup.totalStrike);
-        } else {
-          const prevLive = liveCounts[idx - 1];
-          if (useIntegratedBaseline && !hasLiveEntries) {
-            prevCount = BASELINE_HISTORICAL_STRIKES[idx - 1];
-          } else if (useIntegratedBaseline && hasLiveEntries && prevLive === 0 && (idx - 1) < 9) {
-            prevCount = BASELINE_HISTORICAL_STRIKES[idx - 1];
-          } else {
-            prevCount = prevLive;
-          }
-        }
-      }
-
-      // Safe MoM Calculations
-      const { delta: momDelta, percent: momPercent, direction: trendDirection } = calculateSafeMoM(count, prevCount);
-
-      // YoY Calculations
-      const yoyDelta = count - priorYearCount;
-      let yoyPercent = 0;
-      if (priorYearCount > 0) {
-        yoyPercent = Math.round(((count - priorYearCount) / priorYearCount) * 100);
-      }
-
-      // Cumulative YTD calculations
-      cumulativeYtd += count;
-      priorCumulativeYtd += priorYearCount;
-
-      const strikesWithDamage = damage;
-      const strikesNoDamage = Math.max(0, count - damage);
-
-      return {
-        monthKey: m.key,
-        monthName: m.full,
-        shortMonth: m.short,
-        strikes: count,
-        prevMonthStrikes: prevCount,
-        momDelta,
-        momPercent,
-        trendDirection,
-        strikesWithDamage,
-        strikesNoDamage,
-        priorYearStrikes: priorYearCount,
-        yoyDelta,
-        yoyPercent,
-        ytdStrikes: cumulativeYtd,
-        priorYtdStrikes: priorCumulativeYtd,
-        safetyTargetThreshold: targetThreshold,
-        season: m.season,
-        seasonLabel: m.seasonLabel,
-        weatherRisk: m.weather,
-        recommendedMitigation: m.mitigation,
-        hasMonthlyDocument: Boolean(uploadedGroup),
-        monthlyDocumentName: uploadedGroup?.primaryDoc.fileName,
-        monthlyDocumentFormat: uploadedGroup?.primaryDoc.fileType,
-        hasManualOverride,
-        manualNotes,
-        isManualVerified: hasManualOverride,
-        monthlyPatrols: (manualEntry && manualEntry.totalPatroli) ? manualEntry.totalPatroli : (uploadedGroup ? uploadedGroup.totalPatrol : (useIntegratedBaseline && idx < 9 ? (82 + (idx % 4) * 4) : 0)),
-        monthlyOccurrences: (manualEntry && manualEntry.totalOccurrence) ? manualEntry.totalOccurrence : (uploadedGroup ? uploadedGroup.totalOccurrence : (useIntegratedBaseline && idx < 9 ? (6 + (idx % 3) * 2) : 0)),
-        monthlySatwa: (manualEntry && manualEntry.totalSatwa) ? manualEntry.totalSatwa : (uploadedGroup ? uploadedGroup.totalSatwa : (useIntegratedBaseline && idx < 9 ? (1150 + (idx % 5) * 220) : 0)),
-        patrolTarget: 90
-      };
+    setFormData((prev) => {
+      const next: Record<number, ManualMonthlyWSREntry> = { ...prev };
+      MONTH_NAMES.forEach((m, idx) => {
+        const totStrike = Math.max(liveStrikes[idx], docStrikes[idx]);
+        const totDam = Math.min(totStrike, Math.max(liveDamage[idx], docDamage[idx]));
+        next[idx] = {
+          monthIndex: idx,
+          monthName: m.full,
+          year: targetYearNum,
+          totalStrike: totStrike,
+          strikeWithDamage: totDam,
+          strikeNoDamage: Math.max(0, totStrike - totDam),
+          totalOccurrence: docOcc[idx],
+          totalPatroli: docPatrol[idx],
+          totalSatwa: docSatwa[idx],
+          notes: prev[idx]?.notes || (totStrike > 0 ? 'Disalin dari data laporan & arsip' : '')
+        };
+      });
+      return next;
     });
-  }, [strikes, monthlyDocuments, selectedYear, useIntegratedBaseline, manualEntries, isManualEnabled]);
 
-  // Aggregate executive metrics
-  const integratedDocsCount = useMemo(() => {
-    return monthlyData.filter(m => m.hasMonthlyDocument).length;
-  }, [monthlyData]);
-
-  const totalStrikesInView = useMemo(() => {
-    return monthlyData.reduce((acc, m) => acc + m.strikes, 0);
-  }, [monthlyData]);
-
-  const totalDamageInView = useMemo(() => {
-    return monthlyData.reduce((acc, m) => acc + m.strikesWithDamage, 0);
-  }, [monthlyData]);
-
-  const priorYearTotalInView = useMemo(() => {
-    return monthlyData.reduce((acc, m) => acc + m.priorYearStrikes, 0);
-  }, [monthlyData]);
-
-  // Overall Annual Trend Direction (YoY comparison)
-  const annualTrendYoY = useMemo(() => {
-    if (priorYearTotalInView === 0) return { delta: 0, percent: 0, direction: 'stable' as const };
-    const delta = totalStrikesInView - priorYearTotalInView;
-    const percent = Math.round((delta / priorYearTotalInView) * 100);
-    const direction = delta > 0 ? ('up' as const) : delta < 0 ? ('down' as const) : ('stable' as const);
-    return { delta, percent, direction };
-  }, [totalStrikesInView, priorYearTotalInView]);
-
-  // Latest Month MoM Trend (active month or last evaluated month, e.g. September / idx 8)
-  const latestEvaluatedMonth = useMemo(() => {
-    // Current local month is September (index 8)
-    const currentMonthIdx = 8;
-    return monthlyData[currentMonthIdx] || monthlyData[monthlyData.length - 1];
-  }, [monthlyData]);
-
-  // Peak Month identification
-  const peakMonth = useMemo(() => {
-    let max = -1;
-    let peak = monthlyData[0];
-    monthlyData.forEach(m => {
-      if (m.strikes > max) {
-        max = m.strikes;
-        peak = m;
-      }
+    setHasUnsavedChanges(true);
+    setFeedbackMsg({
+      type: 'success',
+      text: `Data laporan live & arsip tahun ${selectedYear} berhasil disalin ke tabel. Klik "Simpan Data Manual" untuk menyimpan ke database.`
     });
-    return peak;
-  }, [monthlyData]);
-
-  // Lowest Risk Month (Best Mitigation)
-  const lowestMonth = useMemo(() => {
-    let min = 9999;
-    let lowest = monthlyData[0];
-    monthlyData.forEach(m => {
-      if (m.strikes < min && m.strikes >= 0) {
-        min = m.strikes;
-        lowest = m;
-      }
-    });
-    return lowest;
-  }, [monthlyData]);
-
-  const damageRate = totalStrikesInView > 0 
-    ? Math.round((totalDamageInView / totalStrikesInView) * 100) 
-    : 0;
-
-  // Custom Rich Tooltip for Recharts
-  const CustomTooltip = ({ active, payload }: any) => {
-    if (!active || !payload || !payload.length) return null;
-    const data: MonthlyDataPoint = payload[0]?.payload;
-    if (!data) return null;
-
-    const isRiskUp = data.momDelta > 0;
-    const isRiskDown = data.momDelta < 0;
-
-    return (
-      <div className="bg-slate-900/95 backdrop-blur-md text-white p-4 rounded-xl shadow-2xl border border-slate-700/90 text-xs min-w-[280px] max-w-xs z-50 animate-in fade-in zoom-in-95">
-        {/* Header */}
-        <div className="flex items-center justify-between border-b border-slate-800 pb-2 mb-2.5">
-          <div className="flex items-center space-x-1.5 font-bold text-sm text-sky-400">
-            <Calendar className="w-4 h-4" />
-            <span>{data.monthName} ({selectedYear === 'all' ? '2026' : selectedYear})</span>
-          </div>
-          <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-            data.season === 'migrasi'
-              ? 'bg-rose-950 text-rose-300 border border-rose-800'
-              : data.season === 'pancaroba'
-              ? 'bg-amber-950 text-amber-300 border border-amber-800'
-              : 'bg-emerald-950 text-emerald-300 border border-emerald-800'
-          }`}>
-            {data.season === 'migrasi' ? 'Musim Migrasi (Tinggi)' : data.season === 'pancaroba' ? 'Pancaroba (Sedang)' : 'Kemarau (Rendah)'}
-          </span>
-        </div>
-
-        {/* Primary Metrics */}
-        <div className="space-y-2">
-          <div className="flex items-center justify-between bg-slate-800/60 p-2 rounded-lg">
-            <span className="text-slate-300 font-medium">Total Laporan Strike:</span>
-            <span className="font-mono font-bold text-white text-base">{data.strikes} Kejadian</span>
-          </div>
-
-          {/* MoM Comparison Badge */}
-          <div className="flex items-center justify-between text-[11px] px-1">
-            <span className="text-slate-400">vs Bulan Sebelumnya:</span>
-            <div className="flex items-center gap-1.5">
-              <span className="text-slate-400 font-mono">({data.prevMonthStrikes} Kejadian)</span>
-              <span className={`px-1.5 py-0.5 rounded font-bold font-mono text-[10px] flex items-center gap-0.5 ${
-                isRiskUp 
-                  ? 'bg-rose-950 text-rose-300 border border-rose-800' 
-                  : isRiskDown 
-                  ? 'bg-emerald-950 text-emerald-300 border border-emerald-800'
-                  : 'bg-slate-800 text-slate-300'
-              }`}>
-                {isRiskUp ? <ArrowUpRight className="w-3 h-3 text-rose-400" /> : isRiskDown ? <ArrowDownRight className="w-3 h-3 text-emerald-400" /> : <Minus className="w-3 h-3 text-slate-400" />}
-                {data.momDelta > 0 ? `+${data.momDelta}` : `${data.momDelta}`} ({data.momPercent > 0 ? `+${data.momPercent}%` : `${data.momPercent}%`})
-              </span>
-            </div>
-          </div>
-
-          {/* YoY Comparison */}
-          <div className="flex items-center justify-between text-[11px] px-1">
-            <span className="text-slate-400">vs Tahun Lalu (2025):</span>
-            <span className="font-mono text-sky-300 font-medium">
-              {data.priorYearStrikes} Kejadian ({data.yoyDelta > 0 ? `+${data.yoyDelta}` : data.yoyDelta})
-            </span>
-          </div>
-
-          {/* Damage Severity */}
-          <div className="flex items-center justify-between text-[11px] px-1">
-            <span className="text-slate-400">Ada Kerusakan Pesawat:</span>
-            <span className={`font-mono font-semibold ${data.strikesWithDamage > 0 ? 'text-rose-400' : 'text-emerald-400'}`}>
-              {data.strikesWithDamage} Kasus ({data.strikes > 0 ? Math.round((data.strikesWithDamage / data.strikes) * 100) : 0}%)
-            </span>
-          </div>
-
-          {/* Safety Target Limit */}
-          {showTargetLine && (
-            <div className="flex items-center justify-between text-[11px] px-1 pt-1 border-t border-slate-800 text-slate-400">
-              <span className="text-teal-300">Ambang Toleransi ICAO:</span>
-              <span className="font-mono text-teal-300 font-medium">Maks. {data.safetyTargetThreshold} Kasus</span>
-            </div>
-          )}
-
-          {/* Uploaded Document Badge Indicator */}
-          {data.hasMonthlyDocument && (
-            <div className="p-2 rounded-lg bg-sky-950/70 border border-sky-800/80 text-[11px] space-y-1 mt-1">
-              <div className="flex items-center justify-between text-sky-300 font-semibold">
-                <span className="flex items-center gap-1">
-                  <FileText className="w-3.5 h-3.5 text-sky-400" />
-                  Data Laporan Bulanan Terunggah:
-                </span>
-                <span className="text-[10px] uppercase font-bold px-1.5 py-0.2 bg-sky-800 text-sky-200 rounded">
-                  {data.monthlyDocumentFormat || 'Dokumen'}
-                </span>
-              </div>
-              <p className="text-[10px] text-slate-300 truncate font-mono">
-                {data.monthlyDocumentName}
-              </p>
-              <div className="grid grid-cols-2 gap-1 text-[10px] text-slate-300 pt-0.5 border-t border-sky-900/80">
-                {data.monthlyPatrols !== undefined && (
-                  <span>• Patroli: <strong>{data.monthlyPatrols}</strong></span>
-                )}
-                {data.monthlyOccurrences !== undefined && (
-                  <span>• Occurrence: <strong>{data.monthlyOccurrences}</strong></span>
-                )}
-                {data.monthlySatwa !== undefined && (
-                  <span className="col-span-2">• Satwa Teramati: <strong>{data.monthlySatwa.toLocaleString('id-ID')} ekor</strong></span>
-                )}
-              </div>
-            </div>
-          )}
-
-          {/* Manual Input Override Badge Indicator */}
-          {data.hasManualOverride && (
-            <div className="p-2 rounded-lg bg-amber-950/70 border border-amber-700/80 text-[11px] space-y-1 mt-1">
-              <div className="flex items-center justify-between text-amber-300 font-semibold">
-                <span className="flex items-center gap-1">
-                  <Sliders className="w-3.5 h-3.5 text-amber-400" />
-                  Data Kalibrasi Manual WHU:
-                </span>
-                <span className="text-[10px] uppercase font-bold px-1.5 py-0.2 bg-amber-800 text-amber-100 rounded">
-                  Diverifikasi
-                </span>
-              </div>
-              {data.manualNotes && (
-                <p className="text-[10px] text-amber-200/90 italic bg-amber-950/40 p-1.5 rounded border border-amber-900/60 font-mono">
-                  "{data.manualNotes}"
-                </p>
-              )}
-            </div>
-          )}
-        </div>
-
-        {/* Management Guidance */}
-        <div className="mt-2.5 pt-2 border-t border-slate-800 text-[10px] text-slate-400 leading-snug">
-          <p className="font-semibold text-slate-300 flex items-center gap-1 mb-0.5">
-            <Info className="w-3 h-3 text-sky-400" />
-            Rekomendasi Tindakan Mitigasi:
-          </p>
-          <p className="text-slate-300">{data.recommendedMitigation}</p>
-        </div>
-      </div>
-    );
+    setTimeout(() => setFeedbackMsg(null), 5000);
   };
 
+  const handleResetInputs = () => {
+    const yNum = Number(selectedYear) || 2026;
+    setFormData(createEmptyMonthEntries(yNum));
+    setHasUnsavedChanges(true);
+    setFeedbackMsg({
+      type: 'success',
+      text: `Seluruh kolom input tahun ${selectedYear} dikosongkan ke 0. Klik "Simpan Data Manual" jika ingin menyimpan hasil reset.`
+    });
+    setTimeout(() => setFeedbackMsg(null), 4000);
+  };
+
+  const handleSaveManualData = async () => {
+    setIsSaving(true);
+    setFeedbackMsg(null);
+    try {
+      const yNum = Number(selectedYear) || 2026;
+      const nowIso = new Date().toISOString();
+      const cleaned: Record<number, ManualMonthlyWSREntry> = {};
+
+      MONTH_NAMES.forEach((m, idx) => {
+        const item = formData[idx];
+        const tot = toNumber(item?.totalStrike);
+        const dam = Math.min(tot, toNumber(item?.strikeWithDamage));
+        cleaned[idx] = {
+          monthIndex: idx,
+          monthName: m.full,
+          year: yNum,
+          totalStrike: tot,
+          strikeWithDamage: dam,
+          strikeNoDamage: Math.max(0, tot - dam),
+          totalOccurrence: toNumber(item?.totalOccurrence),
+          totalPatroli: toNumber(item?.totalPatroli),
+          totalSatwa: toNumber(item?.totalSatwa),
+          notes: (item?.notes || '').trim(),
+          updatedAt: nowIso,
+          updatedBy: officerName.trim() || 'Petugas Unit WHU'
+        };
+      });
+
+      await saveManualMonthlyWSRToFirestore(
+        selectedYear,
+        cleaned,
+        officerName.trim() || 'Petugas Unit WHU'
+      );
+      setSavedManualEntries(cleaned);
+      setHasUnsavedChanges(false);
+      setFeedbackMsg({
+        type: 'success',
+        text: `Data input manual tahun ${selectedYear} berhasil disimpan dan disinkronkan ke cloud database.`
+      });
+      setTimeout(() => setFeedbackMsg(null), 5000);
+    } catch (error) {
+      console.error('Gagal menyimpan input manual bulanan:', error);
+      setFeedbackMsg({
+        type: 'error',
+        text: 'Gagal menyimpan data manual ke database. Periksa koneksi dan coba kembali.'
+      });
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const handleClearFromCloud = async () => {
+    setIsSaving(true);
+    try {
+      await clearManualMonthlyWSRFromFirestore(selectedYear);
+      const yNum = Number(selectedYear) || 2026;
+      setSavedManualEntries({});
+      setFormData(createEmptyMonthEntries(yNum));
+      setHasUnsavedChanges(false);
+      setConfirmClearCloud(false);
+      setFeedbackMsg({
+        type: 'success',
+        text: `Data manual tahun ${selectedYear} berhasil dihapus dari database cloud.`
+      });
+      setTimeout(() => setFeedbackMsg(null), 4000);
+    } catch (error) {
+      console.error('Gagal menghapus data manual:', error);
+      setFeedbackMsg({
+        type: 'error',
+        text: 'Gagal menghapus data manual dari database cloud.'
+      });
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const totals = useMemo(() => {
+    let totalStrike = 0;
+    let totalDamage = 0;
+    let totalNoDamage = 0;
+    let totalOccurrence = 0;
+    let totalPatroli = 0;
+    let totalSatwa = 0;
+    let filledMonths = 0;
+    let peakMonthName = '-';
+    let peakCount = 0;
+
+    MONTH_NAMES.forEach((m, idx) => {
+      const row = formData[idx];
+      if (!row) return;
+      const s = toNumber(row.totalStrike);
+      const d = toNumber(row.strikeWithDamage);
+      const nd = Math.max(0, s - d);
+      const occ = toNumber(row.totalOccurrence);
+      const pat = toNumber(row.totalPatroli);
+      const sat = toNumber(row.totalSatwa);
+
+      totalStrike += s;
+      totalDamage += d;
+      totalNoDamage += nd;
+      totalOccurrence += occ;
+      totalPatroli += pat;
+      totalSatwa += sat;
+
+      if (s > 0 || d > 0 || occ > 0 || pat > 0 || sat > 0 || (row.notes && row.notes.trim().length > 0)) {
+        filledMonths++;
+      }
+      if (s > peakCount) {
+        peakCount = s;
+        peakMonthName = m.full;
+      }
+    });
+
+    const damageRate = totalStrike > 0 ? Math.round((totalDamage / totalStrike) * 100) : 0;
+
+    return {
+      totalStrike,
+      totalDamage,
+      totalNoDamage,
+      totalOccurrence,
+      totalPatroli,
+      totalSatwa,
+      filledMonths,
+      peakMonthName,
+      peakCount,
+      damageRate
+    };
+  }, [formData]);
+
+  const chartData = useMemo(() => {
+    return MONTH_NAMES.map((m, idx) => {
+      const row = formData[idx];
+      const totalStrike = toNumber(row?.totalStrike);
+      const strikeWithDamage = Math.min(totalStrike, toNumber(row?.strikeWithDamage));
+      const strikeNoDamage = Math.max(0, totalStrike - strikeWithDamage);
+      const totalOccurrence = toNumber(row?.totalOccurrence);
+      const totalPatroli = toNumber(row?.totalPatroli);
+      const totalSatwa = toNumber(row?.totalSatwa);
+
+      return {
+        shortMonth: m.short,
+        monthName: m.full,
+        season: m.season,
+        seasonLabel: m.seasonLabel,
+        totalStrike,
+        strikeWithDamage,
+        strikeNoDamage,
+        totalOccurrence,
+        totalPatroli,
+        totalSatwa,
+        notes: row?.notes || ''
+      };
+    });
+  }, [formData]);
+
+  const hasSavedManualData = Object.keys(savedManualEntries).length > 0;
+
+  const metricLabelMap: Record<'strikes' | 'occurrences' | 'patrols' | 'satwa' | 'multi', string> = {
+    strikes: 'Wildlife Strike (WSR — Ada Kerusakan & Tanpa Kerusakan)',
+    occurrences: 'Wildlife Hazard Occurrence (WHR)',
+    patrols: 'Patroli & Inspeksi Harian (WOR)',
+    satwa: 'Populasi Satwa Teramati (Ekor)',
+    multi: 'Perbandingan Multi-Indikator (WSR, WHR & WOR)'
+  };
+
+  const handlePrintBarChart = () => {
+    if (!showBarChart) {
+      setShowBarChart(true);
+      window.setTimeout(() => printChartSection('manual-monthly-input-section'), 150);
+    } else {
+      printChartSection('manual-monthly-input-section');
+    }
+  };
+
+  const printTimestamp = new Date().toLocaleDateString('id-ID', {
+    day: '2-digit',
+    month: 'long',
+    year: 'numeric'
+  });
+
   return (
-    <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden" id="wildlife-strike-monthly-chart">
-      {/* Header & Controls */}
-      <div className="p-5 border-b border-slate-100 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+    <div
+      className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden print:border-0 print:shadow-none print:rounded-none"
+      id="manual-monthly-input-section"
+    >
+      {/* Official Aviation Print Letterhead (Visible only on Print / Save PDF) */}
+      <div className="print-only pb-3 mb-3 border-b-2 border-sky-800">
+        <div className="flex items-start justify-between gap-4">
+          <div>
+            <p className="text-[10px] font-bold tracking-widest text-sky-800 uppercase">
+              PT ANGKASA PURA INDONESIA (PERSERO) · BANDAR UDARA INTERNASIONAL SOEKARNO-HATTA (WIII)
+            </p>
+            <h1 className="text-lg font-extrabold text-slate-900 mt-0.5 tracking-tight">
+              LAPORAN GRAFIK BATANG &amp; REKAPITULASI DATA WILDLIFE HAZARD MANAGEMENT (WHU)
+            </h1>
+            <p className="text-[11px] text-slate-600 mt-0.5">
+              Indikator Grafik: <strong className="text-slate-900">{metricLabelMap[barMetric]}</strong> · Periode: <strong className="text-slate-900">Januari – Desember {selectedYear}</strong>
+            </p>
+          </div>
+          <div className="text-right text-[10px] text-slate-600 font-mono shrink-0 border-l-2 border-amber-500 pl-3">
+            <p className="font-bold text-slate-900">DOK. WHU-STAT-{selectedYear}</p>
+            <p>Acuan: ICAO Doc 9137 Part 3 &amp; KP 326</p>
+            <p>Dicetak: {printTimestamp}</p>
+            <p>Petugas: {officerName || 'Petugas Unit WHU'}</p>
+          </div>
+        </div>
+      </div>
+
+      {/* Header & Toolbar (Screen Only) */}
+      <div className="no-print p-5 border-b border-slate-100 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div>
           <div className="flex items-center space-x-2 flex-wrap gap-y-1">
-            <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-rose-50 text-rose-700 border border-rose-200">
-              ANALISIS RISIKO TAHUNAN &amp; KOMPARASI BULANAN
+            <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-sky-50 text-sky-700 border border-sky-200 flex items-center gap-1">
+              <Sliders className="w-3 h-3 text-sky-600" />
+              INPUT MANUAL DATA BULANAN WHU
             </span>
-            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-sky-50 text-sky-700 border border-sky-200 flex items-center gap-1">
-              <Sparkles className="w-3 h-3 text-sky-600" />
-              Recharts Analytics Engine
+            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200">
+              {totals.filledMonths} / 12 Bulan Terisi
             </span>
-            {monthlyDocuments.length > 0 && (
-              <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200 flex items-center gap-1">
-                <FileText className="w-3 h-3 text-indigo-600" />
-                {monthlyDocuments.length} Dokumen Terunggah Terintegrasi
+            {hasUnsavedChanges && (
+              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-50 text-rose-700 border border-rose-200">
+                Perubahan belum disimpan
               </span>
             )}
-            <span className="text-xs text-slate-400">ICAO Doc 9137 Part 3 &amp; KP 326</span>
           </div>
 
           <h3 className="text-base sm:text-lg font-bold text-slate-900 mt-1.5 flex items-center gap-2">
-            Visualisasi &amp; Perbandingan Tren Wildlife Strike Bulan ke Bulan
+            <BarChart3 className="w-5 h-5 text-sky-600 shrink-0" />
+            <span>Grafik Batang &amp; Input Manual Bulanan (WSR, WHR, Patroli &amp; Satwa)</span>
           </h3>
           <p className="text-xs text-slate-500 mt-0.5">
-            Monitoring komparasi fluktuasi total insiden antar-bulan (Month-over-Month) untuk mendeteksi tren peningkatan atau penurunan risiko tahunan secara proaktif.
+            Grafik batang otomatis menampilkan data yang telah Anda input manual. Ubah angka di tabel bawah untuk melihat grafik diperbarui secara langsung.
           </p>
         </div>
 
-        {/* Toolbar Controls */}
+        {/* Controls */}
         <div className="flex flex-wrap items-center gap-2">
-          {/* Chart View Switcher */}
-          <div className="bg-slate-100 p-1 rounded-xl flex items-center space-x-1 text-xs">
-            <button
-              onClick={() => setChartMode('mom')}
-              className={`px-3 py-1.5 rounded-lg font-medium transition cursor-pointer flex items-center gap-1.5 ${
-                chartMode === 'mom'
-                  ? 'bg-white text-slate-900 shadow-xs font-bold'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-              title="Komparasi langsung total strike bulan ini vs bulan sebelumnya"
-            >
-              <BarChart3 className="w-3.5 h-3.5 text-rose-600" />
-              <span>Komparasi MoM</span>
-            </button>
-
-            <button
-              onClick={() => setChartMode('annual-trend')}
-              className={`px-3 py-1.5 rounded-lg font-medium transition cursor-pointer flex items-center gap-1.5 ${
-                chartMode === 'annual-trend'
-                  ? 'bg-white text-slate-900 shadow-xs font-bold'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-              title="Tren akumulatif YTD untuk melihat laju kenaikan/penurunan risiko tahunan"
-            >
-              <TrendingUp className="w-3.5 h-3.5 text-sky-600" />
-              <span>Tren YTD Tahunan</span>
-            </button>
-
-            <button
-              onClick={() => setChartMode('yoy')}
-              className={`px-3 py-1.5 rounded-lg font-medium transition cursor-pointer flex items-center gap-1.5 ${
-                chartMode === 'yoy'
-                  ? 'bg-white text-slate-900 shadow-xs font-bold'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-              title="Laporan grafik batang terpadu & integrasi data dokumen terunggah"
-            >
-              <BarChart3 className="w-3.5 h-3.5 text-indigo-600" />
-              <span>Grafik Batang Terpadu</span>
-            </button>
-
-            <button
-              onClick={() => setChartMode('damage')}
-              className={`px-3 py-1.5 rounded-lg font-medium transition cursor-pointer flex items-center gap-1.5 ${
-                chartMode === 'damage'
-                  ? 'bg-white text-slate-900 shadow-xs font-bold'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-              title="Proporsi kerusakan pesawat per bulan"
-            >
-              <AlertTriangle className="w-3.5 h-3.5 text-amber-600" />
-              <span>Dampak Kerusakan</span>
-            </button>
-          </div>
-
-          {/* Year Filter */}
           <div className="flex items-center space-x-1.5 bg-slate-50 px-2.5 py-1.5 rounded-xl border border-slate-200 text-xs">
             <Calendar className="w-3.5 h-3.5 text-slate-500" />
             <select
@@ -885,807 +647,664 @@ export const WildlifeStrikeMonthlyChart: React.FC<WildlifeStrikeMonthlyChartProp
               onChange={(e) => setSelectedYear(e.target.value)}
               className="bg-transparent text-slate-800 font-semibold focus:outline-hidden cursor-pointer"
             >
-              {availableYears.map(y => (
-                <option key={y} value={y}>Tahun {y}</option>
+              {availableYears.map((y) => (
+                <option key={y} value={y}>
+                  Tahun {y}
+                </option>
               ))}
-              <option value="all">Semua Data</option>
             </select>
           </div>
 
-          {/* Baseline & Table Action Buttons */}
           <button
-            onClick={() => setUseIntegratedBaseline(prev => !prev)}
-            className={`px-2.5 py-1.5 rounded-xl border text-xs font-medium transition cursor-pointer flex items-center gap-1.5 ${
-              useIntegratedBaseline
-                ? 'bg-sky-50 border-sky-200 text-sky-800 font-semibold'
-                : 'bg-white border-slate-200 text-slate-500 hover:text-slate-800'
+            type="button"
+            onClick={handleAutofillFromLiveAndDocs}
+            className="px-2.5 py-1.5 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 rounded-xl text-xs font-medium transition cursor-pointer flex items-center gap-1.5"
+            title="Salin hitungan dari laporan live & arsip bulanan ke form input manual"
+          >
+            <DownloadCloud className="w-3.5 h-3.5 text-sky-600" />
+            <span>Salin Data Live</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleResetInputs}
+            className="px-2.5 py-1.5 bg-white hover:bg-rose-50 text-slate-700 hover:text-rose-700 border border-slate-200 hover:border-rose-200 rounded-xl text-xs font-medium transition cursor-pointer flex items-center gap-1.5"
+            title="Kosongkan semua input bulan ke 0"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            <span>Reset 0</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowBarChart((prev) => !prev)}
+            className={`px-2.5 py-1.5 border rounded-xl text-xs font-medium transition cursor-pointer flex items-center gap-1.5 ${
+              showBarChart
+                ? 'bg-sky-50 text-sky-700 border-sky-200 hover:bg-sky-100'
+                : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
             }`}
-            title="Gabungkan data riil Firestore dengan baseline historis tahunan untuk perbandingan komprehensif"
+            title={showBarChart ? 'Sembunyikan Grafik Batang' : 'Tampilkan Grafik Batang'}
           >
-            <SlidersHorizontal className="w-3 h-3 text-sky-600" />
-            <span>{useIntegratedBaseline ? 'Basis Historis Aktif' : 'Hanya Data Riil'}</span>
+            {showBarChart ? <EyeOff className="w-3.5 h-3.5" /> : <BarChart3 className="w-3.5 h-3.5 text-sky-600" />}
+            <span>{showBarChart ? 'Sembunyikan Grafik' : 'Tampilkan Grafik'}</span>
           </button>
 
-          <button
-            onClick={() => setShowTableDetails(prev => !prev)}
-            className="px-2.5 py-1.5 bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-200 rounded-xl text-xs font-medium transition cursor-pointer flex items-center gap-1"
-            title="Tampilkan tabel matriks evaluasi risiko MoM"
-          >
-            <Table className="w-3.5 h-3.5 text-slate-600" />
-            <span>Matriks MoM</span>
-            {showTableDetails ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
-          </button>
+          {onOpenFullPopulationDashboard && (
+            <button
+              type="button"
+              onClick={onOpenFullPopulationDashboard}
+              className="px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-medium transition cursor-pointer flex items-center gap-1.5"
+              title="Buka halaman penuh input manual & rekapitulasi spesies"
+            >
+              <Edit3 className="w-3.5 h-3.5 text-indigo-600" />
+              <span>Tampilan Penuh</span>
+            </button>
+          )}
 
-          {/* Manual Monthly WSR Input Button */}
-          <button
-            onClick={() => {
-              setManualModalFocusMonth(undefined);
-              setIsManualModalOpen(true);
-            }}
-            className="px-3 py-1.5 bg-gradient-to-r from-amber-600 to-amber-700 hover:from-amber-700 hover:to-amber-800 text-white rounded-xl text-xs font-semibold shadow-xs transition cursor-pointer flex items-center gap-1.5"
-            title="Pengisian & Penyesuaian Manual Kejadian WSR per Bulan untuk Grafik Batang"
-          >
-            <Edit3 className="w-3.5 h-3.5" />
-            <span>Pengisian Manual WSR</span>
-            {manualCountForYear > 0 && (
-              <span className="bg-amber-900/90 text-amber-200 text-[10px] px-1.5 py-0.2 rounded-full font-bold">
-                {manualCountForYear} Bln
-              </span>
-            )}
-          </button>
-
-          {/* Direct Upload Button from Chart */}
           {onOpenUploadMonthly && (
             <button
+              type="button"
               onClick={onOpenUploadMonthly}
               className="px-3 py-1.5 bg-sky-600 hover:bg-sky-700 text-white rounded-xl text-xs font-semibold shadow-xs transition cursor-pointer flex items-center gap-1.5"
-              title="Unggah berkas laporan bulanan (PDF / Word) untuk langsung diperbarui ke grafik batang"
+              title="Unggah berkas laporan bulanan (PDF / Word / Excel)"
             >
               <Upload className="w-3.5 h-3.5" />
               <span>Unggah Laporan</span>
             </button>
           )}
+
+          <button
+            type="button"
+            onClick={handlePrintBarChart}
+            className="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-900 text-white rounded-xl text-xs font-semibold shadow-xs transition cursor-pointer flex items-center gap-1.5"
+            title="Cetak Grafik Batang & Rekapitulasi Tahun Ini (A4 Landscape)"
+          >
+            <Printer className="w-3.5 h-3.5 text-amber-300" />
+            <span>Cetak Grafik</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleSaveManualData}
+            disabled={isSaving}
+            className="px-3.5 py-1.5 bg-gradient-to-r from-amber-600 to-amber-700 hover:from-amber-700 hover:to-amber-800 text-white rounded-xl text-xs font-bold shadow-xs transition cursor-pointer flex items-center gap-1.5 disabled:opacity-60"
+          >
+            <Save className="w-3.5 h-3.5" />
+            <span>{isSaving ? 'Menyimpan...' : 'Simpan Data Manual'}</span>
+          </button>
         </div>
       </div>
 
-      {/* KPI Cards Row (Management High-Level Indicators) */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 p-5 bg-slate-50/60 border-b border-slate-100">
-        {/* KPI 1: Tren MoM Bulan Berjalan */}
-        <div className="bg-white p-3.5 rounded-xl border border-slate-200/80 shadow-2xs">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider block">
-              Tren MoM Terakhir ({latestEvaluatedMonth.shortMonth})
-            </span>
-            <div className={`p-1 rounded-md ${
-              latestEvaluatedMonth.momDelta > 0 
-                ? 'bg-rose-100 text-rose-700' 
-                : latestEvaluatedMonth.momDelta < 0 
-                ? 'bg-emerald-100 text-emerald-700' 
-                : 'bg-slate-100 text-slate-600'
-            }`}>
-              {latestEvaluatedMonth.momDelta > 0 ? (
-                <ArrowUpRight className="w-3.5 h-3.5" />
-              ) : latestEvaluatedMonth.momDelta < 0 ? (
-                <ArrowDownRight className="w-3.5 h-3.5" />
-              ) : (
-                <Minus className="w-3.5 h-3.5" />
-              )}
-            </div>
+      {/* Feedback Banner */}
+      {feedbackMsg && (
+        <div
+          className={`no-print mx-5 mt-4 p-3 rounded-xl border text-xs flex items-center justify-between ${
+            feedbackMsg.type === 'success'
+              ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+              : 'bg-rose-50 border-rose-200 text-rose-800'
+          }`}
+        >
+          <div className="flex items-center gap-2">
+            {feedbackMsg.type === 'success' ? (
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+            ) : (
+              <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+            )}
+            <span className="font-medium">{feedbackMsg.text}</span>
           </div>
-          <div className="flex items-baseline space-x-1.5 mt-1.5">
-            <span className="text-xl sm:text-2xl font-bold text-slate-900 font-mono">
-              {latestEvaluatedMonth.strikes}
-            </span>
-            <span className="text-xs text-slate-500">Laporan</span>
-            <span className={`ml-auto font-mono text-xs font-bold ${
-              latestEvaluatedMonth.momDelta > 0 ? 'text-rose-600' : latestEvaluatedMonth.momDelta < 0 ? 'text-emerald-600' : 'text-slate-600'
-            }`}>
-              {latestEvaluatedMonth.momDelta > 0 ? `+${latestEvaluatedMonth.momDelta}` : latestEvaluatedMonth.momDelta} ({latestEvaluatedMonth.momPercent > 0 ? `+${latestEvaluatedMonth.momPercent}%` : `${latestEvaluatedMonth.momPercent}%`})
-            </span>
-          </div>
-          <span className={`text-[10px] font-semibold mt-1 block ${
-            latestEvaluatedMonth.momDelta > 0 
-              ? 'text-rose-700' 
-              : latestEvaluatedMonth.momDelta < 0 
-              ? 'text-emerald-700' 
-              : 'text-slate-500'
-          }`}>
-            {latestEvaluatedMonth.momDelta > 0 
-              ? 'Peningkatan Risiko dari bulan sebelumnya' 
-              : latestEvaluatedMonth.momDelta < 0 
-              ? 'Penurunan Risiko (Mitigasi Efektif)' 
-              : 'Kondisi Relatif Stabil'}
-          </span>
+          <button
+            type="button"
+            onClick={() => setFeedbackMsg(null)}
+            className="underline font-semibold ml-3 cursor-pointer"
+          >
+            Tutup
+          </button>
         </div>
+      )}
 
-        {/* KPI 2: Evaluasi Tren Risiko Tahunan (YoY) */}
-        <div className="bg-white p-3.5 rounded-xl border border-slate-200/80 shadow-2xs">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider block">
-              Tren Risiko Tahunan (YoY)
-            </span>
-            <div className={`p-1 rounded-md ${
-              annualTrendYoY.direction === 'down' 
-                ? 'bg-emerald-100 text-emerald-700' 
-                : annualTrendYoY.direction === 'up' 
-                ? 'bg-rose-100 text-rose-700' 
-                : 'bg-slate-100 text-slate-600'
-            }`}>
-              {annualTrendYoY.direction === 'down' ? (
-                <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
-              ) : (
-                <AlertOctagon className="w-3.5 h-3.5 text-rose-600" />
-              )}
-            </div>
-          </div>
-          <div className="flex items-baseline space-x-1.5 mt-1.5">
-            <span className={`text-xl sm:text-2xl font-bold font-mono ${
-              annualTrendYoY.direction === 'down' ? 'text-emerald-600' : annualTrendYoY.direction === 'up' ? 'text-rose-600' : 'text-slate-800'
-            }`}>
-              {annualTrendYoY.percent > 0 ? `+${annualTrendYoY.percent}%` : `${annualTrendYoY.percent}%`}
-            </span>
-            <span className="text-xs text-slate-500">vs 2025</span>
-          </div>
-          <span className="text-[10px] text-slate-500 mt-1 block">
-            {annualTrendYoY.direction === 'down' 
-              ? `Risiko Tahunan Menurun (${Math.abs(annualTrendYoY.delta)} insiden lebih sedikit)`
-              : annualTrendYoY.direction === 'up'
-              ? `Risiko Tahunan Meningkat (+${annualTrendYoY.delta} insiden)`
-              : 'Tingkat insiden setara tahun sebelumnya'}
-          </span>
-        </div>
-
-        {/* KPI 3: Periode Puncak Risiko (Peak Alert) */}
+      {/* KPI Summary Cards */}
+      <div className="print-avoid-break grid grid-cols-2 lg:grid-cols-4 gap-3 p-5 print:p-0 print:py-2.5 bg-slate-50/60 print:bg-transparent border-b border-slate-100 print:border-slate-200">
         <div className="bg-white p-3.5 rounded-xl border border-slate-200/80 shadow-2xs">
           <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider block">
-            Bulan Puncak Risiko Terbesar
+            Total WSR / Strike ({selectedYear})
           </span>
           <div className="flex items-baseline space-x-1.5 mt-1.5">
-            <span className="text-base sm:text-lg font-bold text-slate-900 truncate">
-              {peakMonth.monthName}
+            <span className="text-xl sm:text-2xl font-bold text-rose-600 font-mono">
+              {totals.totalStrike}
             </span>
-            <span className="text-xs font-mono font-bold text-rose-600">
-              ({peakMonth.strikes} Strike)
-            </span>
+            <span className="text-xs text-slate-500">Kejadian</span>
           </div>
-          <span className="text-[10px] text-rose-700 font-medium block mt-1 flex items-center gap-1">
-            <CloudRain className="w-3 h-3" />
-            {peakMonth.seasonLabel.split('(')[0]}
+          <span className="text-[10px] text-slate-500 mt-1 block">
+            {totals.totalNoDamage} tanpa kerusakan pesawat
           </span>
         </div>
 
-        {/* KPI 4: Rasio Dampak Kerusakan Pesawat */}
         <div className="bg-white p-3.5 rounded-xl border border-slate-200/80 shadow-2xs">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider block">
-              Rasio Kerusakan Pesawat
-            </span>
-            <span className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200">
-              {totalDamageInView} Kasus
-            </span>
-          </div>
+          <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider block">
+            Ada Kerusakan Pesawat
+          </span>
           <div className="flex items-baseline space-x-1.5 mt-1.5">
-            <span className={`text-xl sm:text-2xl font-bold font-mono ${damageRate > 0 ? 'text-amber-600' : 'text-emerald-600'}`}>
-              {damageRate}%
+            <span className="text-xl sm:text-2xl font-bold text-amber-600 font-mono">
+              {totals.totalDamage}
             </span>
-            <span className="text-xs text-slate-500">dari total {totalStrikesInView} strike</span>
+            <span className="text-xs text-slate-500">Kasus ({totals.damageRate}%)</span>
           </div>
-          <span className="text-[10px] text-slate-400 mt-1 block">
-            Tingkat keparahan struktural &amp; engine ingestion
+          <span className="text-[10px] text-slate-500 mt-1 block">
+            Bulan tertinggi: {totals.peakMonthName} ({totals.peakCount} strike)
+          </span>
+        </div>
+
+        <div className="bg-white p-3.5 rounded-xl border border-slate-200/80 shadow-2xs">
+          <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider block">
+            Total WHR (Occurrence)
+          </span>
+          <div className="flex items-baseline space-x-1.5 mt-1.5">
+            <span className="text-xl sm:text-2xl font-bold text-sky-700 font-mono">
+              {totals.totalOccurrence}
+            </span>
+            <span className="text-xs text-slate-500">Kejadian</span>
+          </div>
+          <span className="text-[10px] text-slate-500 mt-1 block">
+            Total Patroli WOR: {totals.totalPatroli.toLocaleString('id-ID')} inspeksi
+          </span>
+        </div>
+
+        <div className="bg-white p-3.5 rounded-xl border border-slate-200/80 shadow-2xs">
+          <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider block">
+            Populasi Satwa Teramati
+          </span>
+          <div className="flex items-baseline space-x-1.5 mt-1.5">
+            <span className="text-xl sm:text-2xl font-bold text-emerald-700 font-mono">
+              {totals.totalSatwa.toLocaleString('id-ID')}
+            </span>
+            <span className="text-xs text-slate-500">Ekor</span>
+          </div>
+          <span className="text-[10px] text-slate-500 mt-1 block flex items-center gap-1">
+            <ShieldCheck className="w-3 h-3 text-emerald-600" />
+            Tersinkronisasi per tahun {selectedYear}
           </span>
         </div>
       </div>
 
-      {/* Main Recharts Canvas */}
-      <div className="p-5">
-        {/* Secondary Sub-toolbar for Bar Chart Metrics */}
-        {chartMode === 'yoy' && (
-          <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 bg-slate-50 p-3 rounded-xl border border-slate-200/80 mb-4 text-xs">
-            <div className="flex items-center gap-2 flex-wrap">
-              <span className="text-[11px] font-bold text-slate-600 uppercase tracking-wider flex items-center gap-1.5">
-                <BarChart3 className="w-3.5 h-3.5 text-indigo-600" />
-                Metrik Grafik Batang:
-              </span>
-              <div className="flex items-center gap-1 bg-white p-1 rounded-lg border border-slate-200 shadow-2xs">
-                <button
-                  type="button"
-                  onClick={() => setBarChartMetric('strikes')}
-                  className={`px-2.5 py-1 rounded-md text-xs font-semibold transition cursor-pointer ${
-                    barChartMetric === 'strikes'
-                      ? 'bg-rose-600 text-white shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  Wildlife Strike
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setBarChartMetric('patrols')}
-                  className={`px-2.5 py-1 rounded-md text-xs font-semibold transition cursor-pointer ${
-                    barChartMetric === 'patrols'
-                      ? 'bg-indigo-600 text-white shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  Patroli &amp; Inspeksi
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setBarChartMetric('occurrences')}
-                  className={`px-2.5 py-1 rounded-md text-xs font-semibold transition cursor-pointer ${
-                    barChartMetric === 'occurrences'
-                      ? 'bg-amber-600 text-white shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  Occurrence
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setBarChartMetric('satwa')}
-                  className={`px-2.5 py-1 rounded-md text-xs font-semibold transition cursor-pointer ${
-                    barChartMetric === 'satwa'
-                      ? 'bg-emerald-600 text-white shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  Satwa Teramati
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setBarChartMetric('multi')}
-                  className={`px-2.5 py-1 rounded-md text-xs font-semibold transition cursor-pointer ${
-                    barChartMetric === 'multi'
-                      ? 'bg-slate-900 text-white shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  Multi-Indikator
-                </button>
-              </div>
+      {/* Grafik Batang Rekapitulasi Bulanan (Terhubung langsung ke Input Manual) */}
+      {showBarChart && (
+        <div className="print-avoid-break p-5 print:px-0 print:py-3 border-b border-slate-100 print:border-slate-300 bg-white space-y-4 print:space-y-2">
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+            <div>
+              <h4 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                <BarChart3 className="w-4 h-4 text-sky-600" />
+                <span>Grafik Batang Operasional Tahun {selectedYear} — {metricLabelMap[barMetric]}</span>
+                {hasSavedManualData && (
+                  <span className="no-print text-[11px] font-medium text-emerald-700">
+                    · Data Manual Tersimpan Aktif
+                  </span>
+                )}
+              </h4>
+              <p className="no-print text-[11px] text-slate-500 mt-0.5">
+                Menampilkan grafik batang real-time dari angka input manual bulan Januari – Desember {selectedYear}.
+              </p>
             </div>
 
-            <div className="flex items-center gap-2 self-start md:self-auto">
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-sky-100 text-sky-800 text-[11px] font-semibold border border-sky-200">
-                <FileText className="w-3.5 h-3.5 text-sky-600" />
-                <span>{integratedDocsCount} Dokumen Terunggah Disinkronkan</span>
-              </span>
+            <div className="no-print flex flex-wrap items-center gap-1 bg-slate-100 p-1 rounded-xl text-xs">
+              {(
+                [
+                  { id: 'strikes', label: 'Strike (WSR)' },
+                  { id: 'occurrences', label: 'WHR (Occ)' },
+                  { id: 'patrols', label: 'Patroli (WOR)' },
+                  { id: 'satwa', label: 'Satwa (Ekor)' },
+                  { id: 'multi', label: 'Perbandingan' }
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setBarMetric(tab.id)}
+                  className={`px-2.5 py-1 rounded-lg font-semibold transition cursor-pointer ${
+                    barMetric === tab.id
+                      ? 'bg-white text-slate-900 shadow-2xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
             </div>
           </div>
-        )}
 
-        <div className="h-72 sm:h-84 w-full">
-          <ResponsiveContainer width="100%" height="100%">
-            {chartMode === 'mom' ? (
-              /* MODE 1: Month-to-Month Comparison (Bulan Ini vs Bulan Sebelumnya + Delta Line) */
-              <ComposedChart data={monthlyData} margin={{ top: 10, right: 20, left: -10, bottom: 0 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" vertical={false} />
-                <XAxis 
-                  dataKey="shortMonth" 
-                  tickLine={false} 
-                  axisLine={{ stroke: '#cbd5e1' }}
-                  tick={{ fontSize: 11, fill: '#475569', fontWeight: 500 }}
+          <div className="h-72 w-full print-chart-box rounded-xl print:border print:border-slate-300 print:p-2 print:bg-white">
+            <ResponsiveContainer width="100%" height="100%" minWidth={300}>
+              <BarChart data={chartData} margin={{ top: 22, right: 16, left: -10, bottom: 5 }}>
+                <CartesianGrid strokeDasharray="3 3" stroke="#cbd5e1" vertical={false} />
+                <XAxis
+                  dataKey="shortMonth"
+                  tick={{ fill: '#1e293b', fontSize: 11, fontWeight: 700 }}
+                  axisLine={{ stroke: '#64748b' }}
+                  tickLine={false}
                 />
-                <YAxis 
-                  yAxisId="left"
+                <YAxis
                   allowDecimals={false}
-                  tickLine={false} 
-                  axisLine={false}
-                  tick={{ fontSize: 11, fill: '#64748b' }}
+                  tick={{ fill: '#334155', fontSize: 11, fontWeight: 600 }}
+                  axisLine={{ stroke: '#cbd5e1' }}
+                  tickLine={false}
                 />
-                <YAxis 
-                  yAxisId="right"
-                  orientation="right"
-                  tickLine={false} 
-                  axisLine={false}
-                  tick={{ fontSize: 10, fill: '#94a3b8' }}
-                  unit="%"
-                />
-                <Tooltip content={<CustomTooltip />} />
-                <Legend 
-                  verticalAlign="top" 
-                  height={38} 
-                  formatter={(value) => <span className="text-xs text-slate-700 font-semibold">{value}</span>}
-                />
-
-                {/* High Risk Migration Zone Shading */}
-                <ReferenceArea 
-                  {...({ 
-                    yAxisId: 'left', 
-                    x1: 'Okt', 
-                    x2: 'Feb', 
-                    fill: '#fee2e2', 
-                    fillOpacity: 0.35 
-                  } as any)} 
-                />
-
-                {/* Bars: Current Month Strikes */}
-                <Bar 
-                  yAxisId="left"
-                  dataKey="strikes" 
-                  name="Total Strike Bulan Berjalan" 
-                  radius={[4, 4, 0, 0]}
-                  maxBarSize={28}
-                >
-                  {monthlyData.map((entry, index) => (
-                    <Cell 
-                      key={`cell-${index}`} 
-                      fill={entry.hasManualOverride ? '#d97706' : (entry.hasMonthlyDocument ? '#0284c7' : (entry.momDelta > 0 ? '#e11d48' : entry.momDelta < 0 ? '#059669' : '#3b82f6'))} 
-                      stroke={entry.hasManualOverride ? '#b45309' : (entry.hasMonthlyDocument ? '#0369a1' : undefined)}
-                      strokeWidth={entry.hasManualOverride || entry.hasMonthlyDocument ? 1.5 : 0}
-                    />
-                  ))}
-                </Bar>
-
-                {/* Bars: Previous Month Strikes (Direct visual comparison) */}
-                <Bar 
-                  yAxisId="left"
-                  dataKey="prevMonthStrikes" 
-                  name="Total Strike Bulan Sebelumnya (Pembanding)" 
-                  fill="#94a3b8" 
-                  radius={[4, 4, 0, 0]}
-                  maxBarSize={20}
-                />
-
-                {/* Line: Month-over-Month Delta % (Right Axis) */}
-                <Line 
-                  yAxisId="right"
-                  type="monotone" 
-                  dataKey="momPercent" 
-                  name="Tren % Perubahan MoM (+Naik / -Turun)" 
-                  stroke="#6366f1" 
-                  strokeWidth={2}
-                  dot={(props: any) => {
-                    const { cx, cy, payload } = props;
-                    const isUp = payload.momDelta > 0;
-                    const isDown = payload.momDelta < 0;
+                <Tooltip
+                  cursor={{ fill: '#f1f5f9' }}
+                  content={({ active, payload }) => {
+                    if (!active || !payload || payload.length === 0) return null;
+                    const item = payload[0].payload;
                     return (
-                      <circle 
-                        key={`dot-${payload.monthKey}`}
-                        cx={cx} 
-                        cy={cy} 
-                        r={4.5} 
-                        fill={isUp ? '#e11d48' : isDown ? '#059669' : '#64748b'} 
-                        stroke="#ffffff" 
-                        strokeWidth={1.5} 
-                      />
+                      <div className="bg-slate-900 text-white p-3 rounded-xl shadow-lg border border-slate-700 text-xs space-y-1 max-w-xs">
+                        <p className="font-bold text-amber-300">
+                          {item.monthName} {selectedYear}
+                        </p>
+                        <p className="text-[10px] text-slate-300">{item.seasonLabel}</p>
+                        <div className="pt-1 border-t border-slate-700 space-y-0.5 font-mono">
+                          <div className="flex justify-between gap-4">
+                            <span className="text-slate-300">Total Strike (WSR):</span>
+                            <span className="font-bold text-rose-300">{item.totalStrike}</span>
+                          </div>
+                          <div className="flex justify-between gap-4">
+                            <span className="text-slate-300">Ada Kerusakan:</span>
+                            <span className="font-bold text-rose-400">{item.strikeWithDamage}</span>
+                          </div>
+                          <div className="flex justify-between gap-4">
+                            <span className="text-slate-300">Tanpa Kerusakan:</span>
+                            <span className="font-bold text-amber-300">{item.strikeNoDamage}</span>
+                          </div>
+                          <div className="flex justify-between gap-4">
+                            <span className="text-slate-300">WHR (Occurrence):</span>
+                            <span className="font-bold text-sky-300">{item.totalOccurrence}</span>
+                          </div>
+                          <div className="flex justify-between gap-4">
+                            <span className="text-slate-300">Total Patroli (WOR):</span>
+                            <span className="font-bold text-indigo-300">{item.totalPatroli}</span>
+                          </div>
+                          <div className="flex justify-between gap-4">
+                            <span className="text-slate-300">Populasi Satwa:</span>
+                            <span className="font-bold text-emerald-300">
+                              {item.totalSatwa.toLocaleString('id-ID')} ekor
+                            </span>
+                          </div>
+                        </div>
+                        {item.notes && (
+                          <p className="text-[10px] text-slate-300 pt-1 border-t border-slate-700 italic">
+                            Catatan: {item.notes}
+                          </p>
+                        )}
+                      </div>
                     );
                   }}
                 />
+                <Legend wrapperStyle={{ fontSize: '11px', paddingTop: '8px', fontWeight: 600 }} />
 
-                {/* 0% Line Reference */}
-                <ReferenceLine 
-                  yAxisId="right" 
-                  y={0} 
-                  stroke="#94a3b8" 
-                  strokeDasharray="3 3" 
-                  label={{ value: 'Netral (0%)', position: 'insideRight', fill: '#94a3b8', fontSize: 10 }}
-                />
-
-                {/* Safety Target Reference */}
-                {showTargetLine && (
-                  <Line 
-                    yAxisId="left"
-                    type="stepAfter" 
-                    dataKey="safetyTargetThreshold" 
-                    name="Ambang Toleransi ICAO (Target)" 
-                    stroke="#0d9488" 
-                    strokeDasharray="4 4"
-                    strokeWidth={1.8}
-                    dot={false}
-                  />
-                )}
-              </ComposedChart>
-            ) : chartMode === 'annual-trend' ? (
-              /* MODE 2: Cumulative YTD Annual Trajectory (Melihat Tren Tahunan Meningkat atau Menurun) */
-              <AreaChart data={monthlyData} margin={{ top: 10, right: 20, left: -10, bottom: 0 }}>
-                <defs>
-                  <linearGradient id="ytdCurrentGradient" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#e11d48" stopOpacity={0.4} />
-                    <stop offset="95%" stopColor="#e11d48" stopOpacity={0.02} />
-                  </linearGradient>
-                  <linearGradient id="ytdPriorGradient" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#64748b" stopOpacity={0.25} />
-                    <stop offset="95%" stopColor="#64748b" stopOpacity={0.01} />
-                  </linearGradient>
-                </defs>
-                <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" vertical={false} />
-                <XAxis 
-                  dataKey="shortMonth" 
-                  tickLine={false} 
-                  axisLine={{ stroke: '#cbd5e1' }}
-                  tick={{ fontSize: 11, fill: '#475569', fontWeight: 500 }}
-                />
-                <YAxis 
-                  allowDecimals={false}
-                  tickLine={false} 
-                  axisLine={false}
-                  tick={{ fontSize: 11, fill: '#64748b' }}
-                />
-                <Tooltip content={<CustomTooltip />} />
-                <Legend 
-                  verticalAlign="top" 
-                  height={38} 
-                  formatter={(value) => <span className="text-xs text-slate-700 font-semibold">{value}</span>}
-                />
-
-                <Area 
-                  type="monotone" 
-                  dataKey="ytdStrikes" 
-                  name={`Akumulasi Insiden YTD (${selectedYear === 'all' ? '2026' : selectedYear})`} 
-                  stroke="#e11d48" 
-                  strokeWidth={2.5}
-                  fillOpacity={1} 
-                  fill="url(#ytdCurrentGradient)" 
-                />
-
-                <Area 
-                  type="monotone" 
-                  dataKey="priorYtdStrikes" 
-                  name="Akumulasi Insiden YTD Tahun 2025 (Pembanding)" 
-                  stroke="#64748b" 
-                  strokeWidth={2}
-                  strokeDasharray="4 4"
-                  fillOpacity={1} 
-                  fill="url(#ytdPriorGradient)" 
-                />
-              </AreaChart>
-            ) : chartMode === 'yoy' ? (
-              /* MODE 3: Unified Bar Chart with Integrated Uploaded Documents Metrics */
-              <BarChart data={monthlyData} margin={{ top: 10, right: 20, left: -10, bottom: 0 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" vertical={false} />
-                <XAxis 
-                  dataKey="shortMonth" 
-                  tickLine={false} 
-                  axisLine={{ stroke: '#cbd5e1' }}
-                  tick={{ fontSize: 11, fill: '#475569', fontWeight: 500 }}
-                />
-                <YAxis 
-                  allowDecimals={false}
-                  tickLine={false} 
-                  axisLine={false}
-                  tick={{ fontSize: 11, fill: '#64748b' }}
-                />
-                <Tooltip content={<CustomTooltip />} />
-                <Legend 
-                  verticalAlign="top" 
-                  height={38} 
-                  formatter={(value) => <span className="text-xs text-slate-700 font-semibold">{value}</span>}
-                />
-
-                {barChartMetric === 'strikes' && (
+                {barMetric === 'strikes' && (
                   <>
-                    <Bar 
-                      dataKey="strikes" 
-                      name={`Tahun ${selectedYear === 'all' ? '2026' : selectedYear} (Amber: Input Manual, Biru: Dokumen, Merah: Lapangan)`} 
-                      radius={[4, 4, 0, 0]}
-                      maxBarSize={26}
+                    <Bar
+                      dataKey="strikeWithDamage"
+                      name="Strike (Ada Kerusakan)"
+                      stackId="strike"
+                      fill="#e11d48"
+                      radius={[0, 0, 0, 0]}
+                      maxBarSize={36}
+                      isAnimationActive={false}
                     >
-                      {monthlyData.map((entry, index) => (
-                        <Cell 
-                          key={`cell-strike-${index}`} 
-                          fill={entry.hasManualOverride ? '#d97706' : (entry.hasMonthlyDocument ? '#0284c7' : '#e11d48')} 
-                          stroke={entry.hasManualOverride ? '#b45309' : undefined}
-                          strokeWidth={entry.hasManualOverride ? 1.5 : 0}
-                        />
-                      ))}
-                    </Bar>
-
-                    <Bar 
-                      dataKey="priorYearStrikes" 
-                      name="Tahun 2025 (Historis)" 
-                      fill="#94a3b8" 
-                      radius={[4, 4, 0, 0]}
-                      maxBarSize={26}
-                    />
-
-                    {showTargetLine && (
-                      <Line 
-                        type="monotone" 
-                        dataKey="safetyTargetThreshold" 
-                        name="Target Maksimum Keselamatan" 
-                        stroke="#0d9488" 
-                        strokeWidth={2}
-                        strokeDasharray="4 4"
-                        dot={{ r: 3, fill: '#0d9488' }}
+                      <LabelList
+                        dataKey="strikeWithDamage"
+                        position="inside"
+                        fill="#ffffff"
+                        fontSize={10}
+                        fontWeight={700}
+                        formatter={(v: unknown) => (Number(v) > 0 ? String(v) : '')}
                       />
-                    )}
+                    </Bar>
+                    <Bar
+                      dataKey="strikeNoDamage"
+                      name="Strike (Tanpa Kerusakan)"
+                      stackId="strike"
+                      fill="#f59e0b"
+                      radius={[5, 5, 0, 0]}
+                      maxBarSize={36}
+                      isAnimationActive={false}
+                    >
+                      <LabelList
+                        dataKey="totalStrike"
+                        position="top"
+                        fill="#0f172a"
+                        fontSize={10}
+                        fontWeight={700}
+                        formatter={(v: unknown) => (Number(v) > 0 ? String(v) : '')}
+                      />
+                    </Bar>
                   </>
                 )}
 
-                {barChartMetric === 'patrols' && (
+                {barMetric === 'occurrences' && (
+                  <Bar
+                    dataKey="totalOccurrence"
+                    name="WHR (Occurrence)"
+                    fill="#0284c7"
+                    radius={[5, 5, 0, 0]}
+                    maxBarSize={36}
+                    isAnimationActive={false}
+                  >
+                    <LabelList
+                      dataKey="totalOccurrence"
+                      position="top"
+                      fill="#0f172a"
+                      fontSize={10}
+                      fontWeight={700}
+                      formatter={(v: unknown) => (Number(v) > 0 ? Number(v).toLocaleString('id-ID') : '')}
+                    />
+                  </Bar>
+                )}
+
+                {barMetric === 'patrols' && (
+                  <Bar
+                    dataKey="totalPatroli"
+                    name="Total Patroli (WOR)"
+                    fill="#4f46e5"
+                    radius={[5, 5, 0, 0]}
+                    maxBarSize={36}
+                    isAnimationActive={false}
+                  >
+                    <LabelList
+                      dataKey="totalPatroli"
+                      position="top"
+                      fill="#0f172a"
+                      fontSize={10}
+                      fontWeight={700}
+                      formatter={(v: unknown) => (Number(v) > 0 ? Number(v).toLocaleString('id-ID') : '')}
+                    />
+                  </Bar>
+                )}
+
+                {barMetric === 'satwa' && (
+                  <Bar
+                    dataKey="totalSatwa"
+                    name="Populasi Satwa (Ekor)"
+                    fill="#059669"
+                    radius={[5, 5, 0, 0]}
+                    maxBarSize={36}
+                    isAnimationActive={false}
+                  >
+                    <LabelList
+                      dataKey="totalSatwa"
+                      position="top"
+                      fill="#0f172a"
+                      fontSize={10}
+                      fontWeight={700}
+                      formatter={(v: unknown) => (Number(v) > 0 ? Number(v).toLocaleString('id-ID') : '')}
+                    />
+                  </Bar>
+                )}
+
+                {barMetric === 'multi' && (
                   <>
-                    <Bar 
-                      dataKey="monthlyPatrols" 
-                      name="Frekuensi Patroli (Indigo: Dokumen Terunggah, Abu: Rutin)" 
+                    <Bar
+                      dataKey="totalStrike"
+                      name="Total Strike (WSR)"
+                      fill="#e11d48"
                       radius={[4, 4, 0, 0]}
-                      maxBarSize={30}
+                      maxBarSize={20}
+                      isAnimationActive={false}
                     >
-                      {monthlyData.map((entry, index) => (
-                        <Cell 
-                          key={`cell-patrol-${index}`} 
-                          fill={entry.hasMonthlyDocument ? '#4f46e5' : '#64748b'} 
-                        />
-                      ))}
+                      <LabelList
+                        dataKey="totalStrike"
+                        position="top"
+                        fill="#9f1239"
+                        fontSize={9}
+                        fontWeight={700}
+                        formatter={(v: unknown) => (Number(v) > 0 ? String(v) : '')}
+                      />
                     </Bar>
-                    <Line 
-                      type="monotone"
-                      dataKey="patrolTarget" 
-                      name="Target SOP Bulanan (90 Patroli)" 
-                      stroke="#059669" 
-                      strokeWidth={2}
-                      strokeDasharray="4 4"
-                      dot={{ r: 3, fill: '#059669' }}
-                    />
-                  </>
-                )}
-
-                {barChartMetric === 'occurrences' && (
-                  <Bar 
-                    dataKey="monthlyOccurrences" 
-                    name="Laporan Occurrence Satwa (Amber: Dokumen Terunggah)" 
-                    radius={[4, 4, 0, 0]}
-                    maxBarSize={30}
-                  >
-                    {monthlyData.map((entry, index) => (
-                      <Cell 
-                        key={`cell-occ-${index}`} 
-                        fill={entry.hasMonthlyDocument ? '#f59e0b' : '#d97706'} 
+                    <Bar
+                      dataKey="totalOccurrence"
+                      name="WHR (Occurrence)"
+                      fill="#f59e0b"
+                      radius={[4, 4, 0, 0]}
+                      maxBarSize={20}
+                      isAnimationActive={false}
+                    >
+                      <LabelList
+                        dataKey="totalOccurrence"
+                        position="top"
+                        fill="#92400e"
+                        fontSize={9}
+                        fontWeight={700}
+                        formatter={(v: unknown) => (Number(v) > 0 ? String(v) : '')}
                       />
-                    ))}
-                  </Bar>
-                )}
-
-                {barChartMetric === 'satwa' && (
-                  <Bar 
-                    dataKey="monthlySatwa" 
-                    name="Populasi Satwa Teramati (Ekor)" 
-                    radius={[4, 4, 0, 0]}
-                    maxBarSize={30}
-                  >
-                    {monthlyData.map((entry, index) => (
-                      <Cell 
-                        key={`cell-satwa-${index}`} 
-                        fill={entry.hasMonthlyDocument ? '#10b981' : '#059669'} 
+                    </Bar>
+                    <Bar
+                      dataKey="totalPatroli"
+                      name="Total Patroli (WOR)"
+                      fill="#0284c7"
+                      radius={[4, 4, 0, 0]}
+                      maxBarSize={20}
+                      isAnimationActive={false}
+                    >
+                      <LabelList
+                        dataKey="totalPatroli"
+                        position="top"
+                        fill="#075985"
+                        fontSize={9}
+                        fontWeight={700}
+                        formatter={(v: unknown) => (Number(v) > 0 ? String(v) : '')}
                       />
-                    ))}
-                  </Bar>
-                )}
-
-                {barChartMetric === 'multi' && (
-                  <>
-                    <Bar 
-                      dataKey="strikes" 
-                      name="Strike (Insiden)" 
-                      fill="#e11d48" 
-                      radius={[4, 4, 0, 0]}
-                      maxBarSize={20}
-                    />
-                    <Bar 
-                      dataKey="monthlyOccurrences" 
-                      name="Occurrence (Kejadian)" 
-                      fill="#f59e0b" 
-                      radius={[4, 4, 0, 0]}
-                      maxBarSize={20}
-                    />
-                    <Bar 
-                      dataKey="monthlyPatrols" 
-                      name="Patroli Lapangan" 
-                      fill="#4f46e5" 
-                      radius={[4, 4, 0, 0]}
-                      maxBarSize={20}
-                    />
+                    </Bar>
                   </>
                 )}
               </BarChart>
-            ) : (
-              /* MODE 4: Damage Breakdown */
-              <ComposedChart data={monthlyData} margin={{ top: 10, right: 20, left: -10, bottom: 0 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" vertical={false} />
-                <XAxis 
-                  dataKey="shortMonth" 
-                  tickLine={false} 
-                  axisLine={{ stroke: '#cbd5e1' }}
-                  tick={{ fontSize: 11, fill: '#475569', fontWeight: 500 }}
-                />
-                <YAxis 
-                  allowDecimals={false}
-                  tickLine={false} 
-                  axisLine={false}
-                  tick={{ fontSize: 11, fill: '#64748b' }}
-                />
-                <Tooltip content={<CustomTooltip />} />
-                <Legend 
-                  verticalAlign="top" 
-                  height={38} 
-                  formatter={(value) => <span className="text-xs text-slate-700 font-semibold">{value}</span>}
-                />
+            </ResponsiveContainer>
+          </div>
+        </div>
+      )}
 
-                <Bar 
-                  dataKey="strikesWithDamage" 
-                  name="Ada Kerusakan Pesawat (Substantial Damage)" 
-                  fill="#b91c1c" 
-                  radius={[4, 4, 0, 0]}
-                  maxBarSize={28}
-                />
+      {/* Inline Manual Input Table */}
+      <div className="p-5 print:px-0 print:py-3 space-y-4">
+        <div className="no-print flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-slate-50 p-3 rounded-xl border border-slate-200 text-xs">
+          <div className="flex items-center gap-2 text-slate-600">
+            <Info className="w-4 h-4 text-sky-600 shrink-0" />
+            <span>
+              Ubah langsung angka di tiap baris bulan, lalu tekan <strong>Simpan Data Manual</strong>.
+            </span>
+          </div>
 
-                <Bar 
-                  dataKey="strikesNoDamage" 
-                  name="Tanpa Kerusakan (Nil Damage)" 
-                  fill="#38bdf8" 
-                  radius={[4, 4, 0, 0]}
-                  maxBarSize={28}
-                />
-
-                <Line 
-                  type="monotone" 
-                  dataKey="strikes" 
-                  name="Total Seluruh Strike" 
-                  stroke="#e11d48" 
-                  strokeWidth={2.2}
-                  dot={{ r: 4, fill: '#e11d48' }}
-                />
-              </ComposedChart>
-            )}
-          </ResponsiveContainer>
+          <div className="flex items-center gap-2">
+            <span className="text-slate-500 font-medium">Petugas Input:</span>
+            <input
+              type="text"
+              value={officerName}
+              onChange={(e) => setOfficerName(e.target.value)}
+              placeholder="Nama Petugas WHU"
+              className="px-2.5 py-1 border border-slate-300 rounded-lg text-xs bg-white text-slate-800 font-medium w-44 focus:border-sky-500 focus:outline-hidden"
+            />
+          </div>
         </div>
 
-        {/* Visual Legend Helper for MoM colors */}
-        {chartMode === 'mom' && (
-          <div className="mt-3 flex items-center justify-between text-xs text-slate-500 border-t border-slate-100 pt-3 flex-wrap gap-2">
-            <div className="flex items-center gap-3">
-              <span className="font-semibold text-slate-700">Indikator Warna Batang MoM:</span>
-              <span className="flex items-center gap-1 text-[11px] text-rose-700 font-medium">
-                <span className="w-2.5 h-2.5 rounded-xs bg-rose-600 inline-block"></span>
-                Kenaikan Risiko (MoM Naik)
-              </span>
-              <span className="flex items-center gap-1 text-[11px] text-emerald-700 font-medium">
-                <span className="w-2.5 h-2.5 rounded-xs bg-emerald-600 inline-block"></span>
-                Penurunan Risiko (MoM Turun)
-              </span>
-              <span className="flex items-center gap-1 text-[11px] text-blue-700 font-medium">
-                <span className="w-2.5 h-2.5 rounded-xs bg-blue-600 inline-block"></span>
-                Stabil / Netral
-              </span>
-              <span className="flex items-center gap-1 text-[11px] text-sky-700 font-semibold">
-                <span className="w-2.5 h-2.5 rounded-xs bg-sky-600 border border-sky-800 inline-block"></span>
-                Dokumen Terunggah (Resmi)
-              </span>
-              <span className="flex items-center gap-1 text-[11px] text-amber-700 font-semibold">
-                <span className="w-2.5 h-2.5 rounded-xs bg-amber-500 border border-amber-600 inline-block"></span>
-                Input Manual WSR
-              </span>
-            </div>
+        <div className="overflow-x-auto rounded-xl border border-slate-200 print:border-slate-400 print:rounded-none">
+          <table className="w-full text-left text-xs border-collapse min-w-[780px] print:min-w-0">
+            <thead>
+              <tr className="bg-slate-100 border-b border-slate-200 text-slate-700 font-bold">
+                <th className="py-2.5 px-3">Bulan ({selectedYear})</th>
+                <th className="py-2.5 px-2.5 text-center w-28">Total Strike (WSR)</th>
+                <th className="py-2.5 px-2.5 text-center w-28">Ada Kerusakan</th>
+                <th className="py-2.5 px-2 text-center w-24">Tanpa Rusak</th>
+                <th className="py-2.5 px-2.5 text-center w-28">WHR (Occ)</th>
+                <th className="py-2.5 px-2.5 text-center w-28">Total Patroli</th>
+                <th className="py-2.5 px-2.5 text-center w-32">Satwa (Ekor)</th>
+                <th className="py-2.5 px-3">Catatan Operasional</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100 text-slate-700">
+              {MONTH_NAMES.map((m, idx) => {
+                const row = formData[idx] || createEmptyMonthEntries(Number(selectedYear) || 2026)[idx];
+                return (
+                  <tr key={m.key} className="hover:bg-sky-50/30 transition">
+                    <td className="py-2 px-3">
+                      <div className="flex items-center gap-1.5">
+                        <span
+                          className={`w-2 h-2 rounded-full shrink-0 ${
+                            m.season === 'migrasi'
+                              ? 'bg-rose-500'
+                              : m.season === 'pancaroba'
+                              ? 'bg-amber-500'
+                              : 'bg-emerald-500'
+                          }`}
+                          title={m.seasonLabel}
+                        />
+                        <span className="font-bold text-slate-900">{m.full}</span>
+                      </div>
+                    </td>
 
-            <div className="flex items-center gap-2">
+                    <td className="py-1.5 px-2">
+                      <input
+                        type="number"
+                        min={0}
+                        max={999}
+                        value={row.totalStrike === 0 ? '' : row.totalStrike}
+                        placeholder="0"
+                        onChange={(e) => handleFieldChange(idx, 'totalStrike', e.target.value)}
+                        className="w-full px-2 py-1 text-center font-mono font-bold text-slate-900 bg-white border border-slate-300 rounded-lg focus:border-amber-500 focus:ring-1 focus:ring-amber-300 focus:outline-hidden print:border-0 print:bg-transparent print:p-0"
+                      />
+                    </td>
+
+                    <td className="py-1.5 px-2">
+                      <input
+                        type="number"
+                        min={0}
+                        max={row.totalStrike || 999}
+                        value={row.strikeWithDamage === 0 ? '' : row.strikeWithDamage}
+                        placeholder="0"
+                        onChange={(e) => handleFieldChange(idx, 'strikeWithDamage', e.target.value)}
+                        className="w-full px-2 py-1 text-center font-mono font-bold text-rose-700 bg-white border border-rose-200 rounded-lg focus:border-rose-500 focus:ring-1 focus:ring-rose-200 focus:outline-hidden print:border-0 print:bg-transparent print:p-0"
+                      />
+                    </td>
+
+                    <td className="py-1.5 px-2 text-center font-mono font-semibold text-slate-600 print:text-slate-900">
+                      {Math.max(0, toNumber(row.totalStrike) - toNumber(row.strikeWithDamage))}
+                    </td>
+
+                    <td className="py-1.5 px-2">
+                      <input
+                        type="number"
+                        min={0}
+                        max={9999}
+                        value={(row.totalOccurrence || 0) === 0 ? '' : row.totalOccurrence}
+                        placeholder="0"
+                        onChange={(e) => handleFieldChange(idx, 'totalOccurrence', e.target.value)}
+                        className="w-full px-2 py-1 text-center font-mono font-semibold text-sky-800 bg-white border border-slate-300 rounded-lg focus:border-sky-500 focus:ring-1 focus:ring-sky-200 focus:outline-hidden print:border-0 print:bg-transparent print:p-0"
+                      />
+                    </td>
+
+                    <td className="py-1.5 px-2">
+                      <input
+                        type="number"
+                        min={0}
+                        max={9999}
+                        value={(row.totalPatroli || 0) === 0 ? '' : row.totalPatroli}
+                        placeholder="0"
+                        onChange={(e) => handleFieldChange(idx, 'totalPatroli', e.target.value)}
+                        className="w-full px-2 py-1 text-center font-mono font-semibold text-indigo-800 bg-white border border-slate-300 rounded-lg focus:border-indigo-500 focus:ring-1 focus:ring-indigo-200 focus:outline-hidden print:border-0 print:bg-transparent print:p-0"
+                      />
+                    </td>
+
+                    <td className="py-1.5 px-2">
+                      <input
+                        type="number"
+                        min={0}
+                        max={999999}
+                        value={(row.totalSatwa || 0) === 0 ? '' : row.totalSatwa}
+                        placeholder="0"
+                        onChange={(e) => handleFieldChange(idx, 'totalSatwa', e.target.value)}
+                        className="w-full px-2 py-1 text-center font-mono font-semibold text-emerald-800 bg-white border border-slate-300 rounded-lg focus:border-emerald-500 focus:ring-1 focus:ring-emerald-200 focus:outline-hidden print:border-0 print:bg-transparent print:p-0"
+                      />
+                    </td>
+
+                    <td className="py-1.5 px-2">
+                      <input
+                        type="text"
+                        value={row.notes || ''}
+                        placeholder="Catatan ringkas..."
+                        onChange={(e) => handleFieldChange(idx, 'notes', e.target.value)}
+                        className="w-full px-2.5 py-1 text-xs text-slate-800 bg-white border border-slate-300 rounded-lg focus:border-sky-500 focus:outline-hidden print:border-0 print:bg-transparent print:p-0 print:placeholder:text-transparent"
+                      />
+                    </td>
+                  </tr>
+                );
+              })}
+
+              {/* Summary Footer Row */}
+              <tr className="bg-slate-900 text-white font-bold">
+                <td className="py-2.5 px-3">TOTAL TAHUN {selectedYear}</td>
+                <td className="py-2.5 px-2 text-center font-mono text-rose-300">{totals.totalStrike}</td>
+                <td className="py-2.5 px-2 text-center font-mono text-amber-300">{totals.totalDamage}</td>
+                <td className="py-2.5 px-2 text-center font-mono text-slate-300">{totals.totalNoDamage}</td>
+                <td className="py-2.5 px-2 text-center font-mono text-sky-300">{totals.totalOccurrence}</td>
+                <td className="py-2.5 px-2 text-center font-mono text-indigo-300">{totals.totalPatroli}</td>
+                <td className="py-2.5 px-2 text-center font-mono text-emerald-300">
+                  {totals.totalSatwa.toLocaleString('id-ID')}
+                </td>
+                <td className="py-2.5 px-3 text-[11px] font-normal text-slate-300">
+                  {totals.filledMonths} dari 12 bulan terisi
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        {/* Footer Actions Bar */}
+        <div className="no-print flex flex-col sm:flex-row items-center justify-between gap-3 pt-1">
+          <div className="flex items-center gap-2 text-xs text-slate-500">
+            {hasSavedManualData && !confirmClearCloud && (
               <button
                 type="button"
-                onClick={() => setShowTargetLine(prev => !prev)}
-                className="text-[11px] text-teal-700 hover:text-teal-900 font-medium underline cursor-pointer"
+                onClick={() => setConfirmClearCloud(true)}
+                className="px-3 py-1.5 text-rose-600 hover:text-rose-800 hover:bg-rose-50 border border-rose-200 rounded-xl font-semibold transition cursor-pointer flex items-center gap-1.5"
               >
-                {showTargetLine ? 'Sembunyikan Target ICAO' : 'Tampilkan Target ICAO'}
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>Hapus Data Cloud ({selectedYear})</span>
               </button>
-            </div>
+            )}
+            {confirmClearCloud && (
+              <div className="flex items-center gap-2 bg-rose-50 border border-rose-200 px-3 py-1.5 rounded-xl">
+                <span className="text-rose-800 font-semibold">Yakin hapus data cloud {selectedYear}?</span>
+                <button
+                  type="button"
+                  onClick={handleClearFromCloud}
+                  disabled={isSaving}
+                  className="px-2.5 py-0.5 bg-rose-600 hover:bg-rose-700 text-white rounded-md font-bold cursor-pointer"
+                >
+                  Ya, Hapus
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmClearCloud(false)}
+                  className="px-2 py-0.5 bg-white text-slate-700 border border-slate-300 rounded-md font-medium cursor-pointer"
+                >
+                  Batal
+                </button>
+              </div>
+            )}
           </div>
-        )}
 
-        {/* Expandable MoM Risk Evaluation Table */}
-        {showTableDetails && (
-          <div className="mt-4 pt-4 border-t border-slate-200">
-            <div className="flex items-center justify-between mb-2.5">
-              <h4 className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
-                <Table className="w-3.5 h-3.5 text-sky-600" />
-                Matriks Evaluasi Risiko Bulan ke Bulan (Month-over-Month Risk Scorecard)
-              </h4>
-              <span className="text-[11px] text-slate-500">Periode Evaluasi {selectedYear === 'all' ? '2026' : selectedYear}</span>
-            </div>
+          <button
+            type="button"
+            onClick={handleSaveManualData}
+            disabled={isSaving}
+            className="w-full sm:w-auto px-5 py-2 bg-gradient-to-r from-amber-600 to-amber-700 hover:from-amber-700 hover:to-amber-800 text-white rounded-xl text-xs font-bold shadow-sm transition cursor-pointer flex items-center justify-center gap-2 disabled:opacity-60"
+          >
+            <Save className="w-4 h-4" />
+            <span>{isSaving ? 'Menyimpan ke Database...' : `Simpan Input Manual Tahun ${selectedYear}`}</span>
+          </button>
+        </div>
 
-            <div className="overflow-x-auto rounded-xl border border-slate-200">
-              <table className="w-full text-left text-xs border-collapse">
-                <thead>
-                  <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold">
-                    <th className="py-2.5 px-3">Bulan</th>
-                    <th className="py-2.5 px-3 text-center">Total Strike</th>
-                    <th className="py-2.5 px-3 text-center">Bulan Lalu</th>
-                    <th className="py-2.5 px-3 text-center">Delta MoM</th>
-                    <th className="py-2.5 px-3 text-center">% Perubahan</th>
-                    <th className="py-2.5 px-3 text-center">Status Risiko</th>
-                    <th className="py-2.5 px-3 text-center">Kerusakan</th>
-                    <th className="py-2.5 px-3">Rekomendasi Manajemen</th>
-                    <th className="py-2.5 px-3 text-center">Aksi Kalibrasi</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 text-slate-700">
-                  {monthlyData.map((row) => {
-                    const isUp = row.momDelta > 0;
-                    const isDown = row.momDelta < 0;
-                    return (
-                      <tr key={row.monthKey} className="hover:bg-slate-50/80 transition">
-                        <td className="py-2 px-3 font-semibold text-slate-900 flex items-center gap-1.5 flex-wrap">
-                          <span>{row.monthName}</span>
-                          {row.season === 'migrasi' && (
-                            <span className="w-2 h-2 rounded-full bg-rose-500 shrink-0" title="Musim Migrasi"></span>
-                          )}
-                          {row.hasMonthlyDocument && (
-                            <span className="px-1.5 py-0.2 rounded text-[9px] font-bold bg-sky-100 text-sky-800 border border-sky-200" title={`Laporan terunggah: ${row.monthlyDocumentName}`}>
-                              Arsip Dokumen
-                            </span>
-                          )}
-                          {row.hasManualOverride && (
-                            <span className="px-1.5 py-0.2 rounded text-[9px] font-bold bg-amber-100 text-amber-800 border border-amber-300 flex items-center gap-0.5" title={`Kalibrasi manual: ${row.manualNotes || 'Diverifikasi WHU'}`}>
-                              <Sliders className="w-2.5 h-2.5 text-amber-700" />
-                              Manual
-                            </span>
-                          )}
-                        </td>
-                        <td className="py-2 px-3 text-center font-mono font-bold text-slate-900">
-                          {row.strikes}
-                        </td>
-                        <td className="py-2 px-3 text-center font-mono text-slate-500">
-                          {row.prevMonthStrikes}
-                        </td>
-                        <td className="py-2 px-3 text-center font-mono font-bold">
-                          <span className={isUp ? 'text-rose-600' : isDown ? 'text-emerald-600' : 'text-slate-500'}>
-                            {row.momDelta > 0 ? `+${row.momDelta}` : row.momDelta}
-                          </span>
-                        </td>
-                        <td className="py-2 px-3 text-center font-mono">
-                          <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
-                            isUp 
-                              ? 'bg-rose-100 text-rose-800' 
-                              : isDown 
-                              ? 'bg-emerald-100 text-emerald-800' 
-                              : 'bg-slate-100 text-slate-700'
-                          }`}>
-                            {row.momPercent > 0 ? `+${row.momPercent}%` : `${row.momPercent}%`}
-                          </span>
-                        </td>
-                        <td className="py-2 px-3 text-center">
-                          <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                            isUp 
-                              ? 'bg-rose-50 text-rose-700 border border-rose-200' 
-                              : isDown 
-                              ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' 
-                              : 'bg-slate-100 text-slate-600'
-                          }`}>
-                            {isUp ? 'Risiko Naik 🔺' : isDown ? 'Risiko Turun 🔻' : 'Stabil ➖'}
-                          </span>
-                        </td>
-                        <td className="py-2 px-3 text-center font-mono">
-                          {row.strikesWithDamage > 0 ? (
-                            <span className="font-bold text-rose-600">{row.strikesWithDamage} Ada</span>
-                          ) : (
-                            <span className="text-slate-400">Nihil</span>
-                          )}
-                        </td>
-                        <td className="py-2 px-3 text-[11px] text-slate-600 leading-snug">
-                          {row.recommendedMitigation}
-                        </td>
-                        <td className="py-2 px-3 text-center">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const mIdx = parseInt(row.monthKey, 10) - 1;
-                              setManualModalFocusMonth(mIdx);
-                              setIsManualModalOpen(true);
-                            }}
-                            className="px-2 py-1 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 rounded-md font-semibold text-[10px] transition cursor-pointer inline-flex items-center gap-1 shadow-2xs"
-                            title="Edit atau kalibrasi data manual WSR bulan ini"
-                          >
-                            <Edit3 className="w-2.5 h-2.5 text-amber-600" />
-                            <span>Edit WSR</span>
-                          </button>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        )}
+        {/* Official Print Footer Strip */}
+        <div className="print-only pt-3 mt-2 border-t border-slate-300 flex items-center justify-between text-[10px] text-slate-600">
+          <span>WHU Operational System — PT Angkasa Pura Indonesia (Soekarno-Hatta CGK)</span>
+          <span>Dokumen Rekapitulasi Statistik Operasional Tahun {selectedYear} · Dicetak {printTimestamp}</span>
+        </div>
 
-        {/* Bird Population Matrix Table from Sheet 1.7.2 */}
+        {/* Bird Population Matrix Table from Sheet 1.7.2 (Preserved without Bar Charts) */}
         {activeBirdPopulation && (
           <div className="mt-4 pt-4 border-t border-slate-200">
             <div className="bg-emerald-50/80 border border-emerald-200 rounded-xl p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3">
@@ -1701,17 +1320,18 @@ export const WildlifeStrikeMonthlyChart: React.FC<WildlifeStrikeMonthlyChartProp
                     </span>
                   </h4>
                   <p className="text-[11px] text-emerald-800">
-                    Sumber: {activeBirdPopulation.doc.fileName} • Seluruh nilai "NIL" disanitasi ke numerik 0.
+                    Sumber: {activeBirdPopulation.doc.fileName}
                   </p>
                 </div>
               </div>
 
               <button
                 type="button"
-                onClick={() => setShowBirdPopulationTable(prev => !prev)}
-                className="self-start sm:self-auto px-3 py-1.5 rounded-lg bg-white border border-emerald-300 hover:bg-emerald-100 text-xs font-semibold text-emerald-900 transition cursor-pointer shadow-2xs"
+                onClick={() => setShowBirdPopulationTable((prev) => !prev)}
+                className="self-start sm:self-auto px-3 py-1.5 rounded-lg bg-white border border-emerald-300 hover:bg-emerald-100 text-xs font-semibold text-emerald-900 transition cursor-pointer shadow-2xs flex items-center gap-1.5"
               >
-                {showBirdPopulationTable ? 'Sembunyikan Matriks Spesies' : 'Tampilkan Matriks Spesies Burung'}
+                <Eye className="w-3.5 h-3.5" />
+                <span>{showBirdPopulationTable ? 'Sembunyikan Matriks Spesies' : 'Tampilkan Matriks Spesies Burung'}</span>
               </button>
             </div>
 
@@ -1721,7 +1341,7 @@ export const WildlifeStrikeMonthlyChart: React.FC<WildlifeStrikeMonthlyChartProp
                   <thead>
                     <tr className="bg-slate-100 border-b border-slate-200 text-slate-700 font-semibold">
                       <th className="py-2.5 px-3 sticky left-0 bg-slate-100 z-10">Nama Spesies Burung</th>
-                      {activeBirdPopulation.data.periods.map(p => (
+                      {activeBirdPopulation.data.periods.map((p) => (
                         <th key={p.key} className="py-2.5 px-2.5 text-center whitespace-nowrap">
                           {p.bulan} {p.tahun}
                         </th>
@@ -1730,13 +1350,17 @@ export const WildlifeStrikeMonthlyChart: React.FC<WildlifeStrikeMonthlyChartProp
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 text-slate-700">
-                    {activeBirdPopulation.data.species.map(sp => (
+                    {activeBirdPopulation.data.species.map((sp) => (
                       <tr key={sp.namaSpesies} className="hover:bg-slate-50/80 transition">
-                        <td className="py-2 px-3 font-semibold text-slate-900 sticky left-0 bg-white hover:bg-slate-50/80 z-10 whitespace-nowrap border-r border-slate-100">
+                        <td className="py-2 px-3 font-semibold text-slate-900 sticky left-0 bg-white z-10 whitespace-nowrap border-r border-slate-100">
                           {sp.namaSpesies}
-                          {sp.namaLatin && <span className="text-[10px] text-slate-500 italic block font-normal">{sp.namaLatin}</span>}
+                          {sp.namaLatin && (
+                            <span className="text-[10px] text-slate-500 italic block font-normal">
+                              {sp.namaLatin}
+                            </span>
+                          )}
                         </td>
-                        {activeBirdPopulation.data.periods.map(p => {
+                        {activeBirdPopulation.data.periods.map((p) => {
                           const cnt = sp.countsByPeriod[p.key] || 0;
                           return (
                             <td key={p.key} className="py-2 px-2.5 text-center font-mono">
@@ -1751,12 +1375,11 @@ export const WildlifeStrikeMonthlyChart: React.FC<WildlifeStrikeMonthlyChartProp
                         </td>
                       </tr>
                     ))}
-                    {/* Summary row */}
                     <tr className="bg-emerald-50/60 font-bold border-t-2 border-emerald-200">
                       <td className="py-2.5 px-3 text-emerald-950 sticky left-0 bg-emerald-50/90 z-10">
                         TOTAL POPULASI BURUNG
                       </td>
-                      {activeBirdPopulation.data.periods.map(p => (
+                      {activeBirdPopulation.data.periods.map((p) => (
                         <td key={p.key} className="py-2.5 px-2.5 text-center font-mono text-emerald-900">
                           {(activeBirdPopulation.data.totalByPeriod[p.key] || 0).toLocaleString('id-ID')}
                         </td>
@@ -1772,69 +1395,47 @@ export const WildlifeStrikeMonthlyChart: React.FC<WildlifeStrikeMonthlyChartProp
           </div>
         )}
 
-        {/* Seasonal Ecological Guidance Bar */}
+        {/* Seasonal Guidance Bar */}
         <div className="mt-4 pt-4 border-t border-slate-100">
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-            {/* Season 1: Migrasi */}
             <div className="p-3 rounded-xl bg-rose-50/70 border border-rose-200/80">
               <div className="flex items-center space-x-2">
                 <span className="w-2.5 h-2.5 rounded-full bg-rose-600"></span>
-                <span className="text-xs font-bold text-rose-900">Musim Migrasi (Nov – Feb)</span>
+                <span className="text-xs font-bold text-rose-900 flex items-center gap-1">
+                  <CloudRain className="w-3.5 h-3.5" />
+                  Musim Migrasi (Nov – Feb)
+                </span>
               </div>
               <p className="text-[11px] text-rose-800 mt-1 leading-relaxed">
-                Puncak kedatangan burung air migran (EAAF) &amp; intensitas curah hujan tinggi. 
-                <strong className="font-semibold block text-rose-950 mt-0.5">
-                  Rekomendasi: Tingkatkan patroli mobile dispersal, operasikan sound cannon &amp; pistol flare subuh/senja.
-                </strong>
+                Puncak kedatangan burung air migran (EAAF). Tingkatkan patroli mobile dispersal subuh/senja.
               </p>
             </div>
 
-            {/* Season 2: Pancaroba */}
             <div className="p-3 rounded-xl bg-amber-50/70 border border-amber-200/80">
               <div className="flex items-center space-x-2">
                 <span className="w-2.5 h-2.5 rounded-full bg-amber-600"></span>
                 <span className="text-xs font-bold text-amber-900">Musim Pancaroba (Mar–Mei &amp; Sep–Okt)</span>
               </div>
               <p className="text-[11px] text-amber-800 mt-1 leading-relaxed">
-                Fluktuasi arah angin dan peningkatan serangga memicu kawanan burung pipit &amp; layang-layang.
-                <strong className="font-semibold block text-amber-950 mt-0.5">
-                  Rekomendasi: Potong rumput airside maksimal 15–20 cm untuk memutus rantai makanan serangga.
-                </strong>
+                Kawanan burung pipit &amp; layang-layang. Potong rumput airside maksimal 15–20 cm.
               </p>
             </div>
 
-            {/* Season 3: Kemarau */}
             <div className="p-3 rounded-xl bg-emerald-50/70 border border-emerald-200/80">
               <div className="flex items-center space-x-2">
                 <span className="w-2.5 h-2.5 rounded-full bg-emerald-600"></span>
-                <span className="text-xs font-bold text-emerald-900">Musim Kemarau (Jun – Ags)</span>
+                <span className="text-xs font-bold text-emerald-900 flex items-center gap-1">
+                  <Bird className="w-3.5 h-3.5" />
+                  Musim Kemarau (Jun – Ags)
+                </span>
               </div>
               <p className="text-[11px] text-emerald-800 mt-1 leading-relaxed">
-                Frekuensi strike umumnya menurun. Satwa terkonsentrasi di dekat drainase &amp; holding pond.
-                <strong className="font-semibold block text-emerald-950 mt-0.5">
-                  Rekomendasi: Pasang jaring dan bird wire di kolam retensi, pantau thermal soaring burung pemangsa.
-                </strong>
+                Satwa terkonsentrasi di drainase &amp; holding pond. Inspeksi jaring kolam retensi &amp; pantau raptor.
               </p>
             </div>
           </div>
         </div>
       </div>
-
-      {/* Modal Pengisian Manual Kejadian WSR Per Bulan */}
-      <ManualMonthlyWSRModal
-        isOpen={isManualModalOpen}
-        onClose={() => setIsManualModalOpen(false)}
-        year={selectedYear === 'all' ? '2026' : selectedYear}
-        availableYears={availableYears}
-        onYearChange={(y) => setSelectedYear(y)}
-        currentLiveStrikes={strikes}
-        manualEntries={manualEntries}
-        initialFocusMonth={manualModalFocusMonth}
-        onSaveSuccess={() => {
-          // Subscribed listener automatically refreshes
-        }}
-      />
     </div>
   );
 };
-

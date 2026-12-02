@@ -33,7 +33,7 @@ const pendingMfaTokens = new Map<string, { userId: string; expiresAt: number }>(
 const pendingMfaEnrollments = new Map<string, { secret: string; plaintextCodes: string[]; hashedCodes: string[] }>();
 
 // Generic authentication error message to prevent account enumeration
-const GENERIC_AUTH_ERROR = 'Email atau kata sandi tidak valid. Akun Anda dapat terkunci sementara setelah beberapa kali percobaan gagal.';
+const GENERIC_AUTH_ERROR = 'Username, NIK, Email, atau kata sandi tidak valid. Akun Anda dapat terkunci sementara setelah beberapa kali percobaan gagal.';
 
 // ==========================================
 // 1. AUTHENTICATION ENDPOINTS
@@ -43,28 +43,29 @@ const GENERIC_AUTH_ERROR = 'Email atau kata sandi tidak valid. Akun Anda dapat t
  * POST /api/auth/login
  * Rate limited to 5 attempts per minute per IP
  */
-authRouter.post('/login', rateLimit(5, 60 * 1000), async (req, res: Response) => {
-  const { email, password } = req.body || {};
+authRouter.post('/login', rateLimit(15, 60 * 1000), async (req, res: Response) => {
+  const { email, username, identifier, password } = req.body || {};
+  const loginIdentifier = (identifier || username || email || '').toString().trim();
   const ip = req.ip || req.socket.remoteAddress || '127.0.0.1';
   const userAgent = req.headers['user-agent'] || 'unknown';
 
-  if (!email || !password) {
+  if (!loginIdentifier || !password) {
     return res.status(400).json({ error: GENERIC_AUTH_ERROR });
   }
 
-  const user = securityDb.getUserByEmail(email);
+  const user = securityDb.getUserByIdentifier(loginIdentifier);
 
   // Anti-enumeration: If user does not exist, run a dummy hash verification to prevent timing attacks
   if (!user) {
     verifyPassword(password, '0'.repeat(128), '0'.repeat(32));
     securityDb.appendAuditLog({
       actorUserId: 'ANONYMOUS',
-      actorEmail: email,
+      actorEmail: loginIdentifier,
       actorIp: ip,
       userAgent,
       action: 'AUTH_LOGIN_FAILED_UNKNOWN_USER',
       entityType: 'User',
-      entityId: email,
+      entityId: loginIdentifier,
       result: 'FAILED'
     });
     return res.status(401).json({ error: GENERIC_AUTH_ERROR });
@@ -125,6 +126,23 @@ authRouter.post('/login', rateLimit(5, 60 * 1000), async (req, res: Response) =>
     return res.status(401).json({ error: GENERIC_AUTH_ERROR });
   }
 
+  // Check if account is active before granting session
+  if (!user.isActive) {
+    securityDb.appendAuditLog({
+      actorUserId: user.id,
+      actorEmail: user.email,
+      actorIp: ip,
+      userAgent,
+      action: 'AUTH_LOGIN_BLOCKED_INACTIVE',
+      entityType: 'User',
+      entityId: user.id,
+      result: 'DENIED'
+    });
+    return res.status(403).json({
+      error: 'Akun Anda berstatus nonaktif. Silakan hubungi Administrator WHU untuk mengaktifkan kembali.'
+    });
+  }
+
   // Password matched! Reset failure count
   securityDb.updateUser(user.id, {
     failedLoginAttempts: 0,
@@ -160,7 +178,7 @@ authRouter.post('/login', rateLimit(5, 60 * 1000), async (req, res: Response) =>
     });
   }
 
-  // If user does not have MFA enrolled but it's mandatory, notify user to enroll immediately
+  // Issue session
   const session = securityDb.createSession(user.id, user.securityStamp, ip, userAgent);
 
   securityDb.appendAuditLog({
@@ -177,8 +195,12 @@ authRouter.post('/login', rateLimit(5, 60 * 1000), async (req, res: Response) =>
   return res.json({
     user: {
       id: user.id,
+      username: user.username,
       email: user.email,
       fullName: user.fullName,
+      nip: user.nip,
+      jabatan: user.jabatan,
+      pleton: user.pleton,
       role: user.role,
       assignedAirports: user.assignedAirports,
       permissions: getPermissionsForRole(user.role),
@@ -279,8 +301,12 @@ authRouter.post('/verify-mfa', rateLimit(10, 60 * 1000), async (req, res: Respon
   return res.json({
     user: {
       id: user.id,
+      username: user.username,
       email: user.email,
       fullName: user.fullName,
+      nip: user.nip,
+      jabatan: user.jabatan,
+      pleton: user.pleton,
       role: user.role,
       assignedAirports: user.assignedAirports,
       permissions: getPermissionsForRole(user.role),
@@ -430,8 +456,12 @@ authRouter.get('/me', requireAuth, (req: AuthenticatedRequest, res: Response) =>
   return res.json({
     user: {
       id: user.id,
+      username: user.username,
       email: user.email,
       fullName: user.fullName,
+      nip: user.nip,
+      jabatan: user.jabatan,
+      pleton: user.pleton,
       role: user.role,
       assignedAirports: user.assignedAirports,
       permissions: getPermissionsForRole(user.role),
@@ -450,8 +480,21 @@ authRouter.get('/me', requireAuth, (req: AuthenticatedRequest, res: Response) =>
  * POST /api/auth/logout
  */
 authRouter.post('/logout', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+  const actor = req.user;
   if (req.sessionToken) {
     securityDb.deleteSession(req.sessionToken);
+  }
+  if (actor) {
+    securityDb.appendAuditLog({
+      actorUserId: actor.id,
+      actorEmail: actor.email,
+      actorIp: req.ip || 'unknown',
+      userAgent: req.headers['user-agent'] || 'unknown',
+      action: 'AUTH_LOGOUT_SUCCESS',
+      entityType: 'Session',
+      entityId: req.sessionToken || 'session',
+      result: 'SUCCESS'
+    });
   }
   return res.json({ success: true, message: 'Berhasil logout.' });
 });
@@ -478,8 +521,12 @@ authRouter.get('/users', requireAuth, requirePermission('Users.View'), (req: Aut
   // Safe mapping (do not expose password hash, salts, or mfa secrets)
   const safeUsers = users.map(u => ({
     id: u.id,
+    username: u.username,
     email: u.email,
     fullName: u.fullName,
+    nip: u.nip,
+    jabatan: u.jabatan,
+    pleton: u.pleton,
     role: u.role,
     assignedAirports: u.assignedAirports,
     isActive: u.isActive,
@@ -506,7 +553,7 @@ authRouter.get('/users', requireAuth, requirePermission('Users.View'), (req: Aut
  */
 authRouter.post('/users', requireAuth, requirePermission('Users.Manage'), (req: AuthenticatedRequest, res: Response) => {
   const creator = req.user!;
-  const { email, fullName, role, assignedAirports, initialPassword } = req.body || {};
+  const { email, username, nip, jabatan, pleton, fullName, role, assignedAirports, initialPassword, mustChangePassword } = req.body || {};
 
   if (!email || !fullName || !role || !initialPassword) {
     return res.status(400).json({ error: 'Email, Nama Lengkap, Peran, dan Kata Sandi Awal wajib diisi.' });
@@ -529,10 +576,15 @@ authRouter.post('/users', requireAuth, requirePermission('Users.Manage'), (req: 
     }
   }
 
-  // Validate password policy
-  const policyCheck = validatePasswordPolicy(initialPassword);
-  if (!policyCheck.valid) {
-    return res.status(400).json({ error: policyCheck.error });
+  const trimmedNip = nip ? String(nip).trim() : '';
+  const isNikDefaultPassword = trimmedNip.length > 0 && String(initialPassword).trim() === trimmedNip;
+
+  // Validate password policy unless setting initial NIK password for personnel
+  if (!isNikDefaultPassword) {
+    const policyCheck = validatePasswordPolicy(initialPassword);
+    if (!policyCheck.valid) {
+      return res.status(400).json({ error: policyCheck.error });
+    }
   }
 
   // Check unique email
@@ -540,14 +592,23 @@ authRouter.post('/users', requireAuth, requirePermission('Users.Manage'), (req: 
     return res.status(400).json({ error: 'Email sudah terdaftar dalam sistem.' });
   }
 
+  const cleanUsername = (username || trimmedNip || email.split('@')[0]).toLowerCase().trim().replace(/[^a-z0-9._-]/g, '');
+  if (cleanUsername && securityDb.getUserByUsername(cleanUsername)) {
+    return res.status(400).json({ error: `Username "${cleanUsername}" sudah digunakan oleh akun lain.` });
+  }
+
   const { hash, salt } = hashPassword(initialPassword);
   const newUser = securityDb.createUser({
+    username: cleanUsername || undefined,
     email: email.toLowerCase().trim(),
     fullName: fullName.trim(),
+    nip: nip ? String(nip).trim() : undefined,
+    jabatan: jabatan ? String(jabatan).trim() : undefined,
+    pleton: pleton ? String(pleton).trim() : undefined,
     role: role as UserRole,
     assignedAirports: Array.isArray(assignedAirports) && assignedAirports.length > 0 ? assignedAirports : ['WIII'],
     isActive: true,
-    mustChangePassword: true, // Force password change on first login
+    mustChangePassword: mustChangePassword !== undefined ? !!mustChangePassword : true,
     mfaEnrolled: false,
     securityStamp: crypto.randomBytes(16).toString('hex'),
     passwordHash: hash,
@@ -563,7 +624,7 @@ authRouter.post('/users', requireAuth, requirePermission('Users.Manage'), (req: 
     action: 'USER_CREATED',
     entityType: 'User',
     entityId: newUser.id,
-    afterValues: { email: newUser.email, role: newUser.role, airports: newUser.assignedAirports },
+    afterValues: { email: newUser.email, username: newUser.username, nip: newUser.nip, role: newUser.role, airports: newUser.assignedAirports },
     result: 'SUCCESS'
   });
 
@@ -571,12 +632,79 @@ authRouter.post('/users', requireAuth, requirePermission('Users.Manage'), (req: 
     success: true,
     user: {
       id: newUser.id,
+      username: newUser.username,
       email: newUser.email,
       fullName: newUser.fullName,
+      nip: newUser.nip,
+      jabatan: newUser.jabatan,
+      pleton: newUser.pleton,
       role: newUser.role,
       assignedAirports: newUser.assignedAirports,
       mustChangePassword: newUser.mustChangePassword
     }
+  });
+});
+
+/**
+ * POST /api/users/:id/reset-password
+ * Allows SuperAdmin / AirportAdmin to reset a personnel password and optionally clear lockout
+ */
+authRouter.post('/users/:id/reset-password', requireAuth, requirePermission('Users.Manage'), (req: AuthenticatedRequest, res: Response) => {
+  const actor = req.user!;
+  const targetId = req.params.id;
+  const { newPassword, mustChangePassword } = req.body || {};
+
+  const targetUser = securityDb.getUserById(targetId);
+  if (!targetUser) {
+    return res.status(404).json({ error: 'Pengguna tidak ditemukan.' });
+  }
+
+  if (actor.role === 'AirportAdmin' && targetUser.role === 'SuperAdmin') {
+    return res.status(403).json({ error: 'Akses Ditolak: AirportAdmin tidak dapat mereset kata sandi SuperAdmin.' });
+  }
+
+  if (!newPassword) {
+    return res.status(400).json({ error: 'Kata sandi baru wajib diisi.' });
+  }
+
+  const isNikResetPassword = !!(targetUser.nip && String(newPassword).trim() === targetUser.nip.trim());
+  if (!isNikResetPassword) {
+    const policyCheck = validatePasswordPolicy(newPassword);
+    if (!policyCheck.valid) {
+      return res.status(400).json({ error: policyCheck.error });
+    }
+  }
+
+  const { hash, salt } = hashPassword(newPassword);
+  const newSecurityStamp = crypto.randomBytes(16).toString('hex');
+
+  securityDb.updateUser(targetId, {
+    passwordHash: hash,
+    passwordSalt: salt,
+    securityStamp: newSecurityStamp,
+    failedLoginAttempts: 0,
+    lockoutUntil: null,
+    mustChangePassword: mustChangePassword !== undefined ? !!mustChangePassword : false,
+    lastPasswordChangedAt: new Date().toISOString()
+  });
+
+  securityDb.invalidateUserSessions(targetId);
+
+  securityDb.appendAuditLog({
+    actorUserId: actor.id,
+    actorEmail: actor.email,
+    actorIp: req.ip || 'unknown',
+    userAgent: req.headers['user-agent'] || 'unknown',
+    action: 'USER_PASSWORD_RESET_BY_ADMIN',
+    entityType: 'User',
+    entityId: targetUser.id,
+    afterValues: { targetEmail: targetUser.email, securityStampRotated: true },
+    result: 'SUCCESS'
+  });
+
+  return res.json({
+    success: true,
+    message: `Kata sandi untuk ${targetUser.fullName} (${targetUser.username || targetUser.email}) berhasil diperbarui.`
   });
 });
 

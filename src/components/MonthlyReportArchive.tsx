@@ -1,17 +1,5 @@
 import React, { useState, useMemo } from 'react';
 import { 
-  ResponsiveContainer, 
-  BarChart, 
-  Bar, 
-  XAxis, 
-  YAxis, 
-  CartesianGrid, 
-  Tooltip as RechartsTooltip, 
-  Legend, 
-  Cell, 
-  ReferenceLine 
-} from 'recharts';
-import { 
   FileText, 
   FileCode, 
   Upload, 
@@ -19,13 +7,9 @@ import {
   Eye, 
   Trash2, 
   Search, 
-  Filter, 
   Calendar, 
   ShieldCheck, 
   Layers, 
-  User, 
-  Clock, 
-  FileCheck,
   AlertTriangle,
   FileSpreadsheet,
   CheckCircle2,
@@ -34,13 +18,25 @@ import {
   BarChart3,
   ChevronDown,
   ChevronUp,
-  Sparkles,
-  TrendingUp,
-  X
+  Printer
 } from 'lucide-react';
-import { MonthlyReportDocument, MonthlyDocumentCategory, DocumentFormatType } from '../types';
+import {
+  ResponsiveContainer,
+  BarChart,
+  Bar,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+  Legend,
+  LabelList
+} from 'recharts';
+import { MonthlyReportDocument } from '../types';
 import { MonthlyReportPreviewModal } from './MonthlyReportPreviewModal';
 import { AdminAuthModal } from './AdminAuthModal';
+import { getNormalizedMonthIndex } from '../utils/dateUtils';
+import { toNumber } from '../utils/monthlyExcelParser';
+import { printChartSection } from '../utils/printChart';
 
 interface MonthlyReportArchiveProps {
   documents: MonthlyReportDocument[];
@@ -65,11 +61,6 @@ export const MonthlyReportArchive: React.FC<MonthlyReportArchiveProps> = ({
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
   const [sortBy, setSortBy] = useState<'newest' | 'oldest' | 'name'>('newest');
 
-  // Bar Chart states
-  const [showBarChart, setShowBarChart] = useState<boolean>(true);
-  const [chartMetric, setChartMetric] = useState<'strikes' | 'patrols' | 'occurrences' | 'satwa' | 'multi'>('strikes');
-  const [selectedMonth, setSelectedMonth] = useState<string | null>(null);
-
   // Preview modal state
   const [previewDoc, setPreviewDoc] = useState<MonthlyReportDocument | null>(null);
 
@@ -78,14 +69,59 @@ export const MonthlyReportArchive: React.FC<MonthlyReportArchiveProps> = ({
   const [isAdminAuthOpen, setIsAdminAuthOpen] = useState<boolean>(false);
   const [pendingDeleteTarget, setPendingDeleteTarget] = useState<MonthlyReportDocument | null>(null);
 
+  // Bar Chart state
+  const [showArchiveChart, setShowArchiveChart] = useState<boolean>(true);
+  const [archiveChartMetric, setArchiveChartMetric] = useState<'strikes' | 'occurrences' | 'patrols' | 'satwa'>('strikes');
+
+  const monthlyChartData = useMemo(() => {
+    const shortMonths = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Ags', 'Sep', 'Okt', 'Nov', 'Des'];
+    const buckets = shortMonths.map((short, idx) => ({
+      monthIndex: idx,
+      shortMonth: short,
+      totalStrike: 0,
+      strikeWithDamage: 0,
+      totalOccurrence: 0,
+      totalPatroli: 0,
+      totalSatwa: 0
+    }));
+
+    const sourceDocs =
+      yearFilter === 'all'
+        ? documents
+        : documents.filter((d) => String(d.periodeTahun) === yearFilter);
+
+    sourceDocs.forEach((doc) => {
+      if (doc.monthlyBreakdown && doc.monthlyBreakdown.length > 0) {
+        doc.monthlyBreakdown.forEach((mb) => {
+          if (yearFilter === 'all' || String(mb.tahun) === yearFilter) {
+            const idx = mb.bulanIndex >= 0 && mb.bulanIndex < 12 ? mb.bulanIndex : getNormalizedMonthIndex(mb.bulan);
+            if (idx >= 0 && idx < 12) {
+              buckets[idx].totalStrike = Math.max(buckets[idx].totalStrike, toNumber(mb.totalStrike));
+              buckets[idx].strikeWithDamage = Math.max(buckets[idx].strikeWithDamage, toNumber(mb.strikeWithDamage));
+              buckets[idx].totalOccurrence = Math.max(buckets[idx].totalOccurrence, toNumber(mb.totalOccurrence));
+              buckets[idx].totalSatwa = Math.max(buckets[idx].totalSatwa, toNumber(mb.totalSatwa));
+            }
+          }
+        });
+      }
+      const mIdx = getNormalizedMonthIndex(doc.periodeBulan);
+      if (mIdx >= 0 && mIdx < 12) {
+        buckets[mIdx].totalStrike = Math.max(buckets[mIdx].totalStrike, toNumber(doc.totalStrikeBulanIni));
+        buckets[mIdx].strikeWithDamage = Math.max(buckets[mIdx].strikeWithDamage, toNumber(doc.strikeWithDamageBulanIni));
+        buckets[mIdx].totalOccurrence = Math.max(buckets[mIdx].totalOccurrence, toNumber(doc.totalOccurrenceBulanIni));
+        buckets[mIdx].totalPatroli = Math.max(buckets[mIdx].totalPatroli, toNumber(doc.totalPatroliBulanIni));
+        buckets[mIdx].totalSatwa = Math.max(buckets[mIdx].totalSatwa, toNumber(doc.totalSatwaBulanIni));
+      }
+    });
+
+    return buckets;
+  }, [documents, yearFilter]);
+
   // Filter logic
   const filtered = documents.filter((doc) => {
     if (formatFilter !== 'all' && doc.fileType !== formatFilter) return false;
     if (yearFilter !== 'all' && doc.periodeTahun.toString() !== yearFilter) return false;
     if (categoryFilter !== 'all' && doc.kategoriLaporan !== categoryFilter) return false;
-    if (selectedMonth && doc.periodeBulan.toLowerCase() !== selectedMonth.toLowerCase() && !doc.periodeBulan.toLowerCase().startsWith(selectedMonth.toLowerCase())) {
-      return false;
-    }
 
     if (searchQuery.trim()) {
       const q = searchQuery.toLowerCase();
@@ -119,64 +155,6 @@ export const MonthlyReportArchive: React.FC<MonthlyReportArchiveProps> = ({
   const yearSet = new Set<number>();
   documents.forEach(d => yearSet.add(Number(d.periodeTahun)));
   const availableYears: number[] = Array.from(yearSet).sort((a, b) => b - a);
-
-  // Months list for chart aggregation
-  const MONTHS_LIST = useMemo(() => [
-    { key: 0, short: 'Jan', full: 'Januari' },
-    { key: 1, short: 'Feb', full: 'Februari' },
-    { key: 2, short: 'Mar', full: 'Maret' },
-    { key: 3, short: 'Apr', full: 'April' },
-    { key: 4, short: 'Mei', full: 'Mei' },
-    { key: 5, short: 'Jun', full: 'Juni' },
-    { key: 6, short: 'Jul', full: 'Juli' },
-    { key: 7, short: 'Agu', full: 'Agustus' },
-    { key: 8, short: 'Sep', full: 'September' },
-    { key: 9, short: 'Okt', full: 'Oktober' },
-    { key: 10, short: 'Nov', full: 'November' },
-    { key: 11, short: 'Des', full: 'Desember' }
-  ], []);
-
-  const chartYear = useMemo(() => {
-    if (yearFilter !== 'all') return Number(yearFilter);
-    return availableYears.length > 0 ? availableYears[0] : 2026;
-  }, [yearFilter, availableYears]);
-
-  const chartData = useMemo(() => {
-    return MONTHS_LIST.map((m) => {
-      const doc = documents.find(
-        d => Number(d.periodeTahun) === chartYear &&
-             (d.periodeBulan.toLowerCase() === m.full.toLowerCase() ||
-              d.periodeBulan.toLowerCase() === m.short.toLowerCase())
-      );
-
-      return {
-        monthKey: m.key,
-        shortMonth: m.short,
-        fullMonth: m.full,
-        hasDoc: Boolean(doc),
-        doc,
-        strikes: doc?.totalStrikeBulanIni ?? 0,
-        strikesWithDamage: doc?.strikeWithDamageBulanIni ?? 0,
-        patrols: doc?.totalPatroliBulanIni ?? 0,
-        occurrences: doc?.totalOccurrenceBulanIni ?? 0,
-        satwa: doc?.totalSatwaBulanIni ?? 0,
-        species: doc?.spesiesDominan || '-',
-        area: doc?.areaRawanUtama || '-'
-      };
-    });
-  }, [MONTHS_LIST, documents, chartYear]);
-
-  const chartTotals = useMemo(() => {
-    const docsInYear = chartData.filter(d => d.hasDoc);
-    return {
-      uploadedCount: docsInYear.length,
-      totalStrikes: docsInYear.reduce((acc, d) => acc + d.strikes, 0),
-      totalDamage: docsInYear.reduce((acc, d) => acc + d.strikesWithDamage, 0),
-      totalPatrols: docsInYear.reduce((acc, d) => acc + d.patrols, 0),
-      totalOccurrences: docsInYear.reduce((acc, d) => acc + d.occurrences, 0),
-      totalSatwa: docsInYear.reduce((acc, d) => acc + d.satwa, 0),
-    };
-  }, [chartData]);
 
   const formatBytes = (bytes: number) => {
     if (bytes < 1024) return `${bytes} B`;
@@ -315,336 +293,148 @@ export const MonthlyReportArchive: React.FC<MonthlyReportArchiveProps> = ({
         </div>
       </div>
 
-      {/* Laporan Grafik Batang Rekapitulasi Dokumen Terunggah */}
-      <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden" id="grafik-batang-dokumen-terunggah">
-        {/* Header */}
-        <div className="p-4 sm:p-5 border-b border-slate-100 flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div>
-            <div className="flex items-center gap-2 flex-wrap">
-              <span className="px-2.5 py-0.5 rounded-md bg-indigo-50 border border-indigo-200/60 text-indigo-700 text-[11px] font-bold uppercase tracking-wider flex items-center gap-1">
-                <BarChart3 className="w-3.5 h-3.5 text-indigo-600" />
-                Grafik Batang Rekapitulasi
-              </span>
-              <span className="text-xs font-semibold text-slate-500">
-                Tahun {chartYear}
-              </span>
-              {selectedMonth && (
-                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-sky-100 text-sky-800 text-[11px] font-bold">
-                  Saring: {selectedMonth}
-                  <button 
-                    type="button" 
-                    onClick={() => setSelectedMonth(null)}
-                    className="hover:text-sky-950 cursor-pointer ml-0.5"
-                    title="Hapus filter bulan"
-                  >
-                    <X className="w-3 h-3" />
-                  </button>
-                </span>
-              )}
+      {/* Collapsible Grafik Batang Rekapitulasi Arsip Bulanan */}
+      <div
+        id="archive-bar-chart-section"
+        className="print-avoid-break bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden print:border-0 print:shadow-none"
+      >
+        <div className="print-only pb-3 mb-3 border-b-2 border-sky-800">
+          <div className="flex items-start justify-between gap-4">
+            <div>
+              <p className="text-[10px] font-bold tracking-widest text-sky-800 uppercase">
+                PT ANGKASA PURA INDONESIA (PERSERO) · BANDAR UDARA INTERNASIONAL SOEKARNO-HATTA (WIII)
+              </p>
+              <h1 className="text-lg font-extrabold text-slate-900 mt-0.5 tracking-tight">
+                GRAFIK BATANG REKAPITULASI DOKUMEN ARSIP BULANAN WHU
+              </h1>
+              <p className="text-[11px] text-slate-600 mt-0.5">
+                Filter Tahun: <strong>{yearFilter === 'all' ? 'Semua Tahun' : yearFilter}</strong> · Indikator:{' '}
+                <strong>
+                  {archiveChartMetric === 'strikes'
+                    ? 'Wildlife Strike'
+                    : archiveChartMetric === 'occurrences'
+                    ? 'Occurrence (WHR)'
+                    : archiveChartMetric === 'patrols'
+                    ? 'Patroli (WOR)'
+                    : 'Populasi Satwa (Ekor)'}
+                </strong>
+              </p>
             </div>
-            <h3 className="text-base font-bold text-slate-900 mt-1">
-              Visualisasi Data Dokumen Laporan Bulanan Terunggah
-            </h3>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Distribusi metrik operasional (Wildlife Strike, Patroli, Occurrence, Satwa) yang diekstrak langsung dari arsip laporan bulanan.
-            </p>
+            <div className="text-right text-[10px] text-slate-600 font-mono shrink-0 border-l-2 border-amber-500 pl-3">
+              <p className="font-bold text-slate-900">ARSIP WHU CGK</p>
+              <p>Total Dokumen: {documents.length} Berkas</p>
+              <p>Dicetak: {new Date().toLocaleDateString('id-ID', { day: '2-digit', month: 'long', year: 'numeric' })}</p>
+            </div>
+          </div>
+        </div>
+
+        <div className="p-4 print:px-0 print:py-2 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100">
+          <div className="flex items-center gap-2.5">
+            <div className="no-print w-8 h-8 rounded-lg bg-sky-50 text-sky-600 flex items-center justify-center shrink-0">
+              <BarChart3 className="w-4 h-4" />
+            </div>
+            <div>
+              <h3 className="text-sm font-bold text-slate-900">
+                Grafik Batang Rekapitulasi Dokumen Arsip {yearFilter === 'all' ? '(Semua Tahun)' : `Tahun ${yearFilter}`}
+              </h3>
+              <p className="no-print text-[11px] text-slate-500">
+                Ringkasan angka Strike, Occurrence, Patroli, dan Satwa dari dokumen bulanan yang tersimpan di arsip.
+              </p>
+            </div>
           </div>
 
-          <div className="flex items-center gap-2 flex-wrap">
-            {/* Metric Switcher */}
-            <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl text-xs">
-              <button
-                type="button"
-                onClick={() => setChartMetric('strikes')}
-                className={`px-2.5 py-1.5 rounded-lg font-semibold transition cursor-pointer ${
-                  chartMetric === 'strikes'
-                    ? 'bg-white text-rose-600 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                Strike
-              </button>
-              <button
-                type="button"
-                onClick={() => setChartMetric('patrols')}
-                className={`px-2.5 py-1.5 rounded-lg font-semibold transition cursor-pointer ${
-                  chartMetric === 'patrols'
-                    ? 'bg-white text-indigo-600 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                Patroli
-              </button>
-              <button
-                type="button"
-                onClick={() => setChartMetric('occurrences')}
-                className={`px-2.5 py-1.5 rounded-lg font-semibold transition cursor-pointer ${
-                  chartMetric === 'occurrences'
-                    ? 'bg-white text-amber-600 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                Occurrence
-              </button>
-              <button
-                type="button"
-                onClick={() => setChartMetric('satwa')}
-                className={`px-2.5 py-1.5 rounded-lg font-semibold transition cursor-pointer ${
-                  chartMetric === 'satwa'
-                    ? 'bg-white text-emerald-600 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                Satwa
-              </button>
-              <button
-                type="button"
-                onClick={() => setChartMetric('multi')}
-                className={`px-2.5 py-1.5 rounded-lg font-semibold transition cursor-pointer ${
-                  chartMetric === 'multi'
-                    ? 'bg-white text-slate-900 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                Multi
-              </button>
-            </div>
+          <div className="no-print flex flex-wrap items-center gap-2">
+            {showArchiveChart && (
+              <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-lg text-xs">
+                {(
+                  [
+                    { id: 'strikes', label: 'Strike' },
+                    { id: 'occurrences', label: 'Occurrence' },
+                    { id: 'patrols', label: 'Patroli' },
+                    { id: 'satwa', label: 'Satwa' }
+                  ] as const
+                ).map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => setArchiveChartMetric(m.id)}
+                    className={`px-2.5 py-1 rounded-md font-semibold transition cursor-pointer ${
+                      archiveChartMetric === m.id
+                        ? 'bg-white text-slate-900 shadow-2xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {m.label}
+                  </button>
+                ))}
+              </div>
+            )}
 
-            {/* Collapse / Expand Button */}
             <button
               type="button"
-              onClick={() => setShowBarChart(!showBarChart)}
-              className="p-2 rounded-xl text-slate-500 hover:text-slate-800 hover:bg-slate-100 border border-slate-200 transition cursor-pointer"
-              title={showBarChart ? "Sembunyikan grafik batang" : "Tampilkan grafik batang"}
+              onClick={() => {
+                if (!showArchiveChart) {
+                  setShowArchiveChart(true);
+                  window.setTimeout(() => printChartSection('archive-bar-chart-section'), 150);
+                } else {
+                  printChartSection('archive-bar-chart-section');
+                }
+              }}
+              className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-900 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+              title="Cetak Grafik Batang Arsip (A4 Landscape)"
             >
-              {showBarChart ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+              <Printer className="w-3.5 h-3.5 text-amber-300" />
+              <span>Cetak Grafik</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShowArchiveChart((prev) => !prev)}
+              className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-700 flex items-center gap-1 cursor-pointer"
+            >
+              <span>{showArchiveChart ? 'Tutup Grafik' : 'Buka Grafik'}</span>
+              {showArchiveChart ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
             </button>
           </div>
         </div>
 
-        {showBarChart && (
-          <div className="p-4 sm:p-5 space-y-4">
-            {/* Quick Metrics Summary Strip */}
-            <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 bg-slate-50/80 p-3 rounded-xl border border-slate-200/70 text-xs">
-              <div>
-                <span className="text-[11px] font-medium text-slate-500 block">Dokumen Terarsip ({chartYear}):</span>
-                <span className="font-bold text-slate-900 font-mono text-sm">{chartTotals.uploadedCount} / 12 Bulan</span>
-              </div>
-              <div>
-                <span className="text-[11px] font-medium text-slate-500 block">Total Strike Terarsip:</span>
-                <span className="font-bold text-rose-600 font-mono text-sm">{chartTotals.totalStrikes} Kasus</span>
-              </div>
-              <div>
-                <span className="text-[11px] font-medium text-slate-500 block">Kerusakan Pesawat:</span>
-                <span className="font-bold text-amber-600 font-mono text-sm">{chartTotals.totalDamage} Kasus</span>
-              </div>
-              <div>
-                <span className="text-[11px] font-medium text-slate-500 block">Total Patroli Lapangan:</span>
-                <span className="font-bold text-indigo-600 font-mono text-sm">{chartTotals.totalPatrols} Inspeksi</span>
-              </div>
-              <div className="col-span-2 sm:col-span-1">
-                <span className="text-[11px] font-medium text-slate-500 block">Occurrence Satwa:</span>
-                <span className="font-bold text-emerald-600 font-mono text-sm">{chartTotals.totalOccurrences} Kejadian</span>
-              </div>
-            </div>
+        {showArchiveChart && (
+          <div className="p-4 print:px-0 h-64 w-full print-chart-box">
+            <ResponsiveContainer width="100%" height="100%" minWidth={300}>
+              <BarChart data={monthlyChartData} margin={{ top: 20, right: 14, left: -10, bottom: 4 }}>
+                <CartesianGrid strokeDasharray="3 3" stroke="#cbd5e1" vertical={false} />
+                <XAxis dataKey="shortMonth" tick={{ fill: '#1e293b', fontSize: 11, fontWeight: 700 }} axisLine={{ stroke: '#64748b' }} tickLine={false} />
+                <YAxis allowDecimals={false} tick={{ fill: '#334155', fontSize: 11, fontWeight: 600 }} axisLine={{ stroke: '#cbd5e1' }} tickLine={false} />
+                <Tooltip cursor={{ fill: '#f1f5f9' }} />
+                <Legend wrapperStyle={{ fontSize: '11px', paddingTop: '6px', fontWeight: 600 }} />
 
-            {/* Recharts Bar Canvas */}
-            <div className="h-64 sm:h-72 w-full">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart 
-                  data={chartData} 
-                  margin={{ top: 10, right: 15, left: -15, bottom: 0 }}
-                  onClick={(e: any) => {
-                    if (e && e.activePayload && e.activePayload.length > 0) {
-                      const clicked = e.activePayload[0].payload;
-                      if (clicked.hasDoc) {
-                        setSelectedMonth(selectedMonth === clicked.fullMonth ? null : clicked.fullMonth);
-                      }
-                    }
-                  }}
-                >
-                  <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" vertical={false} />
-                  <XAxis 
-                    dataKey="shortMonth" 
-                    tickLine={false} 
-                    axisLine={{ stroke: '#cbd5e1' }}
-                    tick={{ fontSize: 11, fill: '#475569', fontWeight: 500 }}
-                  />
-                  <YAxis 
-                    allowDecimals={false}
-                    tickLine={false} 
-                    axisLine={false}
-                    tick={{ fontSize: 11, fill: '#64748b' }}
-                  />
-                  <RechartsTooltip 
-                    content={({ active, payload }) => {
-                      if (active && payload && payload.length) {
-                        const data = payload[0].payload;
-                        return (
-                          <div className="bg-slate-900/95 text-white p-3 rounded-xl border border-slate-700 shadow-xl text-xs space-y-1.5 max-w-xs">
-                            <div className="flex items-center justify-between border-b border-slate-700 pb-1.5">
-                              <span className="font-bold text-sm text-sky-400">{data.fullMonth} {chartYear}</span>
-                              <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold uppercase ${
-                                data.hasDoc 
-                                  ? 'bg-emerald-950 text-emerald-300 border border-emerald-800' 
-                                  : 'bg-slate-800 text-slate-400'
-                              }`}>
-                                {data.hasDoc ? 'Dokumen Terunggah' : 'Belum Ada Berkas'}
-                              </span>
-                            </div>
-
-                            {data.hasDoc ? (
-                              <>
-                                <p className="text-[11px] font-medium text-slate-300 truncate">
-                                  {data.doc?.title}
-                                </p>
-                                <p className="text-[10px] font-mono text-slate-400 truncate">
-                                  {data.doc?.fileName}
-                                </p>
-                                <div className="grid grid-cols-2 gap-1.5 pt-1 border-t border-slate-800 text-[11px]">
-                                  <div>
-                                    <span className="text-slate-400 block text-[10px]">Strike:</span>
-                                    <span className="font-bold font-mono text-rose-400">{data.strikes} (Rusak: {data.strikesWithDamage})</span>
-                                  </div>
-                                  <div>
-                                    <span className="text-slate-400 block text-[10px]">Patroli:</span>
-                                    <span className="font-bold font-mono text-indigo-400">{data.patrols} kali</span>
-                                  </div>
-                                  <div>
-                                    <span className="text-slate-400 block text-[10px]">Occurrence:</span>
-                                    <span className="font-bold font-mono text-amber-400">{data.occurrences} kejadian</span>
-                                  </div>
-                                  <div>
-                                    <span className="text-slate-400 block text-[10px]">Satwa:</span>
-                                    <span className="font-bold font-mono text-emerald-400">{data.satwa.toLocaleString('id-ID')} ekor</span>
-                                  </div>
-                                </div>
-                                <div className="text-[10px] text-slate-400 pt-1 border-t border-slate-800">
-                                  <span>Dominan: <strong>{data.species}</strong> • Area: <strong>{data.area}</strong></span>
-                                </div>
-                                <p className="text-[10px] text-sky-300 text-center pt-1 font-semibold">
-                                  💡 Klik batang untuk menyaring arsip bulan ini
-                                </p>
-                              </>
-                            ) : (
-                              <p className="text-[11px] text-slate-400">
-                                Belum ada berkas laporan bulanan yang diunggah untuk periode ini.
-                              </p>
-                            )}
-                          </div>
-                        );
-                      }
-                      return null;
-                    }}
-                  />
-                  <Legend 
-                    verticalAlign="top" 
-                    height={32} 
-                    formatter={(val) => <span className="text-xs text-slate-700 font-semibold">{val}</span>}
-                  />
-
-                  {chartMetric === 'strikes' && (
-                    <>
-                      <Bar 
-                        dataKey="strikes" 
-                        name="Total Strike (Biru: Terunggah, Abu: Kosong)" 
-                        radius={[4, 4, 0, 0]}
-                        maxBarSize={28}
-                      >
-                        {chartData.map((entry, idx) => (
-                          <Cell 
-                            key={`doc-cell-strike-${idx}`} 
-                            fill={entry.hasDoc ? (selectedMonth === entry.fullMonth ? '#0369a1' : '#0284c7') : '#e2e8f0'} 
-                          />
-                        ))}
-                      </Bar>
-                      <Bar 
-                        dataKey="strikesWithDamage" 
-                        name="Ada Kerusakan Pesawat" 
-                        fill="#e11d48"
-                        radius={[4, 4, 0, 0]}
-                        maxBarSize={28}
-                      />
-                    </>
-                  )}
-
-                  {chartMetric === 'patrols' && (
-                    <>
-                      <Bar 
-                        dataKey="patrols" 
-                        name="Patroli &amp; Inspeksi Udara" 
-                        radius={[4, 4, 0, 0]}
-                        maxBarSize={32}
-                      >
-                        {chartData.map((entry, idx) => (
-                          <Cell 
-                            key={`doc-cell-patrol-${idx}`} 
-                            fill={entry.hasDoc ? (selectedMonth === entry.fullMonth ? '#3730a3' : '#4f46e5') : '#e2e8f0'} 
-                          />
-                        ))}
-                      </Bar>
-                      <ReferenceLine y={90} label="Target SOP (90)" stroke="#059669" strokeDasharray="3 3" />
-                    </>
-                  )}
-
-                  {chartMetric === 'occurrences' && (
-                    <Bar 
-                      dataKey="occurrences" 
-                      name="Laporan Kejadian Satwa (Occurrence)" 
-                      radius={[4, 4, 0, 0]}
-                      maxBarSize={32}
-                    >
-                      {chartData.map((entry, idx) => (
-                        <Cell 
-                          key={`doc-cell-occ-${idx}`} 
-                          fill={entry.hasDoc ? (selectedMonth === entry.fullMonth ? '#b45309' : '#f59e0b') : '#e2e8f0'} 
-                        />
-                      ))}
+                {archiveChartMetric === 'strikes' && (
+                  <>
+                    <Bar dataKey="totalStrike" name="Total Strike" fill="#0284c7" radius={[5, 5, 0, 0]} maxBarSize={28} isAnimationActive={false}>
+                      <LabelList dataKey="totalStrike" position="top" fill="#0f172a" fontSize={10} fontWeight={700} formatter={(v: unknown) => (Number(v) > 0 ? String(v) : '')} />
                     </Bar>
-                  )}
-
-                  {chartMetric === 'satwa' && (
-                    <Bar 
-                      dataKey="satwa" 
-                      name="Populasi Satwa Teramati (Ekor)" 
-                      radius={[4, 4, 0, 0]}
-                      maxBarSize={32}
-                    >
-                      {chartData.map((entry, idx) => (
-                        <Cell 
-                          key={`doc-cell-satwa-${idx}`} 
-                          fill={entry.hasDoc ? (selectedMonth === entry.fullMonth ? '#047857' : '#10b981') : '#e2e8f0'} 
-                        />
-                      ))}
+                    <Bar dataKey="strikeWithDamage" name="Ada Kerusakan" fill="#e11d48" radius={[5, 5, 0, 0]} maxBarSize={28} isAnimationActive={false}>
+                      <LabelList dataKey="strikeWithDamage" position="top" fill="#be123c" fontSize={10} fontWeight={700} formatter={(v: unknown) => (Number(v) > 0 ? String(v) : '')} />
                     </Bar>
-                  )}
-
-                  {chartMetric === 'multi' && (
-                    <>
-                      <Bar dataKey="strikes" name="Strike" fill="#0284c7" radius={[4, 4, 0, 0]} maxBarSize={18} />
-                      <Bar dataKey="occurrences" name="Occurrence" fill="#f59e0b" radius={[4, 4, 0, 0]} maxBarSize={18} />
-                      <Bar dataKey="patrols" name="Patroli" fill="#4f46e5" radius={[4, 4, 0, 0]} maxBarSize={18} />
-                    </>
-                  )}
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
-
-            <div className="flex items-center justify-between text-[11px] text-slate-500 pt-1 border-t border-slate-100">
-              <span className="flex items-center gap-1.5">
-                <Sparkles className="w-3.5 h-3.5 text-sky-600" />
-                Data grafik otomatis diperbarui dan disinkronkan saat berkas laporan bulanan baru diunggah.
-              </span>
-              {selectedMonth && (
-                <button
-                  type="button"
-                  onClick={() => setSelectedMonth(null)}
-                  className="text-sky-600 hover:text-sky-700 font-semibold cursor-pointer"
-                >
-                  Reset Filter Bulan ({selectedMonth})
-                </button>
-              )}
-            </div>
+                  </>
+                )}
+                {archiveChartMetric === 'occurrences' && (
+                  <Bar dataKey="totalOccurrence" name="WHR (Occurrence)" fill="#f59e0b" radius={[5, 5, 0, 0]} maxBarSize={32} isAnimationActive={false}>
+                    <LabelList dataKey="totalOccurrence" position="top" fill="#0f172a" fontSize={10} fontWeight={700} formatter={(v: unknown) => (Number(v) > 0 ? String(v) : '')} />
+                  </Bar>
+                )}
+                {archiveChartMetric === 'patrols' && (
+                  <Bar dataKey="totalPatroli" name="Total Patroli" fill="#4f46e5" radius={[5, 5, 0, 0]} maxBarSize={32} isAnimationActive={false}>
+                    <LabelList dataKey="totalPatroli" position="top" fill="#0f172a" fontSize={10} fontWeight={700} formatter={(v: unknown) => (Number(v) > 0 ? String(v) : '')} />
+                  </Bar>
+                )}
+                {archiveChartMetric === 'satwa' && (
+                  <Bar dataKey="totalSatwa" name="Populasi Satwa (Ekor)" fill="#059669" radius={[5, 5, 0, 0]} maxBarSize={32} isAnimationActive={false}>
+                    <LabelList dataKey="totalSatwa" position="top" fill="#0f172a" fontSize={10} fontWeight={700} formatter={(v: unknown) => (Number(v) > 0 ? Number(v).toLocaleString('id-ID') : '')} />
+                  </Bar>
+                )}
+              </BarChart>
+            </ResponsiveContainer>
           </div>
         )}
       </div>

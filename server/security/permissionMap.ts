@@ -54,7 +54,6 @@ export const ROLE_PERMISSIONS: Record<UserRole, Permission[]> = {
     'AuditLogs.View' // Scoped to assigned airports
   ],
   DataReviewer: [
-    'Users.View',
     'RiskRules.View',
     'Strikes.View',
     'Occurrences.View',
@@ -64,7 +63,6 @@ export const ROLE_PERMISSIONS: Record<UserRole, Permission[]> = {
     'Corrections.Reject'
   ],
   WildlifeOfficer: [
-    'Users.View',
     'RiskRules.View',
     'Strikes.View',
     'Strikes.Create',

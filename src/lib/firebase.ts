@@ -33,6 +33,17 @@ export interface FirestoreErrorInfo {
   };
 }
 
+export function isFirestoreQuotaError(error: unknown): boolean {
+  const msg = error instanceof Error ? error.message : String(error || '');
+  const code = typeof error === 'object' && error !== null && 'code' in error ? String((error as any).code) : '';
+  const combined = `${msg} ${code}`.toLowerCase();
+  return (
+    combined.includes('quota exceeded') ||
+    combined.includes('free daily read units') ||
+    combined.includes('resource-exhausted')
+  );
+}
+
 export function handleFirestoreError(error: unknown, operationType: OperationType, path: string | null) {
   const errInfo: FirestoreErrorInfo = {
     error: error instanceof Error ? error.message : String(error),
@@ -60,6 +71,10 @@ export async function testConnection(): Promise<boolean> {
     console.log('Firebase Firestore connection verified successfully.');
     return true;
   } catch (error) {
+    if (isFirestoreQuotaError(error)) {
+      console.warn('Firestore daily quota limit exceeded. Falling back to local cache until reset.');
+      return false;
+    }
     if (error instanceof Error && error.message.includes('the client is offline')) {
       console.error('Please check your Firebase configuration: client is offline.');
     } else {

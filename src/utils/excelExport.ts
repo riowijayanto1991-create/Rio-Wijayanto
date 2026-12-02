@@ -1,5 +1,14 @@
 import * as XLSX from 'xlsx';
 import { PatrolReport, OccurrenceReport, WildlifeStrikeReport, VehicleCheckReport } from '../types';
+import {
+  computeZoneSummaries,
+  computeSpeciesCrossZoneRecap,
+  computeTotalPopulasiFromFindings,
+  formatZoneStatusLabel,
+  isLegacyPatrolReport,
+  resolveZonesForReport
+} from './patrolZoneCalculator';
+import { getLocalZoneConfig } from '../services/firestoreService';
 
 export const exportAllToExcel = (
   patrols: PatrolReport[],
@@ -8,6 +17,7 @@ export const exportAllToExcel = (
   vehicles: VehicleCheckReport[] = []
 ) => {
   const wb = XLSX.utils.book_new();
+  const defaultZones = getLocalZoneConfig().zones;
 
   // Sheet 1: Patroli Harian
   const patrolData = patrols.map((p, idx) => ({
@@ -24,10 +34,7 @@ export const exportAllToExcel = (
     Suhu: p.suhu,
     'Situasi Operasional': p.situasiOperasional,
     'Rute Patroli': p.rutePatroli,
-    'Grid Map': p.gridLocation || '-',
-    'Koordinat GPS': p.coordinates ? `${p.coordinates.latitude}, ${p.coordinates.longitude}` : '-',
-    'Jarak ke ARP Bandara': p.coordinates ? `${p.coordinates.distanceFromArpKm} km` : '-',
-    'Status Radius Operasional': p.coordinates ? (p.coordinates.isWithinOperationalRadius ? 'Dalam Radius' : 'Di Luar Radius') : '-',
+    'Versi Zona': isLegacyPatrolReport(p) ? 'Tanpa zona (data lama)' : `v${p.zoneConfigVersion || 1}`,
     'Total Populasi Satwa': p.totalPopulasiTeramati,
     'Rincian Satwa': p.temuanSatwa.map(s => `${s.spesies} (${s.jumlah} ekor)`).join('; '),
     'Kondisi Vegetasi': p.kondisiVegetasi,
@@ -44,6 +51,50 @@ export const exportAllToExcel = (
   }));
   const wsPatrol = XLSX.utils.json_to_sheet(patrolData);
   XLSX.utils.book_append_sheet(wb, wsPatrol, 'Laporan Patroli');
+
+  // Sheet 1B: Data Mentah Observasi Zona (WOR)
+  const rawObsRows: Array<Record<string, any>> = [];
+  patrols.forEach((p) => {
+    if (isLegacyPatrolReport(p)) {
+      (p.temuanSatwa || []).forEach((s) => {
+        rawObsRows.push({
+          Tanggal: p.hariTanggal,
+          Pleton: p.pleton,
+          Zona: 'Tanpa zona (data lama)',
+          'Sub-area': '-',
+          Spesies: s.spesies,
+          Jumlah: s.jumlah,
+          Perilaku: '-',
+          Keterangan: s.keterangan || '-',
+          DurasiMenit: 0,
+          JumlahTitik: 0
+        });
+      });
+    } else {
+      const zones = resolveZonesForReport(p, defaultZones);
+      const entryMap = new Map((p.zoneEntries || []).map((e) => [e.zoneId, e]));
+      (p.zoneFindings || []).forEach((f) => {
+        const zObj = zones.find((z) => z.id === f.zoneId);
+        const zEntry = entryMap.get(f.zoneId);
+        rawObsRows.push({
+          Tanggal: p.hariTanggal,
+          Pleton: p.pleton,
+          Zona: zObj ? zObj.nama : `Zona ${f.zoneId}`,
+          'Sub-area': f.subAreaNama || '-',
+          Spesies: f.speciesNama,
+          Jumlah: f.count,
+          Perilaku: f.behavior || '-',
+          Keterangan: f.note || '-',
+          DurasiMenit: zEntry?.durasiMenit || 0,
+          JumlahTitik: zEntry?.jumlahTitik || 0
+        });
+      });
+    }
+  });
+  if (rawObsRows.length > 0) {
+    const wsRawObs = XLSX.utils.json_to_sheet(rawObsRows);
+    XLSX.utils.book_append_sheet(wb, wsRawObs, 'Data Mentah WOR');
+  }
 
   // Sheet 2: Occurrence
   const occData = occurrences.map((o, idx) => ({
@@ -170,43 +221,134 @@ export const exportAllToExcel = (
 
 export const exportSinglePatrolToExcel = (report: PatrolReport) => {
   const wb = XLSX.utils.book_new();
-  const detail = [
-    { Section: 'INFORMASI UMUM', Field: 'No Dokumen', Value: report.reportNumber },
-    { Section: 'INFORMASI UMUM', Field: 'Hari / Tanggal', Value: report.hariTanggal },
-    { Section: 'INFORMASI UMUM', Field: 'Pleton / Dinas', Value: `${report.pleton} / ${report.dinas}` },
-    { Section: 'INFORMASI UMUM', Field: 'Petugas POD', Value: report.pod.join(', ') },
-    { Section: 'INFORMASI UMUM', Field: 'Waktu Patroli & Durasi', Value: `${report.waktuPatroli} (${report.durasi})` },
-    { Section: 'INFORMASI UMUM', Field: 'Cuaca & Suhu', Value: `${report.cuaca}, ${report.suhu}` },
-    { Section: 'INFORMASI UMUM', Field: 'Situasi Operasional', Value: report.situasiOperasional },
-    { Section: 'RUTE', Field: 'Rute Patroli', Value: report.rutePatroli },
-    { Section: 'RUTE', Field: 'Grid Map', Value: report.gridLocation || '-' },
-    { Section: 'RUTE', Field: 'Koordinat GPS', Value: report.coordinates ? `Lat ${report.coordinates.latitude}, Long ${report.coordinates.longitude}` : '-' },
-    { Section: 'RUTE', Field: 'Jarak ke ARP Bandara', Value: report.coordinates ? `${report.coordinates.distanceFromArpKm} km` : '-' },
-    { Section: 'RUTE', Field: 'Status Radius Operasional', Value: report.coordinates ? (report.coordinates.isWithinOperationalRadius ? `Dalam Radius (Maks ${report.coordinates.maxRadiusAllowedKm} km)` : `Di Luar Radius (Maks ${report.coordinates.maxRadiusAllowedKm} km)`) : '-' },
-    { Section: 'HABITAT', Field: 'Kondisi Vegetasi', Value: report.kondisiVegetasi },
-    { Section: 'HABITAT', Field: 'Kondisi Drainase', Value: report.kondisiDrainase },
-    { Section: 'HABITAT', Field: 'Potensi Attractant', Value: report.potensiAttractant },
-    { Section: 'HABITAT', Field: 'Habitat Management', Value: report.habitatManagement },
-    { Section: 'HABITAT', Field: 'Area Perhatian', Value: report.areaPerhatian },
-    { Section: 'PENGENDALIAN', Field: 'Mobile Dispersal', Value: report.nonLethal.mobileDispersal },
-    { Section: 'PENGENDALIAN', Field: 'Auditory Deterrent', Value: report.nonLethal.auditoryDeterrent },
-    { Section: 'PENGENDALIAN', Field: 'Visual Deterrent', Value: report.nonLethal.visualDeterrent },
-    { Section: 'PENGENDALIAN', Field: 'Flyway Monitoring', Value: report.nonLethal.monitoringFlyway },
-    { Section: 'PENGENDALIAN', Field: 'Selective Lethal Total', Value: `${report.selectiveLethal.totalLethal} ekor` },
-    { Section: 'KESIMPULAN', Field: 'Kesimpulan', Value: report.kesimpulan.join('; ') },
-    { Section: 'MITIGASI', Field: 'Rekomendasi Mitigasi', Value: report.mitigasi.join('; ') }
-  ];
-  const wsDetail = XLSX.utils.json_to_sheet(detail);
-  XLSX.utils.book_append_sheet(wb, wsDetail, 'Detail Patroli');
+  const isLegacy = isLegacyPatrolReport(report);
+  const zones = resolveZonesForReport(report, getLocalZoneConfig().zones);
 
-  const satwa = report.temuanSatwa.map((s, idx) => ({
-    No: idx + 1,
-    Spesies: s.spesies,
-    'Jumlah (Ekor)': s.jumlah,
-    Keterangan: s.keterangan || '-'
-  }));
-  const wsSatwa = XLSX.utils.json_to_sheet(satwa);
-  XLSX.utils.book_append_sheet(wb, wsSatwa, 'Temuan Satwa');
+  // Sheet 1: Data Mentah Observasi (kolom wajib: Tanggal, Pleton, Zona, Sub-area, Spesies, Jumlah, Perilaku, Keterangan, DurasiMenit, JumlahTitik)
+  let rawDataRows: Array<Record<string, any>> = [];
+  if (isLegacy) {
+    rawDataRows = (report.temuanSatwa || []).map((s) => ({
+      Tanggal: report.hariTanggal,
+      Pleton: report.pleton,
+      Zona: 'Tanpa zona (data lama)',
+      'Sub-area': '-',
+      Spesies: s.spesies,
+      Jumlah: s.jumlah,
+      Perilaku: '-',
+      Keterangan: s.keterangan || '-',
+      DurasiMenit: 0,
+      JumlahTitik: 0
+    }));
+    if (rawDataRows.length === 0) {
+      rawDataRows.push({
+        Tanggal: report.hariTanggal,
+        Pleton: report.pleton,
+        Zona: 'Tanpa zona (data lama)',
+        'Sub-area': '-',
+        Spesies: 'Nihil',
+        Jumlah: 0,
+        Perilaku: '-',
+        Keterangan: '-',
+        DurasiMenit: 0,
+        JumlahTitik: 0
+      });
+    }
+  } else {
+    const entryMap = new Map((report.zoneEntries || []).map((e) => [e.zoneId, e]));
+    const findings = report.zoneFindings || [];
+    rawDataRows = findings.map((f) => {
+      const zObj = zones.find((z) => z.id === f.zoneId);
+      const zEntry = entryMap.get(f.zoneId);
+      return {
+        Tanggal: report.hariTanggal,
+        Pleton: report.pleton,
+        Zona: zObj ? zObj.nama : `Zona ${f.zoneId}`,
+        'Sub-area': f.subAreaNama || '-',
+        Spesies: f.speciesNama,
+        Jumlah: f.count,
+        Perilaku: f.behavior || '-',
+        Keterangan: f.note || '-',
+        DurasiMenit: zEntry?.durasiMenit || 0,
+        JumlahTitik: zEntry?.jumlahTitik || 0
+      };
+    });
+    if (rawDataRows.length === 0) {
+      rawDataRows.push({
+        Tanggal: report.hariTanggal,
+        Pleton: report.pleton,
+        Zona: 'Seluruh Zona (Nihil / Tidak diamati)',
+        'Sub-area': '-',
+        Spesies: 'Nihil',
+        Jumlah: 0,
+        Perilaku: '-',
+        Keterangan: '-',
+        DurasiMenit: 0,
+        JumlahTitik: 0
+      });
+    }
+  }
+  const wsRaw = XLSX.utils.json_to_sheet(rawDataRows);
+  XLSX.utils.book_append_sheet(wb, wsRaw, 'Data Mentah');
+
+  // Sheet 2: Ringkasan (Ringkasan per Zona + Rekap Spesies Lintas Zona + Info Umum)
+  const summaryRows: Array<Record<string, any>> = [
+    { Kategori: 'INFO LAPORAN', Item: 'No Dokumen', Status_Atau_Sebaran: report.reportNumber, Nilai: '' },
+    { Kategori: 'INFO LAPORAN', Item: 'Hari / Tanggal', Status_Atau_Sebaran: report.hariTanggal, Nilai: '' },
+    { Kategori: 'INFO LAPORAN', Item: 'Pleton / Dinas', Status_Atau_Sebaran: `${report.pleton} / ${report.dinas}`, Nilai: '' },
+    { Kategori: 'INFO LAPORAN', Item: 'Petugas POD', Status_Atau_Sebaran: report.pod.join(', '), Nilai: '' },
+    { Kategori: 'INFO LAPORAN', Item: 'Rute Patroli', Status_Atau_Sebaran: report.rutePatroli, Nilai: '' },
+    { Kategori: 'INFO LAPORAN', Item: 'Versi Konfigurasi Zona', Status_Atau_Sebaran: isLegacy ? 'Tanpa zona (data lama)' : `v${report.zoneConfigVersion || 1}`, Nilai: '' }
+  ];
+
+  if (!isLegacy) {
+    const zoneSummaries = computeZoneSummaries(zones, report.zoneEntries || [], report.zoneFindings || []);
+    const speciesRecap = computeSpeciesCrossZoneRecap(zones, report.zoneFindings || []);
+    const totalPop = computeTotalPopulasiFromFindings(report.zoneFindings || []);
+
+    zoneSummaries.forEach((zs) => {
+      summaryRows.push({
+        Kategori: 'RINGKASAN ZONA',
+        Item: zs.zoneName,
+        Status_Atau_Sebaran: zs.status === 'tidak_diamati' && zs.alasan ? `${formatZoneStatusLabel(zs.status)} (${zs.alasan})` : formatZoneStatusLabel(zs.status),
+        Nilai: `${zs.totalEkor} ekor (${zs.speciesCount} spesies, ${zs.durasiMenit} mnt, ${zs.jumlahTitik} titik)`
+      });
+    });
+
+    speciesRecap.forEach((sr) => {
+      summaryRows.push({
+        Kategori: 'REKAP SPESIES',
+        Item: sr.speciesName,
+        Status_Atau_Sebaran: sr.zoneSpreadText,
+        Nilai: `${sr.totalEkor} ekor`
+      });
+    });
+
+    summaryRows.push({
+      Kategori: 'TOTAL',
+      Item: 'Total Populasi Teramati',
+      Status_Atau_Sebaran: 'Otomatis seluruh zona',
+      Nilai: `${totalPop} ekor`
+    });
+  } else {
+    summaryRows.push({
+      Kategori: 'TOTAL',
+      Item: 'Total Populasi Teramati',
+      Status_Atau_Sebaran: 'Tanpa zona (data lama)',
+      Nilai: `${report.totalPopulasiTeramati || 0} ekor`
+    });
+  }
+
+  summaryRows.push({
+    Kategori: 'PENGENDALIAN',
+    Item: 'Total Selective Lethal',
+    Status_Atau_Sebaran: (report.selectiveLethal?.items || [])
+      .map((it) => `${it.spesies}: ${it.jumlah}${it.zoneId ? ` [Z${it.zoneId}${it.subAreaNama ? `-${it.subAreaNama}` : ''}]` : ''}`)
+      .join('; ') || 'Nihil',
+    Nilai: `${report.selectiveLethal?.totalLethal || 0} ekor`
+  });
+
+  const wsSummary = XLSX.utils.json_to_sheet(summaryRows);
+  XLSX.utils.book_append_sheet(wb, wsSummary, 'Ringkasan');
 
   XLSX.writeFile(wb, `${report.reportNumber.replace(/\//g, '_')}.xlsx`);
 };

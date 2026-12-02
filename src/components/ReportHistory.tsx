@@ -37,6 +37,7 @@ import { AdminAuthModal } from './AdminAuthModal';
 import { MonthlyReportArchive } from './MonthlyReportArchive';
 import { getChronologicalDocNumber, formatReportCreationTime } from '../utils/reportNumberGenerator';
 import { parseIndonesianDateToYYYYMMDD, getTodayDateString } from '../utils/dateUtils';
+import { isLegacyPatrolReport } from '../utils/patrolZoneCalculator';
 
 interface ReportHistoryProps {
   patrols: PatrolReport[];
@@ -215,6 +216,7 @@ export const ReportHistory: React.FC<ReportHistoryProps> = ({
     ...patrols.map(p => {
       const docNumber = getChronologicalDocNumber(p, patrols, 'PATROL');
       const dateDisplay = `${p.hariTanggal} (${p.waktuPatroli})`;
+      const isLegacy = isLegacyPatrolReport(p);
       return {
         type: 'patrol' as const,
         id: p.id,
@@ -225,8 +227,8 @@ export const ReportHistory: React.FC<ReportHistoryProps> = ({
         dinas: p.dinas,
         pod: p.pod.join(', '),
         grid: p.gridLocation,
-        summary: `Inspeksi Rute: ${p.rutePatroli.slice(0, 75)}...`,
-        highlight: `Satwa Teramati: ${p.totalPopulasiTeramati} ekor | Selective Lethal: ${p.selectiveLethal.totalLethal} ekor`,
+        summary: `Inspeksi Rute: ${p.rutePatroli.slice(0, 75)}${p.rutePatroli.length > 75 ? '...' : ''}`,
+        highlight: `${isLegacy ? 'Tanpa zona (data lama) | ' : `Zona v${p.zoneConfigVersion || 1} | `}Satwa Teramati: ${p.totalPopulasiTeramati} ekor | Selective Lethal: ${p.selectiveLethal.totalLethal} ekor`,
         updatedAt: p.updatedAt,
         raw: p
       };

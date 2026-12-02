@@ -10,9 +10,6 @@ import {
   Edit3,
   Camera,
   Maximize2,
-  PenTool,
-  ShieldCheck,
-  QrCode,
   Bookmark
 } from 'lucide-react';
 import { 
@@ -20,20 +17,25 @@ import {
   OccurrenceReport, 
   WildlifeStrikeReport, 
   VehicleCheckReport, 
-  OfficerDigitalSignature, 
-  ReportSignatures 
+  OfficerDigitalSignature
 } from '../types';
 import { exportPatrolPDF, exportOccurrencePDF, exportStrikePDF, exportVehiclePDF } from '../utils/pdfExport';
 import { exportSinglePatrolToExcel } from '../utils/excelExport';
 import { formatReportCreationTime } from '../utils/reportNumberGenerator';
 import { 
   getSoekarnoHattaLogoDataUrl, 
-  getAirsideSafetySealDataUrl, 
-  getQrCodeDataUrl, 
-  generateRealisticSignatureDataUrl 
+  getAirsideSafetySealDataUrl
 } from '../utils/airportAssets';
 import { lookupPersonnelNip } from '../utils/personnelHelper';
-import { DigitalSignatureModal } from './DigitalSignatureModal';
+import {
+  computeZoneSummaries,
+  computeSpeciesCrossZoneRecap,
+  computeTotalPopulasiFromFindings,
+  formatZoneStatusLabel,
+  isLegacyPatrolReport,
+  resolveZonesForReport
+} from '../utils/patrolZoneCalculator';
+import { getLocalZoneConfig } from '../services/firestoreService';
 
 interface PhotoPreviewGalleryProps {
   title?: string;
@@ -127,15 +129,11 @@ export const ReportPreviewModal: React.FC<ReportPreviewModalProps> = ({
   reportData,
   onOpenBroadcast,
   onEditReport,
-  onSaveReportSignature,
   sequentialDocNumber
 }) => {
   const [selectedPhoto, setSelectedPhoto] = useState<string | null>(null);
-  const [isSigModalOpen, setIsSigModalOpen] = useState<boolean>(false);
-  const [activeSigRole, setActiveSigRole] = useState<'officer' | 'receiver' | 'supervisor'>('officer');
   const [logoDataUrl, setLogoDataUrl] = useState<string>('');
   const [sealDataUrl, setSealDataUrl] = useState<string>('');
-  const [qrCodeUrls, setQrCodeUrls] = useState<Record<string, string>>({});
 
   useEffect(() => {
     if (isOpen) {
@@ -145,32 +143,6 @@ export const ReportPreviewModal: React.FC<ReportPreviewModalProps> = ({
   }, [isOpen]);
 
   const activeDocNum = (reportData && (sequentialDocNumber || reportData.reportNumber)) || 'WHU-DOC';
-
-  useEffect(() => {
-    if (!isOpen || !reportData) return;
-    let isMounted = true;
-    const loadQrs = async () => {
-      const qrMap: Record<string, string> = {};
-      const supName = reportData.signatures?.supervisor?.signerName || 'RACHMADITYA';
-      const supNipp = reportData.signatures?.supervisor?.signerNipp || lookupPersonnelNip(supName, 'supervisor');
-      const supPayload = `PT ANGKASA PURA INDONESIA\nVERIFIKASI SAH WHMS\nDoc: ${activeDocNum}\nSupervisor: ${supName}\nNIP: ${supNipp}\nStandard: ICAO Annex 14 / Doc 9137`;
-      const supUrl = await getQrCodeDataUrl(supPayload);
-      if (supUrl) qrMap['supervisor'] = supUrl;
-
-      const offRaw = Array.isArray((reportData as any).pod) ? (reportData as any).pod[0] : (reportData as any).pod;
-      const offName = reportData.signatures?.officer?.signerName || offRaw || 'RIO WIJAYANTO';
-      const offNipp = reportData.signatures?.officer?.signerNipp || lookupPersonnelNip(offName, 'officer');
-      const offPayload = `PT ANGKASA PURA INDONESIA\nPELAPOR WHMS RESMI\nDoc: ${activeDocNum}\nOfficer: ${offName}\nNIP: ${offNipp}\nUnit: ARFF & Safety WHU`;
-      const offUrl = await getQrCodeDataUrl(offPayload);
-      if (offUrl) qrMap['officer'] = offUrl;
-
-      if (isMounted) {
-        setQrCodeUrls(qrMap);
-      }
-    };
-    loadQrs();
-    return () => { isMounted = false; };
-  }, [isOpen, reportData, activeDocNum]);
 
   if (!isOpen || !reportData) return null;
 
@@ -190,19 +162,6 @@ export const ReportPreviewModal: React.FC<ReportPreviewModalProps> = ({
       exportSinglePatrolToExcel(reportData as PatrolReport);
     }
   };
-
-  const handleOpenSignature = (role: 'officer' | 'receiver' | 'supervisor') => {
-    setActiveSigRole(role);
-    setIsSigModalOpen(true);
-  };
-
-  const handleSaveSignature = (roleKey: 'officer' | 'receiver' | 'supervisor', sig: OfficerDigitalSignature) => {
-    if (onSaveReportSignature && reportData) {
-      onSaveReportSignature(reportType, reportData.id, roleKey, sig);
-    }
-  };
-
-  const hasAnySignature = !!(reportData.signatures?.officer || reportData.signatures?.supervisor || reportData.signatures?.receiver);
 
   return (
     <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5 overflow-y-auto">
@@ -246,12 +205,6 @@ export const ReportPreviewModal: React.FC<ReportPreviewModalProps> = ({
                     DRAFT SEMENTARA
                   </span>
                 )}
-                {hasAnySignature && !reportData.isDraft && (
-                  <span className="text-[10px] bg-emerald-950 text-emerald-300 border border-emerald-700 px-2 py-0.5 rounded-full font-bold flex items-center gap-1">
-                    <ShieldCheck className="w-3 h-3 text-emerald-400" />
-                    Terverifikasi Digital
-                  </span>
-                )}
               </div>
               <div className="flex items-center gap-2">
                 <h3 className="font-bold text-sm sm:text-base text-white font-mono">{activeDocNum}</h3>
@@ -265,16 +218,6 @@ export const ReportPreviewModal: React.FC<ReportPreviewModalProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            {onSaveReportSignature && (
-              <button
-                onClick={() => handleOpenSignature('officer')}
-                className="px-3 py-1.5 bg-blue-700 hover:bg-blue-600 text-white rounded text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer shadow-xs"
-                title="Bubuhkan tanda tangan digital petugas / verifikator"
-              >
-                <PenTool className="w-3.5 h-3.5" />
-                <span>Tanda Tangan Digital</span>
-              </button>
-            )}
 
             {onEditReport && (
               <button
@@ -518,30 +461,145 @@ export const ReportPreviewModal: React.FC<ReportPreviewModalProps> = ({
 
                   {/* III. TEMUAN SATWA LIAR */}
                   <div>
-                    <h3 className="font-bold text-slate-900 mb-1">III. TEMUAN SATWA LIAR</h3>
-                    <table className="w-full text-xs border border-slate-300">
-                      <thead className="bg-slate-100 font-bold border-b border-slate-300">
-                        <tr>
-                          <th className="p-1.5 w-8 text-center">No</th>
-                          <th className="p-1.5">Spesies / Satwa</th>
-                          <th className="p-1.5 w-24 text-center">Jumlah</th>
-                          <th className="p-1.5">Keterangan</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-200">
-                        {p.temuanSatwa.map((s, idx) => (
-                          <tr key={s.id}>
-                            <td className="p-1.5 text-center font-mono">{idx + 1}</td>
-                            <td className="p-1.5 font-medium">{s.spesies}</td>
-                            <td className="p-1.5 text-center font-bold">{s.jumlah} ekor</td>
-                            <td className="p-1.5 text-slate-600">{s.keterangan || '-'}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                    <p className="font-bold text-slate-900 mt-1.5 text-right">
-                      Total Populasi Teramati: {p.totalPopulasiTeramati} ekor
-                    </p>
+                    <div className="flex items-center justify-between gap-2 mb-1.5 flex-wrap">
+                      <h3 className="font-bold text-slate-900">III. TEMUAN SATWA LIAR</h3>
+                      {isLegacyPatrolReport(p) ? (
+                        <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-300 text-[11px] font-bold">
+                          Tanpa zona (data lama)
+                        </span>
+                      ) : (
+                        <span className="px-2 py-0.5 rounded bg-sky-100 text-sky-900 border border-sky-300 text-[11px] font-bold font-mono">
+                          Konfigurasi Zona v{p.zoneConfigVersion || 1}
+                        </span>
+                      )}
+                    </div>
+
+                    {isLegacyPatrolReport(p) ? (
+                      <>
+                        <table className="w-full text-xs border border-slate-300">
+                          <thead className="bg-slate-100 font-bold border-b border-slate-300">
+                            <tr>
+                              <th className="p-1.5 w-8 text-center">No</th>
+                              <th className="p-1.5">Spesies / Satwa</th>
+                              <th className="p-1.5 w-24 text-center">Jumlah</th>
+                              <th className="p-1.5">Keterangan</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-200">
+                            {p.temuanSatwa.map((s, idx) => (
+                              <tr key={s.id}>
+                                <td className="p-1.5 text-center font-mono">{idx + 1}</td>
+                                <td className="p-1.5 font-medium">{s.spesies}</td>
+                                <td className="p-1.5 text-center font-bold">{s.jumlah} ekor</td>
+                                <td className="p-1.5 text-slate-600">{s.keterangan || 'Tanpa zona (data lama)'}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                        <p className="font-bold text-slate-900 mt-1.5 text-right">
+                          Total Populasi Teramati: {p.totalPopulasiTeramati} ekor
+                        </p>
+                      </>
+                    ) : (() => {
+                      const zones = resolveZonesForReport(p, getLocalZoneConfig().zones);
+                      const summaries = computeZoneSummaries(zones, p.zoneEntries || [], p.zoneFindings || []);
+                      const findings = p.zoneFindings || [];
+                      const speciesRecap = computeSpeciesCrossZoneRecap(zones, findings);
+                      const totalPop = computeTotalPopulasiFromFindings(findings);
+
+                      return (
+                        <div className="space-y-3">
+                          {/* Tabel Ringkasan Per Zona */}
+                          <table className="w-full text-xs border border-slate-300">
+                            <thead className="bg-slate-100 font-bold border-b border-slate-300">
+                              <tr>
+                                <th className="p-1.5">Zona</th>
+                                <th className="p-1.5">Status</th>
+                                <th className="p-1.5 text-center">Upaya</th>
+                                <th className="p-1.5 text-center">Jml Spesies</th>
+                                <th className="p-1.5 text-right">Total Ekor</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-200">
+                              {summaries.map((s) => (
+                                <tr key={s.zoneId}>
+                                  <td className="p-1.5 font-semibold">
+                                    Z{s.zoneId} — {s.zoneName.replace(/^Zona \d+\s*[—-]\s*/i, '')}
+                                    {s.status === 'tidak_diamati' && s.alasan && (
+                                      <span className="block text-[10.5px] text-amber-800 font-normal">
+                                        Alasan: {s.alasan}
+                                      </span>
+                                    )}
+                                  </td>
+                                  <td className="p-1.5">{formatZoneStatusLabel(s.status)}</td>
+                                  <td className="p-1.5 text-center">
+                                    {s.status === 'tidak_diamati' ? '-' : `${s.durasiMenit} mnt / ${s.jumlahTitik} ttk`}
+                                  </td>
+                                  <td className="p-1.5 text-center">{s.speciesCount}</td>
+                                  <td className="p-1.5 text-right font-bold">{s.totalEkor} ekor</td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+
+                          {/* Rincian Temuan Per Zona & Sub-area */}
+                          {findings.length > 0 && (
+                            <table className="w-full text-xs border border-slate-300">
+                              <thead className="bg-sky-50 font-bold border-b border-slate-300">
+                                <tr>
+                                  <th className="p-1.5 w-8 text-center">No</th>
+                                  <th className="p-1.5">Zona / Sub-Area</th>
+                                  <th className="p-1.5">Spesies</th>
+                                  <th className="p-1.5 text-center">Jumlah</th>
+                                  <th className="p-1.5">Perilaku &amp; Keterangan</th>
+                                </tr>
+                              </thead>
+                              <tbody className="divide-y divide-slate-200">
+                                {findings.map((f, idx) => (
+                                  <tr key={f.id}>
+                                    <td className="p-1.5 text-center font-mono">{idx + 1}</td>
+                                    <td className="p-1.5 font-medium">
+                                      Zona {f.zoneId}{f.subAreaNama ? ` (${f.subAreaNama})` : ''}
+                                    </td>
+                                    <td className="p-1.5 font-semibold">{f.speciesNama}</td>
+                                    <td className="p-1.5 text-center font-bold">{f.count} ekor</td>
+                                    <td className="p-1.5 text-slate-600">
+                                      {[f.behavior, f.note].filter(Boolean).join(' • ') || '-'}
+                                    </td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          )}
+
+                          {/* Rekap Per Spesies Lintas Zona */}
+                          {speciesRecap.length > 0 && (
+                            <table className="w-full text-xs border border-slate-300">
+                              <thead className="bg-slate-100 font-bold border-b border-slate-300">
+                                <tr>
+                                  <th className="p-1.5">Rekap Spesies Lintas Zona</th>
+                                  <th className="p-1.5 text-center">Total</th>
+                                  <th className="p-1.5">Sebaran Zona</th>
+                                </tr>
+                              </thead>
+                              <tbody className="divide-y divide-slate-200">
+                                {speciesRecap.map((sr) => (
+                                  <tr key={sr.speciesId}>
+                                    <td className="p-1.5 font-medium">{sr.speciesName}</td>
+                                    <td className="p-1.5 text-center font-bold">{sr.totalEkor} ekor</td>
+                                    <td className="p-1.5 text-slate-700">{sr.zoneSpreadText}</td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          )}
+
+                          <p className="font-bold text-slate-900 mt-1.5 text-right">
+                            Total Populasi Teramati: {totalPop} ekor
+                          </p>
+                        </div>
+                      );
+                    })()}
                   </div>
 
                   {/* IV. MONITORING HABITAT */}
@@ -569,7 +627,10 @@ export const ReportPreviewModal: React.FC<ReportPreviewModalProps> = ({
                     <p className="font-semibold text-slate-800">5.2 Selective Lethal Control</p>
                     <div className="pl-3 text-slate-700">
                       {p.selectiveLethal.items.map((item, idx) => (
-                        <p key={idx}>- {item.spesies} : {item.jumlah} ekor</p>
+                        <p key={idx}>
+                          - {item.spesies} : {item.jumlah} ekor
+                          {item.zoneId ? ` (Zona ${item.zoneId}${item.subAreaNama ? ` - ${item.subAreaNama}` : ''})` : ''}
+                        </p>
                       ))}
                       <p className="font-bold">Total Selective Lethal : {p.selectiveLethal.totalLethal} ekor</p>
                     </div>
@@ -1020,31 +1081,19 @@ export const ReportPreviewModal: React.FC<ReportPreviewModalProps> = ({
                         const off = reportData.signatures?.officer;
                         const name = off?.signerName || v.petugasMenyerahkan || 'NURJAYA';
                         const nipp = off?.signerNipp || lookupPersonnelNip(name, 'officer');
-                        const sigImg = off?.signatureDataUrl || generateRealisticSignatureDataUrl(name, 'Dinas Lepas');
 
                         return (
-                          <div className="border border-slate-200 rounded p-2.5 bg-slate-50/50 flex flex-col justify-between min-h-[160px] relative">
+                          <div className="border border-slate-200 rounded p-2.5 bg-slate-50/50 flex flex-col justify-between min-h-[140px]">
                             <div>
                               <p className="text-[10px] font-bold text-slate-600 uppercase">Yang Menyerahkan</p>
                               <p className="text-[10px] text-slate-500">Petugas Dinas Lepas</p>
                             </div>
 
-                            <div className="my-1.5 relative h-16 flex items-center justify-center">
-                              {sigImg && (
-                                <img src={sigImg} alt="Signature" className="h-14 max-w-full object-contain relative z-10" />
-                              )}
-                            </div>
+                            <div className="my-2 h-14" />
 
                             <div>
                               <p className="font-bold text-slate-900 underline text-[11px]">( {name} )</p>
                               <p className="text-[9px] text-slate-500 font-mono mt-0.5">NIP: {nipp}</p>
-                              <p className="text-[9px] text-emerald-700 font-semibold mt-0.5">✓ Tervalidasi Handover</p>
-                              <button
-                                onClick={() => handleOpenSignature('officer')}
-                                className="no-print mt-1.5 text-[10px] text-blue-700 hover:text-blue-900 font-bold underline cursor-pointer"
-                              >
-                                {off ? 'Ubah TTD' : 'Bubuhkan TTD'}
-                              </button>
                             </div>
                           </div>
                         );
@@ -1055,31 +1104,19 @@ export const ReportPreviewModal: React.FC<ReportPreviewModalProps> = ({
                         const rec = reportData.signatures?.receiver;
                         const name = rec?.signerName || v.petugasMenerima || 'MOHAMAD DANIL';
                         const nipp = rec?.signerNipp || lookupPersonnelNip(name, 'receiver');
-                        const sigImg = rec?.signatureDataUrl || generateRealisticSignatureDataUrl(name, 'Dinas Berjalan');
 
                         return (
-                          <div className="border border-sky-300 rounded p-2.5 bg-sky-50/30 flex flex-col justify-between min-h-[160px] relative">
+                          <div className="border border-sky-300 rounded p-2.5 bg-sky-50/30 flex flex-col justify-between min-h-[140px]">
                             <div>
                               <p className="text-[10px] font-bold text-sky-800 uppercase">Yang Menerima</p>
                               <p className="text-[10px] text-slate-500">Petugas Dinas Berjalan (Driver)</p>
                             </div>
 
-                            <div className="my-1.5 relative h-16 flex items-center justify-center">
-                              {sigImg && (
-                                <img src={sigImg} alt="Signature" className="h-14 max-w-full object-contain relative z-10" />
-                              )}
-                            </div>
+                            <div className="my-2 h-14" />
 
                             <div>
                               <p className="font-bold text-slate-900 underline text-[11px]">( {name} )</p>
                               <p className="text-[9px] text-slate-500 font-mono mt-0.5">NIP: {nipp}</p>
-                              <p className="text-[9px] text-emerald-700 font-semibold mt-0.5">✓ Tervalidasi Penerimaan</p>
-                              <button
-                                onClick={() => handleOpenSignature('receiver')}
-                                className="no-print mt-1.5 text-[10px] text-blue-700 hover:text-blue-900 font-bold underline cursor-pointer"
-                              >
-                                {rec ? 'Ubah TTD' : 'Bubuhkan TTD'}
-                              </button>
                             </div>
                           </div>
                         );
@@ -1090,35 +1127,19 @@ export const ReportPreviewModal: React.FC<ReportPreviewModalProps> = ({
                         const sup = reportData.signatures?.supervisor;
                         const name = sup?.signerName || v.supervisorLead || 'RACHMADITYA';
                         const nipp = sup?.signerNipp || lookupPersonnelNip(name, 'supervisor');
-                        const sigImg = sup?.signatureDataUrl || generateRealisticSignatureDataUrl(name, 'Lead WHU');
-                        const qr = qrCodeUrls['supervisor'];
 
                         return (
-                          <div className="border border-slate-200 rounded p-2.5 bg-slate-50/50 flex flex-col justify-between min-h-[160px] relative">
+                          <div className="border border-slate-200 rounded p-2.5 bg-slate-50/50 flex flex-col justify-between min-h-[140px]">
                             <div>
                               <p className="text-[10px] font-bold text-slate-700 uppercase">Mengetahui / Verifikator</p>
                               <p className="text-[10px] text-slate-500">Supervisor / Lead WHU</p>
                             </div>
 
-                            <div className="my-1.5 relative h-16 flex items-center justify-center">
-                              {sigImg && (
-                                <img src={sigImg} alt="Signature" className="h-14 max-w-full object-contain relative z-10" />
-                              )}
-                              {qr && (
-                                <img src={qr} alt="QR Verification" className="absolute right-1 top-0 h-14 w-14 object-contain border border-slate-300 p-0.5 bg-white rounded" />
-                              )}
-                            </div>
+                            <div className="my-2 h-14" />
 
                             <div>
                               <p className="font-bold text-slate-900 underline text-[11px]">( {name} )</p>
                               <p className="text-[9px] text-slate-500 font-mono mt-0.5">NIP: {nipp}</p>
-                              <p className="text-[9px] text-teal-800 font-semibold mt-0.5">✓ AIRSIDE OPS VERIFIED</p>
-                              <button
-                                onClick={() => handleOpenSignature('supervisor')}
-                                className="no-print mt-1.5 text-[10px] text-blue-700 hover:text-blue-900 font-bold underline cursor-pointer"
-                              >
-                                {sup ? 'Ubah TTD' : 'Bubuhkan TTD'}
-                              </button>
                             </div>
                           </div>
                         );
@@ -1129,13 +1150,11 @@ export const ReportPreviewModal: React.FC<ReportPreviewModalProps> = ({
               );
             })()}
 
-            {/* Standard Signatures block for other reports (strike, occurrence, patrol) */}
+            {/* Standard Sign-Off block for other reports (strike, occurrence, patrol) */}
             {reportType !== 'vehicle' && (() => {
               const sup = reportData.signatures?.supervisor;
               const supName = sup?.signerName || 'RACHMADITYA';
               const supNipp = sup?.signerNipp || lookupPersonnelNip(supName, 'supervisor');
-              const supSigImg = sup?.signatureDataUrl || generateRealisticSignatureDataUrl(supName, 'WHU Department Head');
-              const supQr = qrCodeUrls['supervisor'];
 
               const off = reportData.signatures?.officer;
               const offRawName = Array.isArray((reportData as any).pod)
@@ -1143,8 +1162,6 @@ export const ReportPreviewModal: React.FC<ReportPreviewModalProps> = ({
                 : ((reportData as any).pod || 'Petugas WHU');
               const offName = off?.signerName || offRawName;
               const offNipp = off?.signerNipp || lookupPersonnelNip(offName, 'officer');
-              const offSigImg = off?.signatureDataUrl || generateRealisticSignatureDataUrl(offName, 'Person on Duty');
-              const offQr = qrCodeUrls['officer'];
 
               return (
                 <div className="pt-6 border-t-2 border-slate-800 grid grid-cols-1 sm:grid-cols-2 gap-6 text-xs text-slate-800">
@@ -1156,27 +1173,11 @@ export const ReportPreviewModal: React.FC<ReportPreviewModalProps> = ({
                       <p className="text-[10px] text-slate-500">PT Angkasa Pura Indonesia</p>
                     </div>
 
-                    <div className="my-2.5 relative h-20 flex items-center justify-start pl-2">
-                      {supSigImg && (
-                        <img src={supSigImg} alt="Supervisor Signature" className="h-16 max-w-[160px] object-contain relative z-10" />
-                      )}
-                      {supQr && (
-                        <img src={supQr} alt="QR Code" className="absolute right-1 top-1 h-16 w-16 object-contain border border-slate-300 p-0.5 bg-white rounded shadow-xs" />
-                      )}
-                    </div>
+                    <div className="my-2.5 h-16" />
 
                     <div className="pt-2 border-t border-slate-200">
                       <p className="font-bold text-slate-900 text-sm">( {supName} )</p>
-                      <div className="flex items-center justify-between mt-0.5">
-                        <span className="text-[10px] text-slate-500 font-mono">NIP: {supNipp}</span>
-                        <span className="text-[10px] text-emerald-700 font-semibold">✓ TTD Digital Sah</span>
-                      </div>
-                      <button
-                        onClick={() => handleOpenSignature('supervisor')}
-                        className="no-print mt-2 text-[10px] text-blue-700 hover:text-blue-900 font-bold underline cursor-pointer"
-                      >
-                        {sup ? 'Ubah Tanda Tangan Supervisor' : 'Bubuhkan Tanda Tangan Supervisor'}
-                      </button>
+                      <p className="text-[10px] text-slate-500 font-mono mt-0.5">NIP: {supNipp}</p>
                     </div>
                   </div>
 
@@ -1190,27 +1191,11 @@ export const ReportPreviewModal: React.FC<ReportPreviewModalProps> = ({
                       <p className="text-[10px] text-slate-500">Airside Safety &amp; Wildlife Control</p>
                     </div>
 
-                    <div className="my-2.5 relative h-20 flex items-center justify-start pl-2">
-                      {offSigImg && (
-                        <img src={offSigImg} alt="Officer Signature" className="h-16 max-w-[160px] object-contain relative z-10" />
-                      )}
-                      {offQr && (
-                        <img src={offQr} alt="QR Code" className="absolute right-1 top-1 h-16 w-16 object-contain border border-slate-300 p-0.5 bg-white rounded shadow-xs" />
-                      )}
-                    </div>
+                    <div className="my-2.5 h-16" />
 
                     <div className="pt-2 border-t border-slate-200">
                       <p className="font-bold text-slate-900 text-sm">( {offName} )</p>
-                      <div className="flex items-center justify-between mt-0.5">
-                        <span className="text-[10px] text-slate-500 font-mono">NIP: {offNipp}</span>
-                        <span className="text-[10px] text-emerald-700 font-semibold">✓ TTD Digital Sah</span>
-                      </div>
-                      <button
-                        onClick={() => handleOpenSignature('officer')}
-                        className="no-print mt-2 text-[10px] text-blue-700 hover:text-blue-900 font-bold underline cursor-pointer"
-                      >
-                        {off ? 'Ubah Tanda Tangan Petugas' : 'Bubuhkan Tanda Tangan Petugas'}
-                      </button>
+                      <p className="text-[10px] text-slate-500 font-mono mt-0.5">NIP: {offNipp}</p>
                     </div>
                   </div>
                 </div>
@@ -1219,24 +1204,6 @@ export const ReportPreviewModal: React.FC<ReportPreviewModalProps> = ({
           </div>
         </div>
       </div>
-
-      {/* Digital Signature Modal Integration */}
-      <DigitalSignatureModal
-        isOpen={isSigModalOpen}
-        onClose={() => setIsSigModalOpen(false)}
-        reportNumber={activeDocNum}
-        reportType={reportType}
-        defaultRole={activeSigRole}
-        defaultOfficerName={
-          activeSigRole === 'supervisor'
-            ? (reportData.signatures?.supervisor?.signerName || 'RACHMADITYA')
-            : activeSigRole === 'receiver'
-            ? ((reportData as any).petugasMenerima || 'Petugas Dinas Berjalan')
-            : ((reportData as any).petugasMenyerahkan || (Array.isArray((reportData as any).pod) ? (reportData as any).pod[0] : (reportData as any).pod) || 'Petugas Pelaksana WHU')
-        }
-        existingSignature={reportData.signatures?.[activeSigRole]}
-        onSaveSignature={handleSaveSignature}
-      />
 
       {/* Lightbox Modal for Fullsize Photo Preview */}
       {selectedPhoto && (

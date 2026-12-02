@@ -31,9 +31,25 @@ import {
   X,
   RotateCcw,
   Sliders,
-  EyeOff
+  EyeOff,
+  Ruler
 } from 'lucide-react';
 import { PatrolReport, OccurrenceReport, WildlifeStrikeReport } from '../types';
+import {
+  KKOP_DISCLAIMER_TEXT,
+  KkopConfigDocument,
+  KkopHatchPatternType,
+  KkopRunwayCode,
+  KkopSurface,
+  KkopSurfaceTypeConfig
+} from '../types/kkop';
+import { cloneDefaultKkopConfig, matchSurfaceTypeConfig } from '../config/defaultKkopConfig';
+import {
+  findCoveringKkopSurfaces,
+  geoJsonGeometryToLeafletLatLngs,
+  getSimplificationToleranceByZoom
+} from '../utils/kkopGeoUtils';
+import { KkopPointCheckDrawer } from './KkopPointCheckDrawer';
 import { DEFAULT_AIRPORT_ARP, OPERATIONAL_RADIUS_PRESETS } from '../utils/geoUtils';
 import { 
   CGK_RUNWAYS, 
@@ -178,6 +194,114 @@ const injectLeafletHatchPattern = (map: L.Map) => {
   }
 };
 
+// Injeksi pola arsir SVG berbeda untuk tiap jenis kawasan KKOP pada kkopPane SVG renderer
+const injectKkopHatchPatterns = (
+  map: L.Map,
+  surfaceTypes: KkopSurfaceTypeConfig[],
+  fillOpacity: number
+) => {
+  try {
+    const kkopPane = map.getPane('kkopPane');
+    if (!kkopPane) return;
+    const svg = kkopPane.querySelector('svg');
+    if (!svg) return;
+
+    let defs = svg.querySelector('defs');
+    if (!defs) {
+      defs = document.createElementNS('http://www.w3.org/2000/svg', 'defs');
+      svg.insertBefore(defs, svg.firstChild);
+    }
+
+    // Rebuild KKOP hatch pattern defs cleanly so opacity & color changes reflect immediately
+    Array.from(defs.querySelectorAll('[data-kkop-pattern="true"]')).forEach((el) => el.remove());
+
+    const buildPattern = (id: string, color: string, style: KkopHatchPatternType) => {
+      const pattern = document.createElementNS('http://www.w3.org/2000/svg', 'pattern');
+      pattern.setAttribute('id', id);
+      pattern.setAttribute('data-kkop-pattern', 'true');
+      pattern.setAttribute('patternUnits', 'userSpaceOnUse');
+      pattern.setAttribute('width', '14');
+      pattern.setAttribute('height', '14');
+
+      const bg = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+      bg.setAttribute('width', '14');
+      bg.setAttribute('height', '14');
+      bg.setAttribute('fill', color);
+      bg.setAttribute('fill-opacity', String(Math.max(0.08, fillOpacity * 0.45)));
+      pattern.appendChild(bg);
+
+      if (style === 'diagonal-pos' || style === 'diagonal-neg') {
+        pattern.setAttribute('patternTransform', style === 'diagonal-pos' ? 'rotate(45 0 0)' : 'rotate(-45 0 0)');
+        const line = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+        line.setAttribute('x1', '0');
+        line.setAttribute('y1', '0');
+        line.setAttribute('x2', '0');
+        line.setAttribute('y2', '14');
+        line.setAttribute('stroke', color);
+        line.setAttribute('stroke-width', '2.4');
+        line.setAttribute('stroke-opacity', String(Math.min(1, fillOpacity + 0.35)));
+        pattern.appendChild(line);
+      } else if (style === 'crosshatch') {
+        const l1 = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+        l1.setAttribute('x1', '0');
+        l1.setAttribute('y1', '0');
+        l1.setAttribute('x2', '14');
+        l1.setAttribute('y2', '14');
+        l1.setAttribute('stroke', color);
+        l1.setAttribute('stroke-width', '2');
+        l1.setAttribute('stroke-opacity', String(Math.min(1, fillOpacity + 0.35)));
+        const l2 = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+        l2.setAttribute('x1', '14');
+        l2.setAttribute('y1', '0');
+        l2.setAttribute('x2', '0');
+        l2.setAttribute('y2', '14');
+        l2.setAttribute('stroke', color);
+        l2.setAttribute('stroke-width', '2');
+        l2.setAttribute('stroke-opacity', String(Math.min(1, fillOpacity + 0.35)));
+        pattern.appendChild(l1);
+        pattern.appendChild(l2);
+      } else if (style === 'horizontal') {
+        const line = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+        line.setAttribute('x1', '0');
+        line.setAttribute('y1', '7');
+        line.setAttribute('x2', '14');
+        line.setAttribute('y2', '7');
+        line.setAttribute('stroke', color);
+        line.setAttribute('stroke-width', '2.2');
+        line.setAttribute('stroke-opacity', String(Math.min(1, fillOpacity + 0.35)));
+        pattern.appendChild(line);
+      } else if (style === 'vertical') {
+        const line = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+        line.setAttribute('x1', '7');
+        line.setAttribute('y1', '0');
+        line.setAttribute('x2', '7');
+        line.setAttribute('y2', '14');
+        line.setAttribute('stroke', color);
+        line.setAttribute('stroke-width', '2.2');
+        line.setAttribute('stroke-opacity', String(Math.min(1, fillOpacity + 0.35)));
+        pattern.appendChild(line);
+      } else {
+        const circle = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+        circle.setAttribute('cx', '7');
+        circle.setAttribute('cy', '7');
+        circle.setAttribute('r', '2.5');
+        circle.setAttribute('fill', color);
+        circle.setAttribute('fill-opacity', String(Math.min(1, fillOpacity + 0.4)));
+        pattern.appendChild(circle);
+      }
+
+      defs!.appendChild(pattern);
+    };
+
+    surfaceTypes.forEach((st) => {
+      buildPattern(`kkop-hatch-${st.id}`, st.color, st.hatchPattern);
+    });
+    buildPattern('kkop-hatch-default', '#0284c7', 'diagonal-pos');
+  } catch (err) {
+    console.error('Error injecting KKOP SVG hatch patterns:', err);
+  }
+};
+
 interface WildlifeHotspotMapProps {
   patrols: PatrolReport[];
   occurrences: OccurrenceReport[];
@@ -185,6 +309,7 @@ interface WildlifeHotspotMapProps {
   initialSelectedId?: string;
   onPreviewReport?: (type: 'patrol' | 'occurrence' | 'strike', id: string) => void;
   onOpenBroadcast?: (type: 'PATROL' | 'OCCURRENCE' | 'STRIKE', report: any) => void;
+  onOpenKkopAdmin?: () => void;
   onCreateReportWithLocation?: (
     type: 'occurrence' | 'strike', 
     locationData: { 
@@ -192,7 +317,8 @@ interface WildlifeHotspotMapProps {
       longitude: number; 
       gridLocation: string; 
       runwayTaxiway: string; 
-      lokasi: string; 
+      lokasi: string;
+      distanceFromArpKm?: number;
     }
   ) => void;
 }
@@ -204,15 +330,19 @@ export const WildlifeHotspotMap: React.FC<WildlifeHotspotMapProps> = ({
   initialSelectedId,
   onPreviewReport,
   onOpenBroadcast,
+  onOpenKkopAdmin,
   onCreateReportWithLocation
 }) => {
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
   const mapInstanceRef = useRef<L.Map | null>(null);
   const layersGroupRef = useRef<L.LayerGroup | null>(null);
+  const kkopLayerGroupRef = useRef<L.LayerGroup | null>(null);
+  const kkopRendererRef = useRef<L.SVG | null>(null);
   const pinMarkerRef = useRef<L.Marker | null>(null);
 
-  // Map tile mode
+  // Map tile mode & zoom state (zoom drives geometry simplification)
   const [mapTileMode, setMapTileMode] = useState<'osm' | 'satellite'>('osm');
+  const [mapZoom, setMapZoom] = useState<number>(14);
 
   // Interactive Pinpoint Mode state
   const [isPinpointMode, setIsPinpointMode] = useState<boolean>(false);
@@ -235,7 +365,34 @@ export const WildlifeHotspotMap: React.FC<WildlifeHotspotMapProps> = ({
   const [showHeatHalos, setShowHeatHalos] = useState<boolean>(true);
   const [showRunwayLines, setShowRunwayLines] = useState<boolean>(true);
   const [showRadiusRings, setShowRadiusRings] = useState<boolean>(true);
+  const [showZoneOverlay, setShowZoneOverlay] = useState<boolean>(false);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
+
+  // KKOP Layer State (lazy-loaded & cached)
+  const [showKkopLayer, setShowKkopLayer] = useState<boolean>(false);
+  const [isKkopPanelOpen, setIsKkopPanelOpen] = useState<boolean>(false);
+  const [isKkopCheckerOpen, setIsKkopCheckerOpen] = useState<boolean>(false);
+  const [kkopSurfaces, setKkopSurfaces] = useState<KkopSurface[]>([]);
+  const [kkopConfig, setKkopConfig] = useState<KkopConfigDocument>(() => cloneDefaultKkopConfig());
+  const [kkopLoaded, setKkopLoaded] = useState<boolean>(false);
+  const [kkopIsStale, setKkopIsStale] = useState<boolean>(false);
+  const [kkopCachedAt, setKkopCachedAt] = useState<string | null>(null);
+  const [kkopOpacity, setKkopOpacity] = useState<number>(0.42);
+  const [enabledKkopTypeIds, setEnabledKkopTypeIds] = useState<Record<string, boolean>>({});
+  const [enabledKkopRunways, setEnabledKkopRunways] = useState<Record<KkopRunwayCode, boolean>>({
+    '06/24': true,
+    '07L/25R': true,
+    '07R/25L': true,
+    UMUM: true
+  });
+
+  // Refs for fresh KKOP state inside Leaflet map click listener
+  const kkopSurfacesRef = useRef<KkopSurface[]>(kkopSurfaces);
+  const kkopConfigRef = useRef<KkopConfigDocument>(kkopConfig);
+  const showKkopLayerRef = useRef<boolean>(showKkopLayer);
+  kkopSurfacesRef.current = kkopSurfaces;
+  kkopConfigRef.current = kkopConfig;
+  showKkopLayerRef.current = showKkopLayer;
 
   // Floating & Non-Fixed Legend State (Tidak fix agar tidak mengganggu peta)
   const [isLegendOpen, setIsLegendOpen] = useState<boolean>(true);
@@ -397,20 +554,110 @@ export const WildlifeHotspotMap: React.FC<WildlifeHotspotMapProps> = ({
       // Add scale control
       L.control.scale({ imperial: false, metric: true, position: 'bottomleft' }).addTo(map);
 
-      // Create Layer Group for easy updates
+      // Custom low z-index pane so KKOP polygons always sit BELOW ICAO Radius (400) & Markers (600)
+      const kkopPane = map.createPane('kkopPane');
+      kkopPane.style.zIndex = '350';
+      kkopRendererRef.current = L.svg({ pane: 'kkopPane' });
+      const kkopGroup = L.layerGroup().addTo(map);
+      kkopLayerGroupRef.current = kkopGroup;
+
+      // Create Layer Group for Radius ICAO, Runways, and Incident Markers
       const layerGroup = L.layerGroup().addTo(map);
       layersGroupRef.current = layerGroup;
       mapInstanceRef.current = map;
 
-      // Click event for interactive pinpoint marking
+      map.on('zoomend', () => {
+        setMapZoom(map.getZoom());
+      });
+
+      // Click event for interactive pinpoint marking & KKOP area popup inspection
       map.on('click', (e: L.LeafletMouseEvent) => {
         const { lat, lng } = e.latlng;
         const locInfo = identifyLocationFromCoordinates(lat, lng);
+        const roundedLat = parseFloat(lat.toFixed(5));
+        const roundedLng = parseFloat(lng.toFixed(5));
         setSelectedPoint({
-          latitude: parseFloat(lat.toFixed(5)),
-          longitude: parseFloat(lng.toFixed(5)),
+          latitude: roundedLat,
+          longitude: roundedLng,
           ...locInfo
         });
+
+        const activeKkopSurfaces = kkopSurfacesRef.current.filter((s) => s.aktif);
+        if (showKkopLayerRef.current && activeKkopSurfaces.length > 0) {
+          const covering = findCoveringKkopSurfaces(roundedLat, roundedLng, activeKkopSurfaces);
+          if (covering.length > 0) {
+            const distinctDatums = Array.from(
+              new Set(covering.map((s) => s.batasKetinggian.datum))
+            );
+            const sortedByHeight = [...covering].sort(
+              (a, b) => a.batasKetinggian.nilai - b.batasKetinggian.nilai
+            );
+            const strictest = sortedByHeight[0];
+            const versionNum = kkopConfigRef.current.activeVersion || strictest.versi || 1;
+
+            const surfaceListHtml = covering
+              .map(
+                (s) => `
+                  <li style="margin-bottom:4px;">
+                    <strong>${s.jenisKawasan}</strong> (${s.runwayTerkait}) —
+                    <span style="font-family:monospace;font-weight:700;">${s.batasKetinggian.nilai} m ${s.batasKetinggian.datum}</span>
+                  </li>`
+              )
+              .join('');
+
+            const popupBtnId = `btn-cek-kkop-popup-${Date.now()}`;
+            const kkopPopupHtml = `
+              <div style="font-size:16px;line-height:1.4;min-width:250px;max-width:320px;color:#0f172a;">
+                <div style="font-weight:800;font-size:16px;margin-bottom:6px;border-bottom:1px solid #cbd5e1;padding-bottom:6px;">
+                  Informasi KKOP Titik (${roundedLat}, ${roundedLng})
+                </div>
+                <div style="background:#f8fafc;border:1px solid #cbd5e1;border-radius:8px;padding:8px;margin-bottom:8px;">
+                  <div style="font-size:16px;">Batas Paling Ketat:</div>
+                  <div style="font-weight:800;color:#b91c1c;font-size:18px;font-family:monospace;">
+                    ${
+                      distinctDatums.length === 1
+                        ? `${strictest.batasKetinggian.nilai} m (${strictest.batasKetinggian.datum})`
+                        : `Lihat daftar per datum (${distinctDatums.join(' / ')})`
+                    }
+                  </div>
+                  <div style="font-size:16px;color:#334155;">
+                    Runway terkait: <strong>${Array.from(new Set(covering.map((c) => c.runwayTerkait))).join(', ')}</strong>
+                  </div>
+                </div>
+                <div style="font-weight:700;margin-bottom:4px;">Kawasan yang Mencakup (${covering.length}):</div>
+                <ul style="padding-left:18px;margin:0 0 8px 0;">${surfaceListHtml}</ul>
+                <div style="font-size:16px;color:#334155;margin-bottom:6px;">
+                  Dokumen: <strong>${strictest.sumberDokumen.nomor}</strong> (${strictest.sumberDokumen.tanggal}) • Versi v${versionNum}
+                </div>
+                <div style="background:#fffbeb;border:1px solid #fcd34d;color:#78350f;padding:6px 8px;border-radius:8px;font-size:16px;margin-bottom:8px;">
+                  ${KKOP_DISCLAIMER_TEXT}
+                </div>
+                <button
+                  id="${popupBtnId}"
+                  type="button"
+                  style="width:100%;padding:8px 12px;border-radius:8px;background:#0284c7;color:#ffffff;font-weight:700;font-size:16px;border:none;cursor:pointer;"
+                >
+                  Cek KKOP di Titik Ini
+                </button>
+              </div>
+            `;
+
+            const popup = L.popup({ maxWidth: 340 })
+              .setLatLng(e.latlng)
+              .setContent(kkopPopupHtml)
+              .openOn(map);
+
+            setTimeout(() => {
+              const btn = document.getElementById(popupBtnId);
+              if (btn) {
+                btn.onclick = () => {
+                  map.closePopup(popup);
+                  setIsKkopCheckerOpen(true);
+                };
+              }
+            }, 40);
+          }
+        }
       });
     }
 
@@ -418,6 +665,44 @@ export const WildlifeHotspotMap: React.FC<WildlifeHotspotMapProps> = ({
       // Map cleanup on final unmount only
     };
   }, []);
+
+  // Lazy-load & subscribe to KKOP layer only when KKOP is toggled ON, Cek KKOP is opened, or after idle
+  useEffect(() => {
+    if (!showKkopLayer && !isKkopCheckerOpen && !kkopLoaded) {
+      return;
+    }
+
+    let cancelled = false;
+    let unsubscribe = () => {};
+
+    import('../services/kkopService')
+      .then(({ subscribeToKkopLayer }) => {
+        if (cancelled) return;
+        setKkopLoaded(true);
+        unsubscribe = subscribeToKkopLayer((snap) => {
+          if (cancelled) return;
+          setKkopSurfaces(snap.surfaces);
+          setKkopConfig(snap.config);
+          setKkopIsStale(snap.isStaleOrOffline);
+          setKkopCachedAt(snap.cachedAt);
+          setEnabledKkopTypeIds((prev) => {
+            const next = { ...prev };
+            snap.config.surfaceTypes.forEach((t) => {
+              if (next[t.id] === undefined) next[t.id] = t.aktif;
+            });
+            return next;
+          });
+        });
+      })
+      .catch((err) => {
+        console.warn('Lazy load KKOP service notice:', err);
+      });
+
+    return () => {
+      cancelled = true;
+      unsubscribe();
+    };
+  }, [showKkopLayer, isKkopCheckerOpen, kkopLoaded]);
 
   // Handler untuk mengarahkan kamera langsung ke seluruh luasan Radius 13 km ICAO
   const handleFocus13km = () => {
@@ -1075,7 +1360,100 @@ export const WildlifeHotspotMap: React.FC<WildlifeHotspotMapProps> = ({
       layerGroup.addLayer(marker);
     });
 
-  }, [filteredIncidents, showRunwayLines, showHeatHalos, showRadiusRings, onPreviewReport]);
+    // 5. Optional Zona 1–6 Indicator Overlay (compatible alongside KKOP & 3/5/13km radii)
+    if (showZoneOverlay) {
+      const zoneBadges: Array<{ lat: number; lng: number; label: string; color: string }> = [
+        { lat: -6.1364, lng: 106.6590, label: 'Zona 1: RWY 07R/25L (Selatan)', color: '#0d9488' },
+        { lat: -6.1150, lng: 106.6539, label: 'Zona 2: RWY 07L/25R (Tengah)', color: '#0284c7' },
+        { lat: -6.1088, lng: 106.6572, label: 'Zona 3: RWY 06/24 (Utara)', color: '#6366f1' },
+        { lat: -6.1256, lng: 106.6435, label: 'Zona 4: Taxiway West & East', color: '#d97706' },
+        { lat: -6.1135, lng: 106.6660, label: 'Zona 5: MFS / Apron J / GMF / TOD', color: '#7c3aed' },
+        { lat: -6.1270, lng: 106.6565, label: 'Zona 6: Terminal 1-3, Apron A-I, Kargo', color: '#be185d' }
+      ];
+      zoneBadges.forEach((zb) => {
+        const zMarker = L.marker([zb.lat, zb.lng], {
+          interactive: true,
+          icon: L.divIcon({
+            className: 'whu-zone-badge',
+            html: `<div style="background:${zb.color};color:#fff;padding:2px 8px;border-radius:6px;font-size:12px;font-weight:700;white-space:nowrap;border:1px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,.3);transform:translate(-50%,-50%);">${zb.label}</div>`,
+            iconSize: [0, 0]
+          })
+        });
+        layerGroup.addLayer(zMarker);
+      });
+    }
+
+  }, [filteredIncidents, showRunwayLines, showHeatHalos, showRadiusRings, showZoneOverlay, onPreviewReport]);
+
+  // Render KKOP Polygons in dedicated low z-index `kkopPane` with zoom-based simplification
+  useEffect(() => {
+    const map = mapInstanceRef.current;
+    const kkopGroup = kkopLayerGroupRef.current;
+    const kkopRenderer = kkopRendererRef.current;
+    if (!map || !kkopGroup || !kkopRenderer) return;
+
+    kkopGroup.clearLayers();
+    if (!showKkopLayer || kkopSurfaces.length === 0) return;
+
+    const toleranceDeg = getSimplificationToleranceByZoom(mapZoom);
+    const activeSurfaces = kkopSurfaces.filter((s) => {
+      if (!s.aktif) return false;
+      const typeCfg = matchSurfaceTypeConfig(kkopConfig.surfaceTypes, s.jenisKawasanId || s.jenisKawasan);
+      const typeKey = typeCfg?.id || s.jenisKawasanId;
+      if (enabledKkopTypeIds[typeKey] === false) return false;
+      if (enabledKkopRunways[s.runwayTerkait] === false) return false;
+      return true;
+    });
+
+    // Inject SVG hatch defs inside kkopPane
+    injectKkopHatchPatterns(map, kkopConfig.surfaceTypes, kkopOpacity);
+
+    activeSurfaces.forEach((surface) => {
+      const typeCfg = matchSurfaceTypeConfig(kkopConfig.surfaceTypes, surface.jenisKawasanId || surface.jenisKawasan);
+      const color = typeCfg?.color || '#0284c7';
+      const patternId = typeCfg ? `kkop-hatch-${typeCfg.id}` : 'kkop-hatch-default';
+      const latLngs = geoJsonGeometryToLeafletLatLngs(surface.geometry, toleranceDeg);
+
+      const poly = L.polygon(latLngs as any, {
+        pane: 'kkopPane',
+        renderer: kkopRenderer,
+        color,
+        weight: 2,
+        opacity: Math.min(1, kkopOpacity + 0.35),
+        fillColor: color,
+        fillOpacity: kkopOpacity,
+        interactive: false // map click handler resolves ALL overlapping surfaces + strictest limit cleanly
+      });
+
+      kkopGroup.addLayer(poly);
+      const el = poly.getElement();
+      if (el) {
+        el.setAttribute('fill', `url(#${patternId})`);
+        el.setAttribute('fill-opacity', '1');
+      }
+    });
+
+    // Re-run pattern injection if SVG element was mounted after adding polygons
+    injectKkopHatchPatterns(map, kkopConfig.surfaceTypes, kkopOpacity);
+    activeSurfaces.forEach((surface, idx) => {
+      const typeCfg = matchSurfaceTypeConfig(kkopConfig.surfaceTypes, surface.jenisKawasanId || surface.jenisKawasan);
+      const patternId = typeCfg ? `kkop-hatch-${typeCfg.id}` : 'kkop-hatch-default';
+      const layers = kkopGroup.getLayers() as L.Polygon[];
+      const targetEl = layers[idx]?.getElement();
+      if (targetEl) {
+        targetEl.setAttribute('fill', `url(#${patternId})`);
+        targetEl.setAttribute('fill-opacity', '1');
+      }
+    });
+  }, [
+    showKkopLayer,
+    kkopSurfaces,
+    kkopConfig,
+    kkopOpacity,
+    enabledKkopTypeIds,
+    enabledKkopRunways,
+    mapZoom
+  ]);
 
   // Handle Pinpoint marker display
   useEffect(() => {
@@ -1414,6 +1792,42 @@ export const WildlifeHotspotMap: React.FC<WildlifeHotspotMapProps> = ({
               <span>Radius ICAO</span>
             </label>
 
+            {/* KKOP Toggle (beside Heat Hotspot & Radius ICAO) */}
+            <label className="flex items-center gap-1.5 cursor-pointer text-slate-900 font-bold text-base">
+              <input
+                type="checkbox"
+                checked={showKkopLayer}
+                onChange={e => {
+                  const checked = e.target.checked;
+                  setShowKkopLayer(checked);
+                  if (checked) setIsKkopPanelOpen(true);
+                }}
+                className="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500 cursor-pointer"
+              />
+              <span>KKOP</span>
+            </label>
+
+            {/* Zona 1-6 Toggle */}
+            <label className="flex items-center gap-1.5 cursor-pointer text-slate-700 font-medium">
+              <input
+                type="checkbox"
+                checked={showZoneOverlay}
+                onChange={e => setShowZoneOverlay(e.target.checked)}
+                className="rounded text-teal-600 focus:ring-teal-500 cursor-pointer"
+              />
+              <span>Zona 1–6</span>
+            </label>
+
+            {/* Cek KKOP Button */}
+            <button
+              type="button"
+              onClick={() => setIsKkopCheckerOpen(true)}
+              className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-base font-bold flex items-center gap-1.5 transition cursor-pointer shadow-xs"
+            >
+              <Ruler className="w-4 h-4" />
+              <span>Cek KKOP</span>
+            </button>
+
             {/* Quick Focus Radius Presets: 3km, 5km, 13km */}
             <div className="flex items-center gap-1 bg-slate-100 dark:bg-slate-800 p-0.5 rounded-lg border border-slate-200 dark:border-slate-700">
               <span className="text-[10px] text-slate-400 font-bold px-1.5 hidden sm:inline">Fokus:</span>
@@ -1458,6 +1872,125 @@ export const WildlifeHotspotMap: React.FC<WildlifeHotspotMapProps> = ({
             </button>
           </div>
         </div>
+
+        {/* KKOP Controls Sub-Panel (>= 16px mobile-first) */}
+        {(showKkopLayer || isKkopPanelOpen) && (
+          <div className="pt-3 mt-2 border-t border-slate-200 space-y-3 text-base">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-bold text-slate-900 flex items-center gap-1.5 text-base">
+                  <Layers className="w-5 h-5 text-indigo-600" />
+                  <span>Layer KKOP CGK (Versi v{kkopConfig.activeVersion || 0})</span>
+                </span>
+                {kkopIsStale && (
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-100 border border-amber-400 text-amber-950 font-bold text-base">
+                    <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0" />
+                    <span>data tersimpan, dapat tertinggal</span>
+                  </span>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {onOpenKkopAdmin && (
+                  <button
+                    type="button"
+                    onClick={onOpenKkopAdmin}
+                    className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-white font-semibold text-base cursor-pointer"
+                  >
+                    Kelola / Unggah GeoJSON KKOP
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setIsKkopPanelOpen((p) => !p)}
+                  className="px-3 py-1.5 rounded-lg border border-slate-300 text-slate-700 font-semibold text-base cursor-pointer"
+                >
+                  {isKkopPanelOpen ? 'Ringkas Panel KKOP' : 'Filter KKOP'}
+                </button>
+              </div>
+            </div>
+
+            {kkopSurfaces.length === 0 ? (
+              <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-300 text-amber-950 text-base flex items-start gap-2">
+                <Info className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" />
+                <div>
+                  Data poligon KKOP resmi belum diunggah oleh Administrator ke <code className="font-mono">kkop_surfaces</code>.
+                  {kkopCachedAt ? ` Cache terakhir: ${new Date(kkopCachedAt).toLocaleString('id-ID')}.` : ''}
+                </div>
+              </div>
+            ) : (
+              isKkopPanelOpen && (
+                <div className="space-y-3 bg-slate-50 p-3.5 rounded-xl border border-slate-200">
+                  {/* Transparency slider */}
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <label htmlFor="kkop-opacity-slider" className="font-semibold text-slate-800 text-base">
+                      Transparansi Arsir KKOP: <strong>{Math.round(kkopOpacity * 100)}%</strong>
+                    </label>
+                    <input
+                      id="kkop-opacity-slider"
+                      type="range"
+                      min={10}
+                      max={90}
+                      value={Math.round(kkopOpacity * 100)}
+                      onChange={(e) => setKkopOpacity(Number(e.target.value) / 100)}
+                      className="w-full sm:w-64 cursor-pointer"
+                    />
+                  </div>
+
+                  {/* Per-Runway Sub-Toggles */}
+                  <div className="space-y-1.5">
+                    <div className="font-semibold text-slate-800 text-base">Filter Runway Terkait:</div>
+                    <div className="flex flex-wrap gap-3">
+                      {(['07R/25L', '07L/25R', '06/24', 'UMUM'] as KkopRunwayCode[]).map((rwy) => (
+                        <label key={rwy} className="inline-flex items-center gap-1.5 cursor-pointer text-base font-medium text-slate-800">
+                          <input
+                            type="checkbox"
+                            checked={enabledKkopRunways[rwy] !== false}
+                            onChange={(e) =>
+                              setEnabledKkopRunways((prev) => ({ ...prev, [rwy]: e.target.checked }))
+                            }
+                            className="w-4 h-4 rounded text-indigo-600 cursor-pointer"
+                          />
+                          <span>{rwy === 'UMUM' ? 'Umum Bandara' : `RWY ${rwy}`}</span>
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Per-Surface Type Sub-Toggles */}
+                  <div className="space-y-1.5">
+                    <div className="font-semibold text-slate-800 text-base">Filter Jenis Kawasan KKOP:</div>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                      {kkopConfig.surfaceTypes.map((st) => (
+                        <label
+                          key={st.id}
+                          className="flex items-center gap-2 p-2 rounded-lg bg-white border border-slate-200 cursor-pointer text-base text-slate-800"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={enabledKkopTypeIds[st.id] !== false}
+                            onChange={(e) =>
+                              setEnabledKkopTypeIds((prev) => ({
+                                ...prev,
+                                [st.id]: e.target.checked
+                              }))
+                            }
+                            className="w-4 h-4 rounded cursor-pointer"
+                          />
+                          <span
+                            className="w-4 h-4 rounded shrink-0 border border-slate-400"
+                            style={{ backgroundColor: st.color }}
+                          />
+                          <span className="leading-snug">{st.nama}</span>
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              )
+            )}
+          </div>
+        )}
       </div>
 
       {/* Main Map Visual Canvas */}
@@ -1633,6 +2166,50 @@ export const WildlifeHotspotMap: React.FC<WildlifeHotspotMapProps> = ({
                       <span>ARP WIII Soekarno-Hatta</span>
                     </div>
                   </div>
+
+                  {/* KKOP Legend Section (loads from active official surfaces & includes source doc date + number) */}
+                  {(showKkopLayer || kkopSurfaces.length > 0) && (
+                    <div className="pt-2.5 border-t border-slate-700 space-y-2 text-base">
+                      <div className="font-bold text-sky-300">
+                        KKOP CGK (v{kkopConfig.activeVersion || 0})
+                      </div>
+                      {kkopConfig.sumberDokumen && (
+                        <div className="text-base text-slate-200 leading-snug">
+                          Dok: <strong>{kkopConfig.sumberDokumen.nomor}</strong> ({kkopConfig.sumberDokumen.tanggal})
+                        </div>
+                      )}
+                      {kkopConfig.surfaceTypes.map((st) => {
+                        const matching = kkopSurfaces.filter(
+                          (s) =>
+                            s.aktif &&
+                            (s.jenisKawasanId === st.id ||
+                              s.jenisKawasan.toLowerCase() === st.nama.toLowerCase())
+                        );
+                        const limitsText =
+                          matching.length === 0
+                            ? 'Belum ada data'
+                            : Array.from(
+                                new Set(
+                                  matching.map(
+                                    (m) => `${m.batasKetinggian.nilai} m ${m.batasKetinggian.datum}`
+                                  )
+                                )
+                              ).join(', ');
+                        return (
+                          <div key={st.id} className="flex items-start gap-2">
+                            <span
+                              className="w-4 h-4 rounded shrink-0 mt-1 border border-white/60"
+                              style={{ backgroundColor: st.color }}
+                            />
+                            <div className="leading-snug">
+                              <div className="font-semibold text-white text-base">{st.nama}</div>
+                              <div className="text-slate-300 font-mono text-base">Batas: {limitsText}</div>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
 
                 {/* Footer Controls */}
@@ -1741,7 +2318,8 @@ export const WildlifeHotspotMap: React.FC<WildlifeHotspotMapProps> = ({
                         longitude: selectedPoint.longitude,
                         gridLocation: selectedPoint.estimatedGrid,
                         runwayTaxiway: selectedPoint.nearestZone,
-                        lokasi: selectedPoint.nearestZone
+                        lokasi: selectedPoint.nearestZone,
+                        distanceFromArpKm: selectedPoint.distanceFromArpKm
                       });
                     }}
                     className="w-full py-2 px-3 rounded-xl bg-amber-600 hover:bg-amber-500 text-white font-semibold text-xs transition flex items-center justify-center gap-1.5 shadow-sm cursor-pointer"
@@ -1758,7 +2336,8 @@ export const WildlifeHotspotMap: React.FC<WildlifeHotspotMapProps> = ({
                         longitude: selectedPoint.longitude,
                         gridLocation: selectedPoint.estimatedGrid,
                         runwayTaxiway: selectedPoint.nearestZone,
-                        lokasi: selectedPoint.nearestZone
+                        lokasi: selectedPoint.nearestZone,
+                        distanceFromArpKm: selectedPoint.distanceFromArpKm
                       });
                     }}
                     className="w-full py-2 px-3 rounded-xl bg-rose-700 hover:bg-rose-600 text-white font-semibold text-xs transition flex items-center justify-center gap-1.5 shadow-sm cursor-pointer"
@@ -1769,10 +2348,46 @@ export const WildlifeHotspotMap: React.FC<WildlifeHotspotMapProps> = ({
                   </button>
                 </>
               )}
+
+              <button
+                type="button"
+                onClick={() => setIsKkopCheckerOpen(true)}
+                className="w-full py-2 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-base transition flex items-center justify-center gap-1.5 shadow-sm cursor-pointer"
+              >
+                <Ruler className="w-4 h-4" />
+                <span>Cek KKOP di Titik Ini</span>
+              </button>
             </div>
           </div>
         )}
       </div>
+
+      {/* Point Screening Drawer ("Cek KKOP") */}
+      <KkopPointCheckDrawer
+        isOpen={isKkopCheckerOpen}
+        onClose={() => setIsKkopCheckerOpen(false)}
+        surfaces={kkopSurfaces}
+        kkopVersion={kkopConfig.activeVersion || 0}
+        initialLat={selectedPoint?.latitude}
+        initialLng={selectedPoint?.longitude}
+        isStaleOrOffline={kkopIsStale}
+        onPickFromMap={() => setIsPinpointMode(true)}
+        onCreateHazardReport={
+          onCreateReportWithLocation
+            ? ({ latitude, longitude }) => {
+                const info = identifyLocationFromCoordinates(latitude, longitude);
+                onCreateReportWithLocation('occurrence', {
+                  latitude,
+                  longitude,
+                  gridLocation: info.estimatedGrid,
+                  runwayTaxiway: info.nearestZone,
+                  lokasi: info.nearestZone,
+                  distanceFromArpKm: info.distanceFromArpKm
+                });
+              }
+            : undefined
+        }
+      />
 
       {/* Hotspot Analytic Cards & Priority Zones */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">

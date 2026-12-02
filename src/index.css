@@ -182,4 +182,121 @@ html.dark body {
   );
 }
 
+/* ============================================================================
+   PRINT STYLESHEET — EXECUTIVE AVIATION REPORT (A4 LANDSCAPE)
+   ============================================================================ */
+.print-only {
+  display: none !important;
+}
+
+@media print {
+  @page {
+    size: A4 landscape;
+    margin: 10mm 12mm;
+  }
+
+  html,
+  body {
+    background: #ffffff !important;
+    background-color: #ffffff !important;
+    color: #0f172a !important;
+    font-size: 11px !important;
+    line-height: 1.4 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  * {
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  /* Show print-only kop surat & executive print summaries */
+  .print-only {
+    display: block !important;
+  }
+
+  /* Hide app chrome, navigation, action buttons, and screen-only inputs */
+  aside,
+  header,
+  footer,
+  .no-print {
+    display: none !important;
+  }
+
+  /* Expand main container to full printable width */
+  main {
+    max-width: 100% !important;
+    width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  /* Prevent charts, KPI cards, and table rows from splitting across page breaks */
+  .print-avoid-break {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+
+  /* Clean chart SVG container dimensions during print */
+  .print-chart-box {
+    width: 100% !important;
+    height: 270px !important;
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+
+  .print-chart-box-tall {
+    width: 100% !important;
+    height: 330px !important;
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+
+  .recharts-wrapper,
+  .recharts-surface {
+    max-width: 100% !important;
+  }
+
+  /* Clean table styling on print */
+  table {
+    border-collapse: collapse !important;
+    width: 100% !important;
+  }
+
+  tr {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+
+  /* Isolate target chart card when printing via "Cetak Grafik" */
+  body.has-print-target * {
+    visibility: hidden !important;
+  }
+
+  body.has-print-target [data-print-target="true"],
+  body.has-print-target [data-print-target="true"] * {
+    visibility: visible !important;
+  }
+
+  body.has-print-target [data-print-target="true"] {
+    position: absolute !important;
+    left: 0 !important;
+    top: 0 !important;
+    width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+    border: none !important;
+    box-shadow: none !important;
+  }
+
+  body.has-print-target [data-print-target="true"] .no-print {
+    display: none !important;
+  }
+}
+
+
 

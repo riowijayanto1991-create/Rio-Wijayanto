@@ -26,10 +26,11 @@ import {
 import { getActiveDutyInfo } from '../utils/dutyRosterService';
 import { PWAInstallButton } from './PWAInstallButton';
 import { useAuth } from '../context/AuthContext';
+import type { AppTab } from './Sidebar';
 
 interface HeaderProps {
-  activeTab: 'dashboard' | 'patrol' | 'occurrence' | 'strike' | 'vehicle' | 'history' | 'notifications' | 'wildlife-dashboard' | 'whmp-risk';
-  setActiveTab?: (tab: 'dashboard' | 'patrol' | 'occurrence' | 'strike' | 'vehicle' | 'history' | 'notifications' | 'wildlife-dashboard' | 'whmp-risk') => void;
+  activeTab: AppTab;
+  setActiveTab?: (tab: AppTab) => void;
   unreadCount: number;
   onOpenNotifications: () => void;
   onExportAllExcel: () => void;
@@ -114,7 +115,7 @@ export const Header: React.FC<HeaderProps> = ({
   };
 
   return (
-    <header className="h-14 max-h-14 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 border-b border-slate-200 dark:border-slate-800 sticky top-0 z-30 shadow-xs select-none">
+    <header className="no-print h-14 max-h-14 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 border-b border-slate-200 dark:border-slate-800 sticky top-0 z-30 shadow-xs select-none">
       <div className="w-full h-full px-3 sm:px-5 flex items-center justify-between gap-2 sm:gap-3">
         {/* Left: Hamburger & App Title + Live Status */}
         <div className="flex items-center space-x-2.5 min-w-0">
@@ -139,22 +140,26 @@ export const Header: React.FC<HeaderProps> = ({
                 onMouseEnter={() => setShowStatusTooltip(true)}
                 onMouseLeave={() => setShowStatusTooltip(false)}
                 onClick={() => setShowStatusTooltip(prev => !prev)}
-                className="flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 transition cursor-pointer"
+                className={`flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-semibold border transition cursor-pointer ${
+                  syncStatus === 'error'
+                    ? 'bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800'
+                    : 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800'
+                }`}
                 title="Status Sinkronisasi Sistem"
               >
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
-                <span className="hidden xs:inline font-mono">Live</span>
+                <span className={`w-1.5 h-1.5 rounded-full ${syncStatus === 'error' ? 'bg-amber-500' : 'bg-emerald-500 animate-pulse'}`}></span>
+                <span className="hidden xs:inline font-mono">{syncStatus === 'error' ? 'Cache' : 'Live'}</span>
               </button>
 
               {/* Status Tooltip */}
               {showStatusTooltip && (
                 <div className="absolute left-0 top-full mt-1.5 z-50 w-64 bg-slate-900 text-white text-[11px] rounded-lg p-2.5 shadow-xl border border-slate-700 space-y-1 animate-in fade-in duration-150">
-                  <div className="flex items-center gap-1.5 font-bold text-emerald-400">
+                  <div className={`flex items-center gap-1.5 font-bold ${syncStatus === 'error' ? 'text-amber-400' : 'text-emerald-400'}`}>
                     <Cloud className="w-3.5 h-3.5" />
-                    <span>Cloud Sync Aktif (Multi-Device)</span>
+                    <span>{syncStatus === 'error' ? 'Mode Cache Lokal (Kuota Cloud Penuh)' : 'Cloud Sync Aktif (Multi-Device)'}</span>
                   </div>
                   <p className="text-slate-300 text-[10px]">
-                    Status: {syncStatus === 'synced' ? 'Semua data tersinkronisasi' : 'Menghubungkan ke cloud...'}
+                    Status: {syncStatus === 'synced' ? 'Semua data tersinkronisasi' : syncStatus === 'error' ? 'Batas baca harian Firestore tercapai' : 'Menghubungkan ke cloud...'}
                   </p>
                   <p className="text-slate-400 text-[10px] font-mono">
                     Update Terakhir: {lastSyncTime}

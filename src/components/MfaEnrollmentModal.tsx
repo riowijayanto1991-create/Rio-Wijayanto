@@ -57,9 +57,10 @@ export const MfaEnrollmentModal: React.FC<MfaEnrollmentModalProps> = ({
           'Authorization': `Bearer ${sessionToken || ''}`
         }
       });
-      const data = await res.json();
+      const rawText = await res.text();
+      const data = rawText ? JSON.parse(rawText) : {};
       if (!res.ok) {
-        throw new Error(data.message || 'Gagal memulai pendaftaran MFA.');
+        throw new Error(data.error || data.message || 'Gagal memulai pendaftaran MFA.');
       }
       setSecret(data.secret);
       setQrCodeDataUrl(data.qrCodeDataUrl);
@@ -88,9 +89,10 @@ export const MfaEnrollmentModal: React.FC<MfaEnrollmentModalProps> = ({
         },
         body: JSON.stringify({ totpCode: totpCode.trim() })
       });
-      const data = await res.json();
+      const rawText = await res.text();
+      const data = rawText ? JSON.parse(rawText) : {};
       if (!res.ok) {
-        throw new Error(data.message || 'Kode verifikasi tidak cocok atau kedaluwarsa.');
+        throw new Error(data.error || data.message || 'Kode verifikasi tidak cocok atau kedaluwarsa.');
       }
       setRecoveryCodes(data.recoveryCodes || []);
       setStep('codes');

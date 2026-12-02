@@ -7,12 +7,63 @@ import { getAirportWeather } from "./server/services/weatherService";
 import { authRouter } from "./server/security/authRoutes";
 import { authenticate } from "./server/security/authMiddleware";
 import { whmpRouter } from "./server/routes/whmpRiskRoutes";
+import { wbwhiRouter } from "./server/routes/wbwhiRoutes";
+import { startWbwhiWeatherScheduler } from "./server/services/wbwhi/weatherIngestionService";
 
 dotenv.config();
 
 async function startServer() {
   const app = express();
   const PORT = process.env.PORT ? parseInt(process.env.PORT, 10) : 3000;
+  const CUSTOM_DOMAIN = (process.env.CUSTOM_DOMAIN || "whu.apindonesia.co.id").trim().toLowerCase();
+
+  // Trust Cloud Run / Cloud Load Balancer reverse proxy headers (X-Forwarded-Proto, X-Forwarded-Host, X-Forwarded-For)
+  app.set("trust proxy", 1);
+  app.disable("x-powered-by");
+
+  // Security & HTTPS-aware headers (preserve iframe embed compatibility for preview)
+  app.use((req, res, next) => {
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+    res.setHeader("Permissions-Policy", "geolocation=(self), camera=(self), microphone=()");
+
+    const forwardedProto = String(req.headers["x-forwarded-proto"] || "").split(",")[0].trim().toLowerCase();
+    const isHttps = req.secure || forwardedProto === "https";
+    if (isHttps) {
+      res.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
+    }
+
+    // Origin / CORS validation supporting custom domain whu.apindonesia.co.id & deployment origin
+    const origin = req.headers.origin;
+    if (origin) {
+      const configuredOrigins = (process.env.ALLOWED_ORIGINS || "")
+        .split(",")
+        .map((s) => s.trim().toLowerCase())
+        .filter(Boolean);
+      const normalizedOrigin = origin.toLowerCase();
+      const isAllowed =
+        normalizedOrigin === `https://${CUSTOM_DOMAIN}` ||
+        normalizedOrigin === `https://www.${CUSTOM_DOMAIN}` ||
+        configuredOrigins.includes(normalizedOrigin) ||
+        (process.env.APP_URL && normalizedOrigin === process.env.APP_URL.trim().toLowerCase()) ||
+        /^https:\/\/[a-z0-9-]+\.[a-z0-9.-]+\.run\.app$/i.test(normalizedOrigin) ||
+        /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(normalizedOrigin);
+
+      if (isAllowed) {
+        res.setHeader("Access-Control-Allow-Origin", origin);
+        res.setHeader("Vary", "Origin");
+        res.setHeader("Access-Control-Allow-Credentials", "true");
+        res.setHeader("Access-Control-Allow-Methods", "GET,POST,PUT,PATCH,DELETE,OPTIONS");
+        res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Session-Token, X-Airport-Id");
+      }
+    }
+
+    if (req.method === "OPTIONS") {
+      return res.sendStatus(204);
+    }
+
+    next();
+  });
 
   // Body parser for JSON payloads
   app.use(express.json({ limit: "10mb" }));
@@ -20,16 +71,33 @@ async function startServer() {
   // Global authentication session resolver
   app.use(authenticate);
 
-  // Health check endpoint for Cloud Run and container probes
-  app.get("/api/health", (_req, res) => {
-    res.json({ status: "ok", timestamp: new Date().toISOString() });
+  // Health check endpoint for Cloud Run, Load Balancer, and custom domain readiness probes
+  app.get("/api/health", (req, res) => {
+    const requestHost = (req.headers["x-forwarded-host"] || req.get("host") || "").toString();
+    const forwardedProto = (req.headers["x-forwarded-proto"] || req.protocol || "http").toString();
+    res.json({
+      status: "ok",
+      service: "WHU Operational System",
+      organization: "PT Angkasa Pura Indonesia",
+      unit: "Wildlife Hazard Unit (WHU)",
+      location: "Soekarno-Hatta International Airport (CGK Airside / WIII)",
+      targetCustomDomain: CUSTOM_DOMAIN,
+      activeHost: requestHost,
+      protocol: forwardedProto,
+      customDomainActive: requestHost.toLowerCase().split(":")[0] === CUSTOM_DOMAIN,
+      timestamp: new Date().toISOString()
+    });
   });
 
   // Authentication, User Management, Two-Person Approval, and Audit Log API
+  app.use("/api/auth", authRouter);
   app.use("/api", authRouter);
 
   // WHMP Chapter II Risk Model, Matrix, Species & Zones API
   app.use("/api", whmpRouter);
+
+  // WBWHI (Weather-Based Wildlife Hazard Intelligence) API
+  app.use("/api/wbwhi", wbwhiRouter);
 
   // Current Weather & Bird Activity Conditions Endpoint for Airport WHMS
   app.get(["/api/weather", "/api/weather/:airportId"], async (req, res) => {
@@ -37,6 +105,11 @@ async function startServer() {
       const airportId = req.params.airportId || "WIII";
       const forceRefresh = req.query.refresh === "true" || req.query.refresh === "1";
       const weatherData = await getAirportWeather(airportId, forceRefresh);
+      if (forceRefresh || weatherData.meta?.isStale) {
+        res.setHeader("Cache-Control", "no-store");
+      } else {
+        res.setHeader("Cache-Control", "private, max-age=120");
+      }
       res.json(weatherData);
     } catch (error: any) {
       console.error("Error in /api/weather endpoint:", error);
@@ -98,15 +171,32 @@ async function startServer() {
     }
   });
 
+  // Ensure unmatched /api/* routes always return JSON instead of HTML or empty body
+  app.all("/api/*", (req, res) => {
+    res.status(404).json({
+      error: `Endpoint API tidak ditemukan: ${req.method} ${req.originalUrl}`
+    });
+  });
+
   // Vite middleware for development vs static serve for production
   if (process.env.NODE_ENV !== "production") {
     const vite = await createViteServer({
       server: { middlewareMode: true, host: "0.0.0.0", port: PORT, hmr: false },
       appType: "spa",
     });
-    // Ensure index.html and service workers are not cached by browser in dev
+    // In dev mode, intercept /sw.js so any previously installed browser Service Worker self-unregisters cleanly
+    app.get("/sw.js", (_req, res) => {
+      res.setHeader("Content-Type", "application/javascript; charset=utf-8");
+      res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
+      res.setHeader("Pragma", "no-cache");
+      res.setHeader("Expires", "0");
+      res.send(
+        "self.addEventListener('install',()=>self.skipWaiting());self.addEventListener('activate',(e)=>{e.waitUntil(caches.keys().then((k)=>Promise.all(k.map((n)=>caches.delete(n)))).then(()=>self.registration.unregister()));});"
+      );
+    });
+    // Ensure index.html is not cached by browser in dev
     app.use((req, res, next) => {
-      if (req.path === "/" || req.path.endsWith(".html") || req.path === "/sw.js") {
+      if (req.path === "/" || req.path.endsWith(".html")) {
         res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
         res.setHeader("Pragma", "no-cache");
         res.setHeader("Expires", "0");
@@ -138,6 +228,7 @@ async function startServer() {
 
   app.listen(PORT, "0.0.0.0", () => {
     console.log(`Server running on http://0.0.0.0:${PORT}`);
+    startWbwhiWeatherScheduler();
   });
 }
 

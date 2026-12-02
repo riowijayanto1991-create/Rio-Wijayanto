@@ -28,23 +28,37 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { UserRole, AuditLogEntry, ChainVerificationResult, TwoPersonRequest } from '../types/security';
+import { ZoneConfigAdminPanel } from './ZoneConfigAdminPanel';
+import { KkopAdminPanel } from './KkopAdminPanel';
+import { ZoneConfigDocument } from '../types/zoneConfig';
+import { getLocalZoneConfig, subscribeToZoneConfig } from '../services/firestoreService';
 
 interface SecurityAdminModalProps {
   isOpen: boolean;
   onClose: () => void;
   onOpenMfaEnrollment?: () => void;
   onOpenPasswordChange?: () => void;
+  initialTab?: 'users' | 'twoperson' | 'audit' | 'system' | 'zones' | 'kkop';
 }
 
 export const SecurityAdminModal: React.FC<SecurityAdminModalProps> = ({
   isOpen,
   onClose,
   onOpenMfaEnrollment,
-  onOpenPasswordChange
+  onOpenPasswordChange,
+  initialTab = 'users'
 }) => {
   const { currentUser, sessionToken, hasPermission, activeSuperAdmins, superAdminWarning } = useAuth();
 
-  const [activeTab, setActiveTab] = useState<'users' | 'twoperson' | 'audit' | 'system'>('users');
+  const [activeTab, setActiveTab] = useState<'users' | 'twoperson' | 'audit' | 'system' | 'zones' | 'kkop'>(initialTab);
+  const [zoneConfig, setZoneConfig] = useState<ZoneConfigDocument>(() => getLocalZoneConfig());
+
+  useEffect(() => {
+    if (!isOpen) return;
+    setActiveTab(initialTab);
+    const unsub = subscribeToZoneConfig((cfg) => setZoneConfig(cfg));
+    return () => unsub();
+  }, [isOpen, initialTab]);
 
   // Users state
   const [users, setUsers] = useState<any[]>([]);
@@ -54,14 +68,24 @@ export const SecurityAdminModal: React.FC<SecurityAdminModalProps> = ({
 
   // Create user form state
   const [showCreateUser, setShowCreateUser] = useState(false);
+  const [createUsername, setCreateUsername] = useState('');
   const [createEmail, setCreateEmail] = useState('');
   const [createFullName, setCreateFullName] = useState('');
+  const [createNip, setCreateNip] = useState('');
+  const [createPleton, setCreatePleton] = useState('');
   const [createRole, setCreateRole] = useState<UserRole>('WildlifeOfficer');
   const [createAirports, setCreateAirports] = useState<string>('WIII');
   const [createPassword, setCreatePassword] = useState('');
   const [createLoading, setCreateLoading] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
   const [createSuccess, setCreateSuccess] = useState<string | null>(null);
+
+  // Reset password modal state
+  const [resetTargetUser, setResetTargetUser] = useState<any>(null);
+  const [resetNewPassword, setResetNewPassword] = useState('');
+  const [resetLoading, setResetLoading] = useState(false);
+  const [resetError, setResetError] = useState<string | null>(null);
+  const [userActionMsg, setUserActionMsg] = useState<string | null>(null);
 
   // Two-Person requests state
   const [twoPersonRequests, setTwoPersonRequests] = useState<TwoPersonRequest[]>([]);
@@ -199,8 +223,11 @@ export const SecurityAdminModal: React.FC<SecurityAdminModalProps> = ({
           Authorization: `Bearer ${sessionToken}`
         },
         body: JSON.stringify({
+          username: createUsername.trim() || undefined,
           email: createEmail,
           fullName: createFullName,
+          nip: createNip.trim() || undefined,
+          pleton: createPleton.trim() || undefined,
           role: createRole,
           assignedAirports: airports,
           initialPassword: createPassword
@@ -212,16 +239,76 @@ export const SecurityAdminModal: React.FC<SecurityAdminModalProps> = ({
         throw new Error(data.error || 'Gagal membuat pengguna');
       }
 
-      setCreateSuccess(`Pengguna ${data.user.email} berhasil dibuat.`);
+      setCreateSuccess(`Pengguna ${data.user.fullName} (${data.user.username || data.user.email}) berhasil dibuat.`);
+      setUserActionMsg(`Akun personel ${data.user.fullName} berhasil dibuat.`);
       setShowCreateUser(false);
+      setCreateUsername('');
       setCreateEmail('');
       setCreateFullName('');
+      setCreateNip('');
+      setCreatePleton('');
       setCreatePassword('');
       fetchUsers();
     } catch (err: any) {
       setCreateError(err.message || 'Gagal membuat pengguna');
     } finally {
       setCreateLoading(false);
+    }
+  };
+
+  // Toggle User Active/Inactive Status
+  const handleToggleUserStatus = async (targetUser: any) => {
+    if (!sessionToken) return;
+    setUserActionMsg(null);
+    try {
+      const res = await fetch(`/api/users/${targetUser.id}`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${sessionToken}`
+        },
+        body: JSON.stringify({ isActive: !targetUser.isActive })
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || 'Gagal mengubah status akun');
+      }
+      setUserActionMsg(
+        `Status akun ${targetUser.fullName} berhasil diubah menjadi ${!targetUser.isActive ? 'Aktif' : 'Nonaktif'}.`
+      );
+      fetchUsers();
+    } catch (err: any) {
+      setUserActionMsg(`Error: ${err.message || 'Gagal mengubah status akun'}`);
+    }
+  };
+
+  // Handle Admin Reset Password
+  const handleResetPasswordSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!resetTargetUser || !sessionToken) return;
+    setResetLoading(true);
+    setResetError(null);
+    try {
+      const res = await fetch(`/api/users/${resetTargetUser.id}/reset-password`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${sessionToken}`
+        },
+        body: JSON.stringify({ newPassword: resetNewPassword, mustChangePassword: false })
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || 'Gagal memperbarui kata sandi');
+      }
+      setUserActionMsg(data.message || `Kata sandi ${resetTargetUser.fullName} berhasil direset.`);
+      setResetTargetUser(null);
+      setResetNewPassword('');
+      fetchUsers();
+    } catch (err: any) {
+      setResetError(err.message || 'Gagal memperbarui kata sandi');
+    } finally {
+      setResetLoading(false);
     }
   };
 
@@ -292,7 +379,8 @@ export const SecurityAdminModal: React.FC<SecurityAdminModalProps> = ({
 
   // Filtered users
   const filteredUsers = users.filter(u => {
-    const matchSearch = (u.fullName + ' ' + u.email).toLowerCase().includes(userSearch.toLowerCase());
+    const searchable = `${u.fullName || ''} ${u.username || ''} ${u.email || ''} ${u.nip || ''} ${u.pleton || ''}`.toLowerCase();
+    const matchSearch = searchable.includes(userSearch.toLowerCase());
     const matchRole = roleFilter === 'ALL' || u.role === roleFilter;
     return matchSearch && matchRole;
   });
@@ -398,6 +486,30 @@ export const SecurityAdminModal: React.FC<SecurityAdminModalProps> = ({
             <Activity className="w-4 h-4" />
             <span>Kebijakan Keamanan &amp; Sesi</span>
           </button>
+
+          <button
+            onClick={() => setActiveTab('zones')}
+            className={`px-3.5 py-2 rounded-t-xl transition border-b-2 flex items-center gap-1.5 cursor-pointer ${
+              activeTab === 'zones'
+                ? 'border-blue-600 text-blue-600 dark:text-blue-400 bg-white dark:bg-slate-800 shadow-2xs'
+                : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+            }`}
+          >
+            <Layers className="w-4 h-4" />
+            <span>Konfigurasi Zona WOR</span>
+          </button>
+
+          <button
+            onClick={() => setActiveTab('kkop')}
+            className={`px-3.5 py-2 rounded-t-xl transition border-b-2 flex items-center gap-1.5 cursor-pointer ${
+              activeTab === 'kkop'
+                ? 'border-blue-600 text-blue-600 dark:text-blue-400 bg-white dark:bg-slate-800 shadow-2xs'
+                : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+            }`}
+          >
+            <Layers className="w-4 h-4" />
+            <span>Data &amp; Konfigurasi KKOP</span>
+          </button>
         </div>
 
         {/* Tab Body */}
@@ -415,7 +527,7 @@ export const SecurityAdminModal: React.FC<SecurityAdminModalProps> = ({
                       type="text"
                       value={userSearch}
                       onChange={e => setUserSearch(e.target.value)}
-                      placeholder="Cari nama atau email pengguna..."
+                      placeholder="Cari nama, username, NIP, atau email..."
                       className="w-full pl-8 pr-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 text-xs bg-white dark:bg-slate-800 focus:ring-1 focus:ring-blue-500"
                     />
                   </div>
@@ -454,14 +566,25 @@ export const SecurityAdminModal: React.FC<SecurityAdminModalProps> = ({
                 )}
               </div>
 
+              {userActionMsg && (
+                <div className={`p-2.5 rounded-xl text-xs border flex items-center justify-between ${
+                  userActionMsg.startsWith('Error:')
+                    ? 'bg-rose-50 border-rose-200 text-rose-700'
+                    : 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                }`}>
+                  <span>{userActionMsg}</span>
+                  <button onClick={() => setUserActionMsg(null)} className="text-[11px] font-bold px-1.5">✕</button>
+                </div>
+              )}
+
               {/* Users Table */}
-              <div className="rounded-xl border border-slate-200 dark:border-slate-800 overflow-hidden shadow-2xs">
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 overflow-x-auto shadow-2xs">
                 <table className="w-full text-left text-xs divide-y divide-slate-200 dark:divide-slate-800">
                   <thead className="bg-slate-50 dark:bg-slate-800/80 text-[11px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
                     <tr>
-                      <th className="py-2.5 px-3">Nama &amp; Email</th>
+                      <th className="py-2.5 px-3">Personel, Username &amp; Email</th>
                       <th className="py-2.5 px-3">Peran (Role)</th>
-                      <th className="py-2.5 px-3">Cakupan Bandara</th>
+                      <th className="py-2.5 px-3">Bandara / Pleton</th>
                       <th className="py-2.5 px-3">Status MFA</th>
                       <th className="py-2.5 px-3">Status Akun</th>
                       <th className="py-2.5 px-3 text-right">Aksi</th>
@@ -475,16 +598,21 @@ export const SecurityAdminModal: React.FC<SecurityAdminModalProps> = ({
                       return (
                         <tr key={u.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
                           <td className="py-2.5 px-3">
-                            <div className="font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
+                            <div className="font-bold text-slate-900 dark:text-white flex items-center gap-1.5 flex-wrap">
                               <span>{u.fullName}</span>
+                              {u.nip && (
+                                <span className="px-1.5 py-0.2 rounded text-[9.5px] font-mono bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300 border border-slate-200 dark:border-slate-700">
+                                  NIP {u.nip}
+                                </span>
+                              )}
                               {isSelf && (
                                 <span className="px-1.5 py-0.2 rounded text-[9px] font-mono bg-blue-100 text-blue-800 dark:bg-blue-900/60 dark:text-blue-300">
                                   Anda
                                 </span>
                               )}
                             </div>
-                            <div className="text-[11px] text-slate-500 dark:text-slate-400 font-mono">
-                              {u.email}
+                            <div className="text-[11px] text-sky-700 dark:text-sky-400 font-mono font-semibold mt-0.5">
+                              {u.username ? `@${u.username}` : '-'} <span className="text-slate-400 font-normal">• {u.email}</span>
                             </div>
                           </td>
 
@@ -500,11 +628,16 @@ export const SecurityAdminModal: React.FC<SecurityAdminModalProps> = ({
                             </span>
                           </td>
 
-                          <td className="py-2.5 px-3 font-mono">
-                            {u.assignedAirports.includes('*') ? (
-                              <span className="text-emerald-600 font-bold">Semua Bandara (*)</span>
-                            ) : (
-                              <span className="text-slate-700 dark:text-slate-300 font-semibold">{u.assignedAirports.join(', ')}</span>
+                          <td className="py-2.5 px-3">
+                            <div className="font-mono text-[11px]">
+                              {u.assignedAirports.includes('*') ? (
+                                <span className="text-emerald-600 font-bold">Semua Bandara (*)</span>
+                              ) : (
+                                <span className="text-slate-700 dark:text-slate-300 font-semibold">{u.assignedAirports.join(', ')}</span>
+                              )}
+                            </div>
+                            {u.pleton && (
+                              <div className="text-[10px] text-slate-500 dark:text-slate-400">{u.pleton}</div>
                             )}
                           </td>
 
@@ -539,7 +672,34 @@ export const SecurityAdminModal: React.FC<SecurityAdminModalProps> = ({
                           </td>
 
                           <td className="py-2.5 px-3 text-right">
-                            <div className="flex items-center justify-end gap-1.5">
+                            <div className="flex items-center justify-end gap-1.5 flex-wrap">
+                              {hasPermission('Users.Manage') && (!isSuper || currentUser?.role === 'SuperAdmin') && (
+                                <button
+                                  onClick={() => {
+                                    setResetTargetUser(u);
+                                    setResetNewPassword('');
+                                    setResetError(null);
+                                  }}
+                                  className="px-2 py-1 rounded bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-[10px] font-bold border border-slate-200 dark:border-slate-700 cursor-pointer"
+                                  title="Atur ulang kata sandi pengguna"
+                                >
+                                  Reset Sandi
+                                </button>
+                              )}
+
+                              {hasPermission('Users.Manage') && !isSelf && (!isSuper || currentUser?.role === 'SuperAdmin') && (
+                                <button
+                                  onClick={() => handleToggleUserStatus(u)}
+                                  className={`px-2 py-1 rounded text-[10px] font-bold border cursor-pointer ${
+                                    u.isActive
+                                      ? 'bg-amber-50 hover:bg-amber-100 text-amber-800 border-amber-200'
+                                      : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border-emerald-200'
+                                  }`}
+                                >
+                                  {u.isActive ? 'Nonaktifkan' : 'Aktifkan'}
+                                </button>
+                              )}
+
                               {/* If user is not SuperAdmin and current user is SuperAdmin, allow requesting promotion */}
                               {currentUser?.role === 'SuperAdmin' && !isSuper && !isSelf && (
                                 <button
@@ -859,6 +1019,23 @@ export const SecurityAdminModal: React.FC<SecurityAdminModalProps> = ({
               </div>
             </div>
           )}
+
+          {/* TAB 5: KONFIGURASI ZONA WOR */}
+          {activeTab === 'zones' && (
+            <ZoneConfigAdminPanel
+              zoneConfig={zoneConfig}
+              updatedByName={currentUser?.fullName || currentUser?.email || 'Administrator WHU'}
+              onSaved={(saved) => setZoneConfig(saved)}
+            />
+          )}
+
+          {/* TAB 6: DATA & KONFIGURASI KKOP */}
+          {activeTab === 'kkop' && (
+            <KkopAdminPanel
+              canManage={hasPermission('Users.Manage')}
+              updatedByName={currentUser?.fullName || currentUser?.email || 'Administrator WHU'}
+            />
+          )}
         </div>
 
         {/* Modal Footer */}
@@ -891,6 +1068,29 @@ export const SecurityAdminModal: React.FC<SecurityAdminModalProps> = ({
             )}
 
             <form onSubmit={handleCreateUserSubmit} className="space-y-3">
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block font-semibold mb-1">Username</label>
+                  <input
+                    type="text"
+                    value={createUsername}
+                    onChange={e => setCreateUsername(e.target.value)}
+                    placeholder="e.g. 20249999 (NIK)"
+                    className="w-full px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold mb-1">NIP / NIK</label>
+                  <input
+                    type="text"
+                    value={createNip}
+                    onChange={e => setCreateNip(e.target.value)}
+                    placeholder="e.g. 20249999"
+                    className="w-full px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
+                  />
+                </div>
+              </div>
+
               <div>
                 <label className="block font-semibold mb-1">Email Dinas</label>
                 <input
@@ -903,16 +1103,28 @@ export const SecurityAdminModal: React.FC<SecurityAdminModalProps> = ({
                 />
               </div>
 
-              <div>
-                <label className="block font-semibold mb-1">Nama Lengkap</label>
-                <input
-                  type="text"
-                  required
-                  value={createFullName}
-                  onChange={e => setCreateFullName(e.target.value)}
-                  placeholder="e.g. Nurjaya (Pleton Alpha)"
-                  className="w-full px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
-                />
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block font-semibold mb-1">Nama Lengkap</label>
+                  <input
+                    type="text"
+                    required
+                    value={createFullName}
+                    onChange={e => setCreateFullName(e.target.value)}
+                    placeholder="e.g. NURJAYA"
+                    className="w-full px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold mb-1">Pleton / Unit</label>
+                  <input
+                    type="text"
+                    value={createPleton}
+                    onChange={e => setCreatePleton(e.target.value)}
+                    placeholder="e.g. Pleton Alpha"
+                    className="w-full px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
+                  />
+                </div>
               </div>
 
               <div>
@@ -945,13 +1157,13 @@ export const SecurityAdminModal: React.FC<SecurityAdminModalProps> = ({
               </div>
 
               <div>
-                <label className="block font-semibold mb-1">Kata Sandi Awal (Min. 12 Karakter)</label>
+                <label className="block font-semibold mb-1">Kata Sandi Awal (NIK atau Min. 12 Karakter)</label>
                 <input
                   type="password"
                   required
                   value={createPassword}
                   onChange={e => setCreatePassword(e.target.value)}
-                  placeholder="Min. 12 karakter, huruf besar, kecil, angka, simbol"
+                  placeholder="Isi NIK (sama dgn NIP) atau min. 12 karakter kompleks"
                   className="w-full px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
                 />
               </div>
@@ -970,6 +1182,59 @@ export const SecurityAdminModal: React.FC<SecurityAdminModalProps> = ({
                   className="px-4 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-bold"
                 >
                   {createLoading ? 'Menyimpan...' : 'Buat Pengguna'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* SUB-MODAL: Admin Reset Password */}
+      {resetTargetUser && (
+        <div className="fixed inset-0 z-70 bg-black/60 flex items-center justify-center p-3">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-md w-full p-5 border border-slate-200 dark:border-slate-800 shadow-2xl space-y-3.5 text-xs">
+            <div className="flex items-center justify-between border-b pb-2">
+              <h4 className="font-bold text-sm text-slate-900 dark:text-white">Reset Kata Sandi Personel</h4>
+              <button onClick={() => setResetTargetUser(null)} className="text-slate-400 hover:text-slate-600">✕</button>
+            </div>
+
+            <div className="p-2.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-[11px]">
+              <strong>{resetTargetUser.fullName}</strong> ({resetTargetUser.username || resetTargetUser.email})
+            </div>
+
+            {resetError && (
+              <div className="p-2 rounded bg-rose-50 border border-rose-200 text-rose-700 text-[11px]">
+                {resetError}
+              </div>
+            )}
+
+            <form onSubmit={handleResetPasswordSubmit} className="space-y-3">
+              <div>
+                <label className="block font-semibold mb-1">Kata Sandi Baru (NIK atau Min. 12 Karakter)</label>
+                <input
+                  type="text"
+                  required
+                  value={resetNewPassword}
+                  onChange={e => setResetNewPassword(e.target.value)}
+                  placeholder="Isi NIK personel atau min. 12 karakter kompleks"
+                  className="w-full px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono"
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-2 border-t">
+                <button
+                  type="button"
+                  onClick={() => setResetTargetUser(null)}
+                  className="px-3 py-1.5 rounded-lg border text-slate-600 hover:bg-slate-100 cursor-pointer"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={resetLoading}
+                  className="px-4 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-bold cursor-pointer"
+                >
+                  {resetLoading ? 'Menyimpan...' : 'Simpan Kata Sandi'}
                 </button>
               </div>
             </form>

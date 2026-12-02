@@ -10,7 +10,7 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
-    "test": "tsx tests/weatherCalculations.test.ts && tsx tests/authSecurity.test.ts && tsx tests/whmpRiskModel.test.ts"
+    "test": "tsx tests/weatherCalculations.test.ts && tsx tests/authSecurity.test.ts && tsx tests/whmpRiskModel.test.ts && tsx tests/patrolZoneCalculator.test.ts && tsx tests/kkopGeoUtils.test.ts && tsx tests/wbwhiWeatherPhase2.test.ts && tsx tests/wbwhiWeatherPhase3.test.ts && tsx tests/wbwhiWildlifePhase4.test.ts && tsx tests/wbwhiCorrelationPhase5.test.ts && tsx tests/weatherServiceResilience.test.ts"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",

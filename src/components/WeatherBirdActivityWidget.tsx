@@ -47,17 +47,70 @@ import birdRulesConfig from '../../config/birdActivityRules.json';
 interface WeatherBirdActivityWidgetProps {
   airportId?: string;
   onRefresh?: () => void;
+  onOpenWeatherIntelligence?: () => void;
   className?: string;
+}
+
+interface ClientWeatherCacheEntry {
+  data: AirportWeatherResponse;
+  cachedAtMs: number;
+}
+
+const CLIENT_CACHE_TTL_MS = 5 * 60 * 1000;
+const CLIENT_MIN_FORCE_INTERVAL_MS = 15 * 1000;
+const DEFAULT_CLIENT_429_COOLDOWN_MS = 60 * 1000;
+
+const clientWeatherCache = new Map<string, ClientWeatherCacheEntry>();
+const inflightClientFetches = new Map<string, Promise<AirportWeatherResponse>>();
+const clientRateLimitUntil = new Map<string, number>();
+
+function getWeatherStorageKey(airportId: string): string {
+  return `whms_cached_weather_${airportId.toUpperCase().trim() || 'WIII'}`;
+}
+
+function readCachedWeather(airportId: string): ClientWeatherCacheEntry | null {
+  const key = airportId.toUpperCase().trim() || 'WIII';
+  const mem = clientWeatherCache.get(key);
+  if (mem) return mem;
+
+  try {
+    const raw = localStorage.getItem(getWeatherStorageKey(key));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as ClientWeatherCacheEntry;
+    if (parsed && parsed.data && typeof parsed.cachedAtMs === 'number') {
+      clientWeatherCache.set(key, parsed);
+      return parsed;
+    }
+  } catch {
+    // Ignore storage access errors
+  }
+  return null;
+}
+
+function writeCachedWeather(airportId: string, data: AirportWeatherResponse): void {
+  const key = airportId.toUpperCase().trim() || 'WIII';
+  const entry: ClientWeatherCacheEntry = { data, cachedAtMs: Date.now() };
+  clientWeatherCache.set(key, entry);
+  try {
+    localStorage.setItem(getWeatherStorageKey(key), JSON.stringify(entry));
+  } catch {
+    // Ignore quota errors
+  }
 }
 
 export const WeatherBirdActivityWidget: React.FC<WeatherBirdActivityWidgetProps> = ({
   airportId = 'WIII',
+  onOpenWeatherIntelligence,
   className = ''
 }) => {
-  const [weather, setWeather] = useState<AirportWeatherResponse | null>(null);
-  const [loading, setLoading] = useState<boolean>(true);
+  const normAirportId = airportId.toUpperCase().trim() || 'WIII';
+  const initialCached = readCachedWeather(normAirportId);
+
+  const [weather, setWeather] = useState<AirportWeatherResponse | null>(() => initialCached?.data ?? null);
+  const [loading, setLoading] = useState<boolean>(() => !initialCached?.data);
   const [refreshing, setRefreshing] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
 
   // Unit system setting: 'aviation' (default) | 'metric' | 'imperial'
   const [unitSystem, setUnitSystem] = useState<UnitSystem>(() => {
@@ -89,21 +142,90 @@ export const WeatherBirdActivityWidget: React.FC<WeatherBirdActivityWidgetProps>
   };
 
   const fetchWeatherData = async (force: boolean = false) => {
+    const cached = readCachedWeather(normAirportId);
+    const now = Date.now();
+
+    if (cached) {
+      const ageMs = now - cached.cachedAtMs;
+      if ((!force && ageMs < CLIENT_CACHE_TTL_MS) || (force && ageMs < CLIENT_MIN_FORCE_INTERVAL_MS)) {
+        setWeather(cached.data);
+        setLoading(false);
+        setRefreshing(false);
+        setError(null);
+        return;
+      }
+    }
+
+    const cooldownUntil = clientRateLimitUntil.get(normAirportId) || 0;
+    if (now < cooldownUntil) {
+      const waitSec = Math.max(1, Math.ceil((cooldownUntil - now) / 1000));
+      const msg = `Server sedang membatasi frekuensi permintaan (HTTP 429). Coba lagi dalam ${waitSec} detik.`;
+      if (cached?.data) {
+        setWeather(cached.data);
+        setNotice(`${msg} Data cuaca tersimpan tetap ditampilkan.`);
+        setError(null);
+      } else {
+        setError(msg);
+      }
+      setLoading(false);
+      setRefreshing(false);
+      return;
+    }
+
     try {
       if (force) setRefreshing(true);
-      else if (!weather) setLoading(true);
+      else if (!weather && !cached?.data) setLoading(true);
       setError(null);
 
-      const url = `/api/weather/${encodeURIComponent(airportId)}${force ? '?refresh=true' : ''}`;
-      const res = await fetch(url);
-      if (!res.ok) {
-        throw new Error(`Gagal memuat cuaca (HTTP ${res.status})`);
+      let requestPromise = inflightClientFetches.get(normAirportId);
+      if (!requestPromise) {
+        const url = `/api/weather/${encodeURIComponent(normAirportId)}${force ? '?refresh=true' : ''}`;
+        requestPromise = (async () => {
+          const res = await fetch(url);
+          if (res.status === 429) {
+            const retryHeader = res.headers.get('retry-after');
+            const retrySec = retryHeader && /^\d+$/.test(retryHeader.trim())
+              ? Math.min(300, Math.max(30, parseInt(retryHeader.trim(), 10)))
+              : DEFAULT_CLIENT_429_COOLDOWN_MS / 1000;
+            clientRateLimitUntil.set(normAirportId, Date.now() + retrySec * 1000);
+            const err: any = new Error(
+              `Batas laju permintaan cuaca tercapai (HTTP 429). Pembaruan akan dicoba ulang setelah ${retrySec} detik.`
+            );
+            err.isRateLimited = true;
+            throw err;
+          }
+          if (!res.ok) {
+            throw new Error(`Gagal memuat cuaca (HTTP ${res.status})`);
+          }
+          return (await res.json()) as AirportWeatherResponse;
+        })();
+
+        inflightClientFetches.set(normAirportId, requestPromise);
+        requestPromise.finally(() => {
+          inflightClientFetches.delete(normAirportId);
+        });
       }
-      const data: AirportWeatherResponse = await res.json();
+
+      const data = await requestPromise;
+      writeCachedWeather(normAirportId, data);
       setWeather(data);
+      setNotice(null);
+      setError(null);
     } catch (err: any) {
-      console.error('Weather fetch error:', err);
-      setError(err?.message || 'Gagal memuat data cuaca');
+      const fallback = readCachedWeather(normAirportId);
+      const errMsg = err?.message || 'Gagal memuat data cuaca';
+      if (fallback?.data) {
+        setWeather(fallback.data);
+        setNotice(`${errMsg} Data cuaca tersimpan tetap ditampilkan.`);
+        setError(null);
+      } else {
+        setError(errMsg);
+      }
+      if (err?.isRateLimited) {
+        console.warn('Weather fetch rate-limited (handled with fallback):', errMsg);
+      } else {
+        console.warn('Weather fetch error:', errMsg);
+      }
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -117,7 +239,7 @@ export const WeatherBirdActivityWidget: React.FC<WeatherBirdActivityWidgetProps>
       fetchWeatherData(false);
     }, 5 * 60 * 1000);
     return () => clearInterval(interval);
-  }, [airportId]);
+  }, [normAirportId]);
 
   // Weather Icon Component
   const renderWeatherIcon = (code: number, classNameStr: string = 'w-10 h-10') => {
@@ -334,6 +456,18 @@ export const WeatherBirdActivityWidget: React.FC<WeatherBirdActivityWidgetProps>
             >
               <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin text-blue-600' : ''}`} />
             </button>
+
+            {onOpenWeatherIntelligence && (
+              <button
+                type="button"
+                onClick={onOpenWeatherIntelligence}
+                className="px-2.5 py-1.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-[11px] font-semibold inline-flex items-center gap-1 transition cursor-pointer whitespace-nowrap shrink-0"
+                title="Buka modul lengkap Weather Intelligence (METAR/TAF, Wind Rose, Forecast, History)"
+              >
+                <span>Weather Intelligence</span>
+                <ArrowUpRight className="w-3.5 h-3.5" />
+              </button>
+            )}
           </div>
         </div>
 
@@ -352,6 +486,14 @@ export const WeatherBirdActivityWidget: React.FC<WeatherBirdActivityWidgetProps>
             </span>
           </div>
         </div>
+
+        {/* Non-blocking Rate-Limit / Fallback Cache Notice */}
+        {notice && (
+          <div className="mt-3 p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/40 text-amber-800 dark:text-amber-200 text-xs flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+            <div className="flex-1">{notice}</div>
+          </div>
+        )}
 
         {/* Visible Stale Warning Banner if > 30 min old */}
         {meta?.isStale && (

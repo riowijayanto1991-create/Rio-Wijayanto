@@ -76,9 +76,9 @@ export default defineConfig(() => {
         includeAssets: ['favicon.ico', 'apple-touch-icon.png', 'icon.svg', 'soekarno-hatta-logo.svg'],
         manifest: {
           id: '/',
-          name: 'Sistem Pelaporan Wildlife Hazard - PT Angkasa Pura Indonesia',
+          name: 'WHU Operational System – PT Angkasa Pura Indonesia',
           short_name: 'WHU CGK',
-          description: 'Sistem Informasi Pelaporan & Inspeksi Unit Wildlife Hazard PT Angkasa Pura Indonesia Bandara Internasional Soekarno-Hatta',
+          description: 'WHU Operational System • Wildlife Hazard Management • PT Angkasa Pura Indonesia • Soekarno-Hatta International Airport (CGK Airside)',
           theme_color: '#0f172a',
           background_color: '#0f172a',
           display: 'standalone',
@@ -111,9 +111,29 @@ export default defineConfig(() => {
           skipWaiting: true,
           clientsClaim: true,
           cleanupOutdatedCaches: true,
+          navigateFallback: null,
           maximumFileSizeToCacheInBytes: 10 * 1024 * 1024, // Allow caching up to 10MB for offline PDF and Excel capabilities
-          globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
+          globPatterns: ['**/*.{js,css,ico,png,svg,woff,woff2}'],
           runtimeCaching: [
+            {
+              urlPattern: ({ request }) => request.mode === 'navigate',
+              handler: 'NetworkFirst',
+              options: {
+                cacheName: 'html-navigation-cache',
+                networkTimeoutSeconds: 3,
+                expiration: {
+                  maxEntries: 10,
+                  maxAgeSeconds: 60 * 60,
+                },
+                cacheableResponse: {
+                  statuses: [200],
+                },
+              },
+            },
+            {
+              urlPattern: /\/api\/.*/i,
+              handler: 'NetworkOnly',
+            },
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
               handler: 'CacheFirst',

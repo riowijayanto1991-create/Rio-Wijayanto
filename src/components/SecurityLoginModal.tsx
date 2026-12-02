@@ -54,7 +54,7 @@ export const SecurityLoginModal: React.FC<SecurityLoginModalProps> = ({
         onClose();
       }
     } catch (err: any) {
-      setError(err.message || 'Gagal masuk. Periksa kembali email dan kata sandi Anda.');
+      setError(err.message || 'Gagal masuk. Periksa kembali username/NIK dan kata sandi Anda.');
     } finally {
       setLoading(false);
     }
@@ -134,15 +134,15 @@ export const SecurityLoginModal: React.FC<SecurityLoginModalProps> = ({
               <form onSubmit={handleCredentialsSubmit} className="space-y-4">
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                    Email Pengguna:
+                    Username, NIP, atau Email Pengguna:
                   </label>
                   <div className="relative">
                     <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
                     <input
-                      type="email"
+                      type="text"
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
-                      placeholder="nama@cgk-airport.co.id"
+                      placeholder="cth: 20243777 / adminwhu"
                       required
                       autoFocus
                       className="w-full pl-9 pr-3 py-2 border border-slate-300 dark:border-slate-700 rounded-xl bg-white dark:bg-slate-800 text-sm text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-sky-500"

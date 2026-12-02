@@ -45,8 +45,12 @@ export type Permission =
 
 export interface UserAccount {
   id: string;
+  username?: string;
   email: string;
   fullName: string;
+  nip?: string;
+  jabatan?: string;
+  pleton?: string;
   role: UserRole;
   assignedAirports: string[]; // e.g. ["WIII"] or ["*"] for SuperAdmin
   isActive: boolean;
@@ -123,8 +127,12 @@ export interface ChainVerificationResult {
 export interface AuthSuccessPayload {
   user: {
     id: string;
+    username?: string;
     email: string;
     fullName: string;
+    nip?: string;
+    jabatan?: string;
+    pleton?: string;
     role: UserRole;
     assignedAirports: string[];
     permissions: Permission[];

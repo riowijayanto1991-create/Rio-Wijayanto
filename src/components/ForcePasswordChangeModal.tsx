@@ -64,9 +64,10 @@ export const ForcePasswordChangeModal: React.FC<ForcePasswordChangeModalProps> =
         })
       });
 
-      const data = await res.json();
+      const rawText = await res.text();
+      const data = rawText ? JSON.parse(rawText) : {};
       if (!res.ok) {
-        throw new Error(data.message || 'Gagal memperbarui kata sandi.');
+        throw new Error(data.error || data.message || 'Gagal memperbarui kata sandi.');
       }
 
       await refreshUser();

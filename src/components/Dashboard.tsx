@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { 
   ShieldAlert, 
   FileText, 
@@ -23,7 +23,6 @@ import {
   Upload, 
   Info, 
   FileCode, 
-  BarChart3, 
   Compass,
   ChevronDown,
   ChevronUp,
@@ -31,6 +30,7 @@ import {
   ArrowUpRight,
   Users,
   Edit3,
+  BarChart3,
   Shield,
   RefreshCw,
   X,
@@ -58,6 +58,20 @@ import { WeatherBirdActivityWidget } from './WeatherBirdActivityWidget';
 import { exportPatrolPDF, exportOccurrencePDF, exportStrikePDF, exportVehiclePDF } from '../utils/pdfExport';
 import { exportSinglePatrolToExcel } from '../utils/excelExport';
 import { extractGridCode } from '../utils/gridMapUtils';
+import {
+  getCachedKkopConfig,
+  getCachedKkopSurfaces,
+  subscribeToKkopLayer
+} from '../services/kkopService';
+import { matchReportWithKkop } from '../utils/kkopGeoUtils';
+import {
+  KKOP_DISCLAIMER_TEXT,
+  KkopConfigDocument,
+  KkopRunwayCode,
+  KkopSurface,
+  ReportKkopMatch
+} from '../types/kkop';
+import { cloneDefaultKkopConfig } from '../config/defaultKkopConfig';
 
 interface DashboardProps {
   patrols: PatrolReport[];
@@ -75,6 +89,8 @@ interface DashboardProps {
   onNavigateToHistory?: () => void;
   onOpenDutyRoster?: () => void;
   onOpenUploadRoster?: () => void;
+  onOpenKkopAdmin?: () => void;
+  onOpenWeatherIntelligence?: () => void;
   onCreateReportWithLocation?: (type: 'occurrence' | 'strike', locationData: {
     latitude: number;
     longitude: number;
@@ -101,6 +117,8 @@ export const Dashboard: React.FC<DashboardProps> = ({
   onNavigateToHistory,
   onOpenDutyRoster,
   onOpenUploadRoster,
+  onOpenKkopAdmin,
+  onOpenWeatherIntelligence,
   onCreateReportWithLocation
 }) => {
   const activeDuty = getActiveDutyInfo();
@@ -119,6 +137,12 @@ export const Dashboard: React.FC<DashboardProps> = ({
   const [personnelFeedback, setPersonnelFeedback] = useState<string | null>(null);
   const [is4PletonExpanded, setIs4PletonExpanded] = useState<boolean>(false);
 
+  // KKOP lazy/cached state for filtering and recap
+  const [kkopSurfaces, setKkopSurfaces] = useState<KkopSurface[]>(() => getCachedKkopSurfaces().surfaces);
+  const [kkopConfig, setKkopConfig] = useState<KkopConfigDocument>(() => getCachedKkopConfig() || cloneDefaultKkopConfig());
+  const [kkopIsStale, setKkopIsStale] = useState<boolean>(false);
+  const [selectedKkopFilter, setSelectedKkopFilter] = useState<string>('ALL');
+
   useEffect(() => {
     const unsub = subscribeToActiveRosterPersonnel((personnel) => {
       if (personnel && personnel.ALPHA && personnel.BRAVO && personnel.CHARLIE && personnel.DELTA) {
@@ -126,7 +150,15 @@ export const Dashboard: React.FC<DashboardProps> = ({
         setActivePersonnel(personnel);
       }
     });
-    return () => unsub();
+    const unsubKkop = subscribeToKkopLayer((snap) => {
+      setKkopSurfaces(snap.surfaces);
+      setKkopConfig(snap.config);
+      setKkopIsStale(snap.isStaleOrOffline);
+    });
+    return () => {
+      unsub();
+      unsubKkop();
+    };
   }, []);
 
   // Month name helper
@@ -183,11 +215,103 @@ export const Dashboard: React.FC<DashboardProps> = ({
     return true; // if date couldn't be parsed, keep in list
   };
 
-  // Filtered operational datasets based on current running month
-  const activePatrols = patrols.filter(p => isReportInSelectedMonth(p.hariTanggal, p.createdAt));
-  const activeOccurrences = occurrences.filter(o => isReportInSelectedMonth(o.hariTanggal, o.createdAt));
-  const activeStrikes = strikes.filter(s => isReportInSelectedMonth(s.hariTanggal, s.createdAt));
+  // Resolve KKOP coverage for a report (stored snapshot or live evaluation from coordinates)
+  const resolveReportKkop = (report: {
+    coordinates?: { latitude?: number; longitude?: number };
+    kkopInfo?: ReportKkopMatch;
+  }): ReportKkopMatch | undefined => {
+    if (report.coordinates && kkopSurfaces.length > 0) {
+      return matchReportWithKkop(
+        report.coordinates,
+        kkopSurfaces,
+        kkopConfig.activeVersion || 0
+      );
+    }
+    return report.kkopInfo;
+  };
+
+  const matchesKkopFilter = (report: {
+    coordinates?: { latitude?: number; longitude?: number };
+    kkopInfo?: ReportKkopMatch;
+  }) => {
+    if (selectedKkopFilter === 'ALL') return true;
+    const match = resolveReportKkop(report);
+    if (selectedKkopFilter === 'INSIDE_KKOP') {
+      return !!match && match.matchedSurfaceNames.length > 0;
+    }
+    if (selectedKkopFilter === 'OUTSIDE_KKOP') {
+      return !match || match.matchedSurfaceNames.length === 0;
+    }
+    return !!match && match.matchedSurfaceNames.includes(selectedKkopFilter);
+  };
+
+  // Filtered operational datasets based on current running month & KKOP filter
+  const periodPatrols = patrols.filter(p => isReportInSelectedMonth(p.hariTanggal, p.createdAt));
+  const periodOccurrences = occurrences.filter(o => isReportInSelectedMonth(o.hariTanggal, o.createdAt));
+  const periodStrikes = strikes.filter(s => isReportInSelectedMonth(s.hariTanggal, s.createdAt));
+
+  const activePatrols = periodPatrols.filter(matchesKkopFilter);
+  const activeOccurrences = periodOccurrences.filter(matchesKkopFilter);
+  const activeStrikes = periodStrikes.filter(matchesKkopFilter);
   const activeVehicles = vehicles.filter(v => isReportInSelectedMonth(v.hariTanggal, v.createdAt));
+
+  // Rekap Laporan per Kawasan KKOP & per Runway (menggunakan periode terpilih)
+  const kkopRecap = useMemo(() => {
+    const surfaceCounts: Record<string, { wor: number; whr: number; wsr: number }> = {};
+    kkopConfig.surfaceTypes.forEach((st) => {
+      surfaceCounts[st.nama] = { wor: 0, whr: 0, wsr: 0 };
+    });
+
+    const runwayCounts: Record<KkopRunwayCode, { wor: number; whr: number; wsr: number }> = {
+      '07R/25L': { wor: 0, whr: 0, wsr: 0 },
+      '07L/25R': { wor: 0, whr: 0, wsr: 0 },
+      '06/24': { wor: 0, whr: 0, wsr: 0 },
+      UMUM: { wor: 0, whr: 0, wsr: 0 }
+    };
+
+    let insideCount = 0;
+    let coordTaggedCount = 0;
+
+    const visit = (
+      report: { coordinates?: { latitude?: number; longitude?: number }; kkopInfo?: ReportKkopMatch },
+      kind: 'wor' | 'whr' | 'wsr'
+    ) => {
+      if (report.coordinates?.latitude && report.coordinates?.longitude) {
+        coordTaggedCount++;
+      }
+      const match = resolveReportKkop(report);
+      if (!match || match.matchedSurfaceNames.length === 0) return;
+      insideCount++;
+      match.matchedSurfaceNames.forEach((name) => {
+        if (!surfaceCounts[name]) surfaceCounts[name] = { wor: 0, whr: 0, wsr: 0 };
+        surfaceCounts[name][kind]++;
+      });
+      match.matchedRunways.forEach((rwy) => {
+        if (runwayCounts[rwy]) {
+          runwayCounts[rwy][kind]++;
+        }
+      });
+    };
+
+    periodPatrols.forEach((p) => visit(p, 'wor'));
+    periodOccurrences.forEach((o) => visit(o, 'whr'));
+    periodStrikes.forEach((s) => visit(s, 'wsr'));
+
+    return {
+      insideCount,
+      coordTaggedCount,
+      surfaceRows: Object.entries(surfaceCounts).map(([nama, counts]) => ({
+        nama,
+        ...counts,
+        total: counts.wor + counts.whr + counts.wsr
+      })),
+      runwayRows: (['07R/25L', '07L/25R', '06/24', 'UMUM'] as KkopRunwayCode[]).map((rwy) => ({
+        runway: rwy,
+        ...runwayCounts[rwy],
+        total: runwayCounts[rwy].wor + runwayCounts[rwy].whr + runwayCounts[rwy].wsr
+      }))
+    };
+  }, [periodPatrols, periodOccurrences, periodStrikes, kkopSurfaces, kkopConfig]);
 
   // Count pending drafts across all reports
   const pendingDraftPatrols = patrols.filter(p => p.isDraft);
@@ -233,7 +357,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
     return (
       <div className="space-y-6">
         {/* Top Switcher Navigation to return or toggle */}
-        <div className="flex items-center justify-between bg-white p-2.5 rounded-2xl border border-slate-200 shadow-xs flex-wrap gap-2">
+        <div className="no-print flex items-center justify-between bg-white p-2.5 rounded-2xl border border-slate-200 shadow-xs flex-wrap gap-2">
           <div className="flex items-center space-x-1.5 p-1 bg-slate-100 rounded-xl text-xs font-bold w-full sm:w-auto">
             <button
               type="button"
@@ -245,12 +369,12 @@ export const Dashboard: React.FC<DashboardProps> = ({
             </button>
             <button
               type="button"
-              className="flex-1 sm:flex-initial px-3.5 py-2 rounded-lg bg-gradient-to-r from-rose-700 to-indigo-700 text-white shadow-xs font-bold transition flex items-center justify-center gap-2"
+              className="flex-1 sm:flex-initial px-3.5 py-2 rounded-lg bg-gradient-to-r from-sky-700 to-indigo-700 text-white shadow-xs font-bold transition flex items-center justify-center gap-2"
             >
-              <BarChart3 className="w-4 h-4 text-emerald-300" />
-              <span>Grafik Batang Strike &amp; Populasi Burung (Tahun 2026)</span>
-              <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-emerald-400/20 text-emerald-300 border border-emerald-400/30 font-mono hidden md:inline">
-                Tahun 2026
+              <BarChart3 className="w-4 h-4 text-amber-300" />
+              <span>Grafik Batang &amp; Input Manual (Tahun 2026)</span>
+              <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-amber-400/20 text-amber-200 border border-amber-400/30 font-mono hidden md:inline">
+                Live Sync
               </span>
             </button>
           </div>
@@ -264,7 +388,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
           </button>
         </div>
 
-        {/* The Dedicated Multi-Year Bar Chart Dashboard */}
+        {/* Dedicated Manual Input & Recap Workspace */}
         <WildlifeStrikePopulationDashboard
           patrols={patrols}
           occurrences={occurrences}
@@ -406,6 +530,23 @@ export const Dashboard: React.FC<DashboardProps> = ({
           >
             {isAllTimeFilter ? 'Semua Data' : 'Semua'}
           </button>
+
+          {/* Filter Kawasan KKOP */}
+          <select
+            aria-label="Filter laporan berdasarkan kawasan KKOP"
+            value={selectedKkopFilter}
+            onChange={(e) => setSelectedKkopFilter(e.target.value)}
+            className="px-2.5 py-1 rounded-lg border border-indigo-200 dark:border-indigo-800 bg-indigo-50 dark:bg-indigo-950/40 text-indigo-900 dark:text-indigo-200 text-base font-semibold cursor-pointer"
+          >
+            <option value="ALL">KKOP: Semua Laporan</option>
+            <option value="INSIDE_KKOP">Di Dalam Kawasan KKOP ({kkopRecap.insideCount})</option>
+            <option value="OUTSIDE_KKOP">Di Luar / Tanpa Koordinat KKOP</option>
+            {kkopConfig.surfaceTypes.map((st) => (
+              <option key={st.id} value={st.nama}>
+                Kawasan: {st.nama}
+              </option>
+            ))}
+          </select>
         </div>
 
         {/* Ringkasan 1 Baris */}
@@ -892,7 +1033,10 @@ export const Dashboard: React.FC<DashboardProps> = ({
       )}
 
       {/* Current Weather & Bird Activity Conditions Widget (Soekarno-Hatta WIII) */}
-      <WeatherBirdActivityWidget airportId="WIII" />
+      <WeatherBirdActivityWidget
+        airportId="WIII"
+        onOpenWeatherIntelligence={onOpenWeatherIntelligence}
+      />
 
       {/* Tri-Widget Operational Deck: Roster + Gemini AI + Arsip Bulanan (Ringkas & Efektif) */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -1123,6 +1267,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
               onPreviewReport={(type, id) => onPreviewReport(type, id)}
               onCreateReportWithLocation={onCreateReportWithLocation}
               onOpenBroadcast={onOpenBroadcast}
+              onOpenKkopAdmin={onOpenKkopAdmin}
             />
           ) : (
             <AirsideRunwayMap
@@ -1136,6 +1281,106 @@ export const Dashboard: React.FC<DashboardProps> = ({
             />
           )}
         </div>
+      </div>
+
+      {/* Rekap Laporan per Kawasan KKOP & per Runway (Mobile-first >= 16px) */}
+      <div className="bg-white dark:bg-slate-800 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm p-4 sm:p-5 space-y-4 text-base">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-700 pb-3">
+          <div>
+            <h3 className="font-bold text-slate-900 dark:text-white text-base flex items-center gap-2">
+              <Layers className="w-5 h-5 text-indigo-600 shrink-0" />
+              <span>Rekap Laporan per Kawasan KKOP &amp; Runway (v{kkopConfig.activeVersion || 0})</span>
+            </h3>
+            <p className="text-base text-slate-600 dark:text-slate-300 mt-0.5">
+              Laporan berkoordinat: <strong>{kkopRecap.coordTaggedCount}</strong> • Tercakup KKOP: <strong>{kkopRecap.insideCount}</strong>
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {kkopIsStale && (
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-100 border border-amber-300 text-amber-950 font-semibold text-base">
+                <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0" />
+                <span>data tersimpan, dapat tertinggal</span>
+              </span>
+            )}
+            {onOpenKkopAdmin && (
+              <button
+                type="button"
+                onClick={onOpenKkopAdmin}
+                className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white font-semibold text-base cursor-pointer"
+              >
+                Kelola GeoJSON KKOP
+              </button>
+            )}
+          </div>
+        </div>
+
+        {kkopSurfaces.length === 0 ? (
+          <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-950 text-base flex items-start gap-2">
+            <Info className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" />
+            <span>
+              Belum ada geometri KKOP aktif di koleksi <code className="font-mono">kkop_surfaces</code>. Administrator perlu mengunggah dokumen GeoJSON KKOP resmi terlebih dahulu agar rekap kawasan &amp; runway terisi otomatis.
+            </span>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            {/* Rekap per Jenis Kawasan */}
+            <div className="border border-slate-200 dark:border-slate-700 rounded-xl overflow-hidden">
+              <div className="px-3.5 py-2 bg-slate-50 dark:bg-slate-900 font-bold text-slate-800 dark:text-slate-100 border-b border-slate-200 dark:border-slate-700 text-base">
+                Rekap per Kawasan KKOP
+              </div>
+              <div className="divide-y divide-slate-100 dark:divide-slate-700">
+                {kkopRecap.surfaceRows.map((row) => (
+                  <button
+                    key={row.nama}
+                    type="button"
+                    onClick={() =>
+                      setSelectedKkopFilter((prev) => (prev === row.nama ? 'ALL' : row.nama))
+                    }
+                    className={`w-full text-left px-3.5 py-2.5 flex items-center justify-between gap-2 transition cursor-pointer ${
+                      selectedKkopFilter === row.nama
+                        ? 'bg-indigo-50 dark:bg-indigo-950/50'
+                        : 'hover:bg-slate-50 dark:hover:bg-slate-700/40'
+                    }`}
+                  >
+                    <span className="font-semibold text-slate-800 dark:text-slate-100 text-base">
+                      {row.nama}
+                    </span>
+                    <span className="font-mono font-bold text-indigo-800 dark:text-indigo-200 shrink-0 text-base">
+                      {row.total} ({row.wsr} WSR · {row.whr} WHR · {row.wor} WOR)
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Rekap per Runway */}
+            <div className="border border-slate-200 dark:border-slate-700 rounded-xl overflow-hidden">
+              <div className="px-3.5 py-2 bg-slate-50 dark:bg-slate-900 font-bold text-slate-800 dark:text-slate-100 border-b border-slate-200 dark:border-slate-700 text-base">
+                Rekap per Runway KKOP
+              </div>
+              <div className="divide-y divide-slate-100 dark:divide-slate-700">
+                {kkopRecap.runwayRows.map((row) => (
+                  <div
+                    key={row.runway}
+                    className="px-3.5 py-2.5 flex items-center justify-between gap-2"
+                  >
+                    <span className="font-semibold text-slate-800 dark:text-slate-100 text-base">
+                      {row.runway === 'UMUM' ? 'Umum Bandara (Non-Runway Spesifik)' : `Runway ${row.runway}`}
+                    </span>
+                    <span className="font-mono font-bold text-slate-900 dark:text-white shrink-0 text-base">
+                      {row.total} ({row.wsr} WSR · {row.whr} WHR · {row.wor} WOR)
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
+
+        <p className="text-base text-slate-600 dark:text-slate-300">
+          {KKOP_DISCLAIMER_TEXT}
+        </p>
       </div>
 
       {/* Wildlife Strike Monthly Trends Visualizer with Recharts */}

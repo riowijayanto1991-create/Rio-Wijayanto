@@ -34,6 +34,9 @@ import { getActiveDutyInfo } from '../utils/dutyRosterService';
 import { MapPin, Navigation } from 'lucide-react';
 import { generateSequentialReportNumber, formatReportCreationTime } from '../utils/reportNumberGenerator';
 import { WHMP_ZONES } from '../config/whmpRiskConfig';
+import { getCachedKkopConfig, getCachedKkopSurfaces } from '../services/kkopService';
+import { matchReportWithKkop } from '../utils/kkopGeoUtils';
+import { Layers } from 'lucide-react';
 
 interface StrikeFormProps {
   onSaveReport: (report: WildlifeStrikeReport) => void;
@@ -244,6 +247,14 @@ export const StrikeForm: React.FC<StrikeFormProps> = ({
     }
   }, [initialData]);
 
+  const kkopMatch = useMemo(() => {
+    if (!coordinates) return initialData?.kkopInfo;
+    const cached = getCachedKkopSurfaces();
+    if (cached.surfaces.length === 0) return initialData?.kkopInfo;
+    const cfg = getCachedKkopConfig();
+    return matchReportWithKkop(coordinates, cached.surfaces, cfg.activeVersion || 0) || initialData?.kkopInfo;
+  }, [coordinates, initialData?.kkopInfo]);
+
   const currentReport: WildlifeStrikeReport = {
     id: initialData?.id || `strike-${Date.now()}`,
     reportNumber,
@@ -261,6 +272,7 @@ export const StrikeForm: React.FC<StrikeFormProps> = ({
     whmpZoneIsCritical: WHMP_ZONES.find(z => z.id === whmpZoneId)?.isCritical ?? true,
     runwayTaxiway,
     coordinates,
+    ...(kkopMatch ? { kkopInfo: kkopMatch } : {}),
     sumberInformasi,
     sumberInformasiLainnya: sumberLainnya,
     operatorAirline,
@@ -902,6 +914,28 @@ export const StrikeForm: React.FC<StrikeFormProps> = ({
               <span>{coordinates ? 'Ubah Titik di Peta' : '📍 Tandai di Peta'}</span>
             </button>
           </div>
+
+          {coordinates && kkopMatch && (
+            <div className="sm:col-span-2 p-3.5 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-950 text-base space-y-1">
+              <div className="font-bold flex items-center gap-2">
+                <Layers className="w-4 h-4 text-indigo-700 shrink-0" />
+                <span>
+                  {kkopMatch.matchedSurfaceNames.length > 0
+                    ? `Kawasan KKOP (v${kkopMatch.kkopVersion}): ${kkopMatch.matchedSurfaceNames.join(', ')}`
+                    : `Di luar kawasan KKOP aktif (v${kkopMatch.kkopVersion})`}
+                </span>
+              </div>
+              {kkopMatch.matchedSurfaceNames.length > 0 && (
+                <div className="text-base text-indigo-900">
+                  Runway: <strong>{kkopMatch.matchedRunways.join(', ')}</strong>
+                  {kkopMatch.strictestLimitM !== null && (
+                    <> • Batas terketat: <strong className="font-mono">{kkopMatch.strictestLimitM} m {kkopMatch.strictestLimitDatum}</strong></>
+                  )}
+                </div>
+              )}
+              <div className="text-base text-amber-900">{kkopMatch.disclaimer}</div>
+            </div>
+          )}
 
           <div>
             <label className="block font-semibold text-slate-700 mb-1">Lokasi Detail</label>

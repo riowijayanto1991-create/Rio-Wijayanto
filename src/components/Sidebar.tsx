@@ -18,13 +18,27 @@ import {
   ChevronRight,
   ChevronDown,
   Compass,
-  Wrench
+  Wrench,
+  Layers,
+  CloudSun,
+  Wind,
+  History,
+  Activity,
+  BellRing
 } from 'lucide-react';
 
 export type AppTab = 
   | 'dashboard' 
   | 'wildlife-dashboard' 
   | 'whmp-risk'
+  | 'weather-current'
+  | 'weather-metar-taf'
+  | 'weather-forecast'
+  | 'weather-wind'
+  | 'weather-history'
+  | 'weather-correlation'
+  | 'weather-early-warning'
+  | 'weather-analytics'
   | 'patrol' 
   | 'occurrence' 
   | 'strike' 
@@ -46,6 +60,8 @@ interface SidebarProps {
   onOpenGeminiAnalytics?: () => void;
   onOpenMonthlyDraft?: () => void;
   onOpenSecurityAdmin?: () => void;
+  onOpenZoneConfig?: () => void;
+  onOpenKkopAdmin?: () => void;
   isDarkMode?: boolean;
   onToggleDarkMode?: () => void;
   isOpenMobile: boolean;
@@ -70,6 +86,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onOpenUploadRoster,
   onOpenGeminiAnalytics,
   onOpenSecurityAdmin,
+  onOpenZoneConfig,
+  onOpenKkopAdmin,
   isOpenMobile,
   onCloseMobile,
   isCollapsed = false,
@@ -77,6 +95,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   counts
 }) => {
   const [isAlatOpen, setIsAlatOpen] = useState<boolean>(true);
+  const [isWeatherOpen, setIsWeatherOpen] = useState<boolean>(true);
 
   const handleNavClick = (tab: AppTab) => {
     setActiveTab(tab);
@@ -101,11 +120,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
           {!collapsedMode && (
             <div className="overflow-hidden">
               <span className="text-[10px] font-bold tracking-wider text-sky-600 dark:text-sky-400 uppercase block truncate">
-                CGK AIRSIDE
+                CGK Airside
               </span>
               <h2 className="text-xs font-bold text-slate-900 dark:text-white truncate leading-tight">
-                WHU System
+                WHU Operational
               </h2>
+              <span className="text-[9px] text-slate-400 dark:text-slate-500 block truncate leading-tight">
+                PT Angkasa Pura Indonesia
+              </span>
             </div>
           )}
         </div>
@@ -164,11 +186,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
               type="button"
               onClick={() => handleNavClick('wildlife-dashboard')}
               className={navItemClass(activeTab === 'wildlife-dashboard')}
-              title="Grafik Batang Strike & Populasi 2026"
+              title="Grafik Batang & Input Manual Bulanan"
             >
               <div className="flex items-center space-x-2 min-w-0">
-                <BarChart3 className={`w-4 h-4 shrink-0 ${activeTab === 'wildlife-dashboard' ? 'text-rose-600 dark:text-rose-400' : 'text-slate-400'}`} />
-                {!collapsedMode && <span className="truncate">Grafik Batang 2026</span>}
+                <BarChart3 className={`w-4 h-4 shrink-0 ${activeTab === 'wildlife-dashboard' ? 'text-sky-600 dark:text-sky-400' : 'text-slate-400'}`} />
+                {!collapsedMode && <span className="truncate">Grafik &amp; Input Manual</span>}
               </div>
             </button>
 
@@ -189,6 +211,58 @@ export const Sidebar: React.FC<SidebarProps> = ({
               )}
             </button>
           </div>
+        </div>
+
+        {/* GROUP 1B: WEATHER INTELLIGENCE (WBWHI) */}
+        <div>
+          {!collapsedMode ? (
+            <button
+              type="button"
+              onClick={() => setIsWeatherOpen(prev => !prev)}
+              className="w-full px-2 mb-1 text-[10px] font-bold tracking-wider text-slate-400 dark:text-slate-500 uppercase flex items-center justify-between cursor-pointer hover:text-slate-600 dark:hover:text-slate-300 transition"
+              title="Klik untuk melipat / membuka Weather Intelligence"
+            >
+              <span className="flex items-center gap-1">
+                <CloudSun className="w-3 h-3 text-sky-500" />
+                <span>WEATHER INTELLIGENCE</span>
+              </span>
+              <ChevronDown className={`w-3 h-3 transition-transform duration-150 ${isWeatherOpen ? '' : '-rotate-90'}`} />
+            </button>
+          ) : (
+            <div className="my-1 border-t border-slate-100 dark:border-slate-800" />
+          )}
+
+          {(isWeatherOpen || collapsedMode) && (
+            <div className="space-y-0.5">
+              {([
+                { tab: 'weather-current', label: 'Current Weather', icon: CloudSun },
+                { tab: 'weather-metar-taf', label: 'METAR / TAF Monitoring', icon: Plane },
+                { tab: 'weather-forecast', label: 'Weather Forecast', icon: Calendar },
+                { tab: 'weather-wind', label: 'Wind Monitoring', icon: Wind },
+                { tab: 'weather-history', label: 'Weather History', icon: History },
+                { tab: 'weather-correlation', label: 'Weather & Wildlife Correlation', icon: Activity },
+                { tab: 'weather-early-warning', label: 'Wildlife Hazard Early Warning', icon: BellRing },
+                { tab: 'weather-analytics', label: 'Weather Analytics', icon: BarChart3 }
+              ] as const).map((item) => {
+                const Icon = item.icon;
+                const isActive = activeTab === item.tab;
+                return (
+                  <button
+                    key={item.tab}
+                    type="button"
+                    onClick={() => handleNavClick(item.tab)}
+                    className={navItemClass(isActive)}
+                    title={item.label}
+                  >
+                    <div className="flex items-center space-x-2 min-w-0">
+                      <Icon className={`w-4 h-4 shrink-0 ${isActive ? 'text-sky-600 dark:text-sky-400' : 'text-slate-400'}`} />
+                      {!collapsedMode && <span className="truncate">{item.label}</span>}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
 
         {/* GROUP 2: Formulir Pelaporan */}
@@ -372,6 +446,40 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 </button>
               )}
 
+              {onOpenZoneConfig && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onOpenZoneConfig();
+                    onCloseMobile();
+                  }}
+                  className={navItemClass(false)}
+                  title="Konfigurasi Zona 1–6 & Sub-Area WOR"
+                >
+                  <div className="flex items-center space-x-2 min-w-0">
+                    <Layers className="w-4 h-4 text-sky-600 shrink-0" />
+                    {!collapsedMode && <span className="truncate text-sky-700 dark:text-sky-300 font-semibold">Konfigurasi Zona WOR</span>}
+                  </div>
+                </button>
+              )}
+
+              {onOpenKkopAdmin && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onOpenKkopAdmin();
+                    onCloseMobile();
+                  }}
+                  className={navItemClass(false)}
+                  title="Unggah GeoJSON & Konfigurasi KKOP CGK"
+                >
+                  <div className="flex items-center space-x-2 min-w-0">
+                    <Layers className="w-4 h-4 text-indigo-600 shrink-0" />
+                    {!collapsedMode && <span className="truncate text-indigo-700 dark:text-indigo-300 font-semibold">Data &amp; GeoJSON KKOP</span>}
+                  </div>
+                </button>
+              )}
+
               {onOpenDutyRoster && (
                 <button
                   type="button"
@@ -430,13 +538,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
   return (
     <>
       {/* Desktop Sidebar (Permanent) */}
-      <aside className={`hidden lg:block shrink-0 h-screen sticky top-0 z-40 transition-all duration-200 ${isCollapsed ? 'w-16' : 'w-[230px]'}`}>
+      <aside className={`hidden lg:block no-print shrink-0 h-screen sticky top-0 z-40 transition-all duration-200 ${isCollapsed ? 'w-16' : 'w-[230px]'}`}>
         {renderContent(isCollapsed)}
       </aside>
 
       {/* Mobile Drawer */}
       {isOpenMobile && (
-        <div className="lg:hidden fixed inset-0 z-50 flex">
+        <div className="lg:hidden no-print fixed inset-0 z-50 flex">
           <div 
             className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs transition-opacity"
             onClick={onCloseMobile}

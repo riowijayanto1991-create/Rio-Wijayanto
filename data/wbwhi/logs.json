@@ -1,0 +1,15 @@
+[
+  {
+    "id": "ing-1796213050923-dfebe6",
+    "timestampUtc": "2026-12-02T12:04:10.923Z",
+    "timestampWib": "02 Des 2026 19:04:10 WIB",
+    "source": "ALL",
+    "trigger": "MANUAL",
+    "status": "SUCCESS",
+    "insertedCount": 52,
+    "dedupedCount": 0,
+    "attempts": 1,
+    "durationMs": 978,
+    "message": "Sinkronisasi berhasil: 52 observasi baru disimpan, 0 duplikat dilewati."
+  }
+]

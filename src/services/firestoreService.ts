@@ -7,7 +7,7 @@ import {
   getDocs,
   getDoc
 } from 'firebase/firestore';
-import { db, handleFirestoreError, OperationType, testConnection } from '../lib/firebase';
+import { db, handleFirestoreError, isFirestoreQuotaError, OperationType, testConnection } from '../lib/firebase';
 import { RosterPersonnel, OFFICIAL_ROSTER_PERSONNEL } from '../utils/dutyRosterService';
 import { 
   PatrolReport, 
@@ -21,6 +21,10 @@ import {
   ManualMonthlyWSREntry,
   ManualMonthlyWSRDoc
 } from '../types';
+import {
+  ZoneConfigDocument
+} from '../types/zoneConfig';
+import { cloneDefaultZoneConfig } from '../config/defaultZoneConfig';
 import { 
   initialPatrolReports, 
   initialOccurrenceReports, 
@@ -41,6 +45,8 @@ const DUTY_ROSTER_COLLECTION = 'duty_roster_documents';
 const ROSTER_CONFIG_COLLECTION = 'roster_config';
 const MANUAL_WSR_COLLECTION = 'monthly_wsr_manual';
 const WHMS_SETTINGS_COLLECTION = 'whms_settings';
+const ZONE_CONFIG_COLLECTION = 'zone_config';
+const ZONE_CONFIG_DOC_ID = 'active';
 
 /**
  * Remove legacy sample reports from Firestore if they exist
@@ -84,14 +90,64 @@ export async function cleanSampleReportsFromFirestore() {
   }
 }
 
+const FIRESTORE_INIT_CACHE_KEY = 'whms_firestore_initialized_v1';
+
+function readCollectionCache<T>(key: string): T | null {
+  try {
+    const raw = localStorage.getItem(`whms_cache_${key}`);
+    return raw ? (JSON.parse(raw) as T) : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeCollectionCache<T>(key: string, data: T): void {
+  try {
+    localStorage.setItem(`whms_cache_${key}`, JSON.stringify(data));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+function handleListenerError(
+  error: any,
+  collectionPath: string,
+  onError?: (error: Error) => void
+) {
+  if (isFirestoreQuotaError(error)) {
+    console.warn(`Firestore quota exceeded on "${collectionPath}". Using local cache.`);
+  } else {
+    try {
+      handleFirestoreError(error, OperationType.GET, collectionPath);
+    } catch {
+      // Prevent unhandled async exception in Firestore onSnapshot callback
+    }
+  }
+  if (onError) {
+    onError(error instanceof Error ? error : new Error(String(error)));
+  }
+}
+
 /**
- * Initialize Firestore connection and ensure recipients are synced
+ * Initialize Firestore connection and ensure recipients are synced (rate-limited via localStorage flag to conserve daily read quota)
  */
-export async function initializeFirestoreDatabase() {
-  await testConnection();
+export async function initializeFirestoreDatabase(): Promise<boolean> {
+  try {
+    const alreadySeeded = localStorage.getItem(FIRESTORE_INIT_CACHE_KEY) === 'true';
+    if (alreadySeeded) {
+      return true;
+    }
+  } catch {
+    // ignore
+  }
+
+  const connected = await testConnection();
+  if (!connected) {
+    return false;
+  }
 
   try {
-    // Clean up sample reports as requested
+    // Clean up sample reports once
     await cleanSampleReportsFromFirestore();
 
     // Ensure management recipients in Firestore use official roles
@@ -109,6 +165,7 @@ export async function initializeFirestoreDatabase() {
         }
       }
     } catch (err) {
+      if (isFirestoreQuotaError(err)) return false;
       console.warn('Notice seeding monthly documents to Firestore:', err);
     }
 
@@ -132,10 +189,22 @@ export async function initializeFirestoreDatabase() {
         }
       }
     } catch (e) {
+      if (isFirestoreQuotaError(e)) return false;
       console.warn('Notice seeding active roster personnel to Firestore:', e);
     }
+
+    try {
+      localStorage.setItem(FIRESTORE_INIT_CACHE_KEY, 'true');
+    } catch {
+      // ignore
+    }
+    return true;
   } catch (error) {
+    if (isFirestoreQuotaError(error)) {
+      return false;
+    }
     console.warn('Initial Firestore initialization notice:', error);
+    return true;
   }
 }
 
@@ -146,6 +215,11 @@ export function subscribeToPatrolReports(
   onUpdate: (reports: PatrolReport[]) => void,
   onError?: (error: Error) => void
 ) {
+  const cached = readCollectionCache<PatrolReport[]>(PATROL_COLLECTION);
+  if (cached && cached.length > 0) {
+    onUpdate(cached);
+  }
+
   const colRef = collection(db, PATROL_COLLECTION);
   return onSnapshot(
     colRef,
@@ -156,12 +230,10 @@ export function subscribeToPatrolReports(
       });
       // Sort newest first
       reports.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+      writeCollectionCache(PATROL_COLLECTION, reports);
       onUpdate(reports);
     },
-    (error) => {
-      handleFirestoreError(error, OperationType.GET, PATROL_COLLECTION);
-      if (onError) onError(error);
-    }
+    (error) => handleListenerError(error, PATROL_COLLECTION, onError)
   );
 }
 
@@ -172,6 +244,11 @@ export function subscribeToOccurrenceReports(
   onUpdate: (reports: OccurrenceReport[]) => void,
   onError?: (error: Error) => void
 ) {
+  const cached = readCollectionCache<OccurrenceReport[]>(OCCURRENCE_COLLECTION);
+  if (cached && cached.length > 0) {
+    onUpdate(cached);
+  }
+
   const colRef = collection(db, OCCURRENCE_COLLECTION);
   return onSnapshot(
     colRef,
@@ -181,12 +258,10 @@ export function subscribeToOccurrenceReports(
         reports.push(docSnap.data() as OccurrenceReport);
       });
       reports.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+      writeCollectionCache(OCCURRENCE_COLLECTION, reports);
       onUpdate(reports);
     },
-    (error) => {
-      handleFirestoreError(error, OperationType.GET, OCCURRENCE_COLLECTION);
-      if (onError) onError(error);
-    }
+    (error) => handleListenerError(error, OCCURRENCE_COLLECTION, onError)
   );
 }
 
@@ -197,6 +272,11 @@ export function subscribeToStrikeReports(
   onUpdate: (reports: WildlifeStrikeReport[]) => void,
   onError?: (error: Error) => void
 ) {
+  const cached = readCollectionCache<WildlifeStrikeReport[]>(STRIKE_COLLECTION);
+  if (cached && cached.length > 0) {
+    onUpdate(cached);
+  }
+
   const colRef = collection(db, STRIKE_COLLECTION);
   return onSnapshot(
     colRef,
@@ -206,12 +286,10 @@ export function subscribeToStrikeReports(
         reports.push(docSnap.data() as WildlifeStrikeReport);
       });
       reports.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+      writeCollectionCache(STRIKE_COLLECTION, reports);
       onUpdate(reports);
     },
-    (error) => {
-      handleFirestoreError(error, OperationType.GET, STRIKE_COLLECTION);
-      if (onError) onError(error);
-    }
+    (error) => handleListenerError(error, STRIKE_COLLECTION, onError)
   );
 }
 
@@ -222,6 +300,11 @@ export function subscribeToVehicleReports(
   onUpdate: (reports: VehicleCheckReport[]) => void,
   onError?: (error: Error) => void
 ) {
+  const cached = readCollectionCache<VehicleCheckReport[]>(VEHICLE_COLLECTION);
+  if (cached && cached.length > 0) {
+    onUpdate(cached);
+  }
+
   const colRef = collection(db, VEHICLE_COLLECTION);
   return onSnapshot(
     colRef,
@@ -231,12 +314,10 @@ export function subscribeToVehicleReports(
         reports.push(docSnap.data() as VehicleCheckReport);
       });
       reports.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+      writeCollectionCache(VEHICLE_COLLECTION, reports);
       onUpdate(reports);
     },
-    (error) => {
-      handleFirestoreError(error, OperationType.GET, VEHICLE_COLLECTION);
-      if (onError) onError(error);
-    }
+    (error) => handleListenerError(error, VEHICLE_COLLECTION, onError)
   );
 }
 
@@ -247,6 +328,11 @@ export function subscribeToManagementRecipients(
   onUpdate: (recipients: ManagementRecipient[]) => void,
   onError?: (error: Error) => void
 ) {
+  const cached = readCollectionCache<ManagementRecipient[]>(RECIPIENTS_COLLECTION);
+  if (cached && cached.length > 0) {
+    onUpdate(cached);
+  }
+
   const colRef = collection(db, RECIPIENTS_COLLECTION);
   return onSnapshot(
     colRef,
@@ -260,13 +346,11 @@ export function subscribeToManagementRecipients(
         });
       });
       if (recipients.length > 0) {
+        writeCollectionCache(RECIPIENTS_COLLECTION, recipients);
         onUpdate(recipients);
       }
     },
-    (error) => {
-      handleFirestoreError(error, OperationType.GET, RECIPIENTS_COLLECTION);
-      if (onError) onError(error);
-    }
+    (error) => handleListenerError(error, RECIPIENTS_COLLECTION, onError)
   );
 }
 
@@ -277,6 +361,11 @@ export function subscribeToNotificationLogs(
   onUpdate: (logs: NotificationLog[]) => void,
   onError?: (error: Error) => void
 ) {
+  const cached = readCollectionCache<NotificationLog[]>(NOTIFICATION_LOGS_COLLECTION);
+  if (cached && cached.length > 0) {
+    onUpdate(cached);
+  }
+
   const colRef = collection(db, NOTIFICATION_LOGS_COLLECTION);
   return onSnapshot(
     colRef,
@@ -286,12 +375,10 @@ export function subscribeToNotificationLogs(
         logs.push(docSnap.data() as NotificationLog);
       });
       logs.sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
+      writeCollectionCache(NOTIFICATION_LOGS_COLLECTION, logs);
       onUpdate(logs);
     },
-    (error) => {
-      handleFirestoreError(error, OperationType.GET, NOTIFICATION_LOGS_COLLECTION);
-      if (onError) onError(error);
-    }
+    (error) => handleListenerError(error, NOTIFICATION_LOGS_COLLECTION, onError)
   );
 }
 
@@ -439,6 +526,11 @@ export function subscribeToMonthlyDocuments(
   onUpdate: (documents: MonthlyReportDocument[]) => void,
   onError?: (error: Error) => void
 ) {
+  const cached = readCollectionCache<MonthlyReportDocument[]>(MONTHLY_DOCS_COLLECTION);
+  if (cached && cached.length > 0) {
+    onUpdate(cached);
+  }
+
   const colRef = collection(db, MONTHLY_DOCS_COLLECTION);
   return onSnapshot(
     colRef,
@@ -456,16 +548,10 @@ export function subscribeToMonthlyDocuments(
         const timeB = b.uploadedAt ? new Date(b.uploadedAt).getTime() : 0;
         return timeB - timeA;
       });
+      writeCollectionCache(MONTHLY_DOCS_COLLECTION, documents);
       onUpdate(documents);
     },
-    (error) => {
-      try {
-        handleFirestoreError(error, OperationType.GET, MONTHLY_DOCS_COLLECTION);
-      } catch (err) {
-        console.warn('Monthly documents subscription notice:', err);
-      }
-      if (onError) onError(error);
-    }
+    (error) => handleListenerError(error, MONTHLY_DOCS_COLLECTION, onError)
   );
 }
 
@@ -506,6 +592,11 @@ export function subscribeToDutyRosterDocuments(
   onUpdate: (documents: DutyRosterDocument[]) => void,
   onError?: (error: Error) => void
 ) {
+  const cached = readCollectionCache<DutyRosterDocument[]>(DUTY_ROSTER_COLLECTION);
+  if (cached && cached.length > 0) {
+    onUpdate(cached);
+  }
+
   const colRef = collection(db, DUTY_ROSTER_COLLECTION);
   return onSnapshot(
     colRef,
@@ -523,16 +614,10 @@ export function subscribeToDutyRosterDocuments(
         const timeB = b.uploadedAt ? new Date(b.uploadedAt).getTime() : 0;
         return timeB - timeA;
       });
+      writeCollectionCache(DUTY_ROSTER_COLLECTION, documents);
       onUpdate(documents);
     },
-    (error) => {
-      try {
-        handleFirestoreError(error, OperationType.GET, DUTY_ROSTER_COLLECTION);
-      } catch (err) {
-        console.warn('Duty roster subscription notice:', err);
-      }
-      if (onError) onError(error);
-    }
+    (error) => handleListenerError(error, DUTY_ROSTER_COLLECTION, onError)
   );
 }
 
@@ -736,6 +821,110 @@ export async function clearManualMonthlyWSRFromFirestore(year: number | string):
     // ignore
   }
 }
+
+const ZONE_CONFIG_LOCAL_KEY = 'whms_cache_zone_config_active';
+
+export function getLocalZoneConfig(): ZoneConfigDocument {
+  try {
+    const raw = localStorage.getItem(ZONE_CONFIG_LOCAL_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as ZoneConfigDocument;
+      if (parsed && Array.isArray(parsed.zones) && parsed.zones.length > 0) {
+        return parsed;
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return cloneDefaultZoneConfig();
+}
+
+export function saveLocalZoneConfig(config: ZoneConfigDocument): void {
+  try {
+    localStorage.setItem(ZONE_CONFIG_LOCAL_KEY, JSON.stringify(config));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+/**
+ * Real-time listener for WOR Zone 1-6 Configuration (`zone_config/active`)
+ * Emits cached/seeded config immediately for offline resilience.
+ */
+export function subscribeToZoneConfig(
+  onUpdate: (config: ZoneConfigDocument) => void,
+  onError?: (error: Error) => void
+): () => void {
+  const localInitial = getLocalZoneConfig();
+  onUpdate(localInitial);
+
+  const docRef = doc(db, ZONE_CONFIG_COLLECTION, ZONE_CONFIG_DOC_ID);
+  return onSnapshot(
+    docRef,
+    async (snapshot) => {
+      if (snapshot.exists()) {
+        const data = snapshot.data() as ZoneConfigDocument;
+        if (data && Array.isArray(data.zones) && data.zones.length > 0) {
+          saveLocalZoneConfig(data);
+          onUpdate(data);
+        }
+      } else {
+        // Seed initial default config into Firestore on first read
+        const seeded = cloneDefaultZoneConfig();
+        saveLocalZoneConfig(seeded);
+        onUpdate(seeded);
+        try {
+          await setDoc(docRef, sanitizeForFirestore(seeded));
+        } catch (seedErr) {
+          if (!isFirestoreQuotaError(seedErr)) {
+            console.warn('Notice seeding initial zone_config:', seedErr);
+          }
+        }
+      }
+    },
+    (error) => {
+      if (isFirestoreQuotaError(error)) {
+        console.warn('Firestore quota exceeded on zone_config. Using local cache.');
+      } else {
+        console.warn('zone_config subscription fallback to local cache:', error);
+      }
+      if (onError) {
+        onError(error instanceof Error ? error : new Error(String(error)));
+      }
+    }
+  );
+}
+
+/**
+ * Persist updated WOR Zone Configuration (`zone_config/active`) with auto-incremented version.
+ */
+export async function saveZoneConfigToFirestore(
+  config: ZoneConfigDocument,
+  updatedBy: string = 'Administrator WHU'
+): Promise<ZoneConfigDocument> {
+  const nextDoc: ZoneConfigDocument = {
+    ...config,
+    id: ZONE_CONFIG_DOC_ID,
+    version: Math.max(1, Number(config.version || 0) + 1),
+    zones: [...config.zones].sort((a, b) => a.urutan - b.urutan || a.id - b.id),
+    updatedAt: new Date().toISOString(),
+    updatedBy
+  };
+
+  saveLocalZoneConfig(nextDoc);
+
+  try {
+    const docRef = doc(db, ZONE_CONFIG_COLLECTION, ZONE_CONFIG_DOC_ID);
+    await setDoc(docRef, sanitizeForFirestore(nextDoc));
+  } catch (error) {
+    if (!isFirestoreQuotaError(error)) {
+      handleFirestoreError(error, OperationType.UPDATE, `${ZONE_CONFIG_COLLECTION}/${ZONE_CONFIG_DOC_ID}`);
+    }
+  }
+
+  return nextDoc;
+}
+
 
 
 

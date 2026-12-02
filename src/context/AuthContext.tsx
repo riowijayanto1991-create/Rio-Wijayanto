@@ -3,8 +3,12 @@ import { UserRole, Permission, UserAccount } from '../types/security';
 
 export interface AuthUser {
   id: string;
+  username?: string;
   email: string;
   fullName: string;
+  nip?: string;
+  jabatan?: string;
+  pleton?: string;
   role: UserRole;
   assignedAirports: string[];
   permissions: Permission[];
@@ -17,6 +21,7 @@ export interface AuthContextType {
   currentUser: AuthUser | null;
   user: AuthUser | null;
   sessionToken: string | null;
+  isAuthLoading: boolean;
   isAuthenticated: boolean;
   isSuperAdmin: boolean;
   isAirportAdmin: boolean;
@@ -47,19 +52,40 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   });
   const [activeSuperAdmins, setActiveSuperAdmins] = useState<number>(2);
   const [superAdminWarning, setSuperAdminWarning] = useState<string | null>(null);
+  const [isAuthLoading, setIsAuthLoading] = useState<boolean>(() => {
+    try {
+      return !!localStorage.getItem('whms_auth_token');
+    } catch {
+      return false;
+    }
+  });
+
+  const safeParseJson = async (res: Response) => {
+    const text = await res.text();
+    if (!text) {
+      return {};
+    }
+    try {
+      return JSON.parse(text);
+    } catch {
+      throw new Error(`Respons server tidak valid (HTTP ${res.status})`);
+    }
+  };
 
   const refreshCurrentUser = async () => {
     if (!sessionToken) {
       setCurrentUser(null);
+      setIsAuthLoading(false);
       return;
     }
+    setIsAuthLoading(true);
     try {
       const res = await fetch('/api/auth/me', {
         headers: { Authorization: `Bearer ${sessionToken}` }
       });
       if (res.ok) {
-        const data = await res.json();
-        setCurrentUser(data.user);
+        const data = await safeParseJson(res);
+        setCurrentUser(data.user || null);
         if (data.systemSecurity) {
           setActiveSuperAdmins(data.systemSecurity.activeSuperAdmins);
           setSuperAdminWarning(data.systemSecurity.superAdminWarning);
@@ -72,6 +98,8 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       }
     } catch (err) {
       console.error('Failed to fetch auth me:', err);
+    } finally {
+      setIsAuthLoading(false);
     }
   };
 
@@ -79,16 +107,16 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     refreshCurrentUser();
   }, [sessionToken]);
 
-  const login = async (email: string, password: string) => {
+  const login = async (identifier: string, password: string) => {
     const res = await fetch('/api/auth/login', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email, password })
+      body: JSON.stringify({ email: identifier, username: identifier, identifier, password })
     });
 
-    const data = await res.json();
+    const data = await safeParseJson(res);
     if (!res.ok) {
-      throw new Error(data.error || 'Autentikasi gagal');
+      throw new Error(data.error || `Autentikasi gagal (HTTP ${res.status})`);
     }
 
     if (data.requiresMfa) {
@@ -111,9 +139,9 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       body: JSON.stringify({ mfaToken, totpCode, recoveryCode })
     });
 
-    const data = await res.json();
+    const data = await safeParseJson(res);
     if (!res.ok) {
-      throw new Error(data.error || 'Verifikasi MFA gagal');
+      throw new Error(data.error || `Verifikasi MFA gagal (HTTP ${res.status})`);
     }
 
     if (data.sessionToken) {
@@ -152,20 +180,20 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   };
 
   const loginAsDemoUser = async (role: UserRole) => {
-    let email = 'superadmin.whms@cgk-airport.co.id';
-    let pass = 'SoekarnoHatta2026!#WhmsSecure';
+    let email = 'adminwhu';
+    let pass = 'Angkasapura001#';
 
     if (role === 'AirportAdmin') {
-      email = 'airportadmin.cgk@cgk-airport.co.id';
-      pass = 'AirportAdmin2026!#Wiii';
+      email = '20242233';
+      pass = '20242233';
     } else if (role === 'WildlifeOfficer') {
-      email = 'officer.whms@cgk-airport.co.id';
-      pass = 'WildlifeOfficer2026!#Wiii';
+      email = '20242880';
+      pass = '20242880';
     } else if (role === 'DataReviewer') {
-      email = 'reviewer.whms@cgk-airport.co.id';
-      pass = 'DataReviewer2026!#Wiii';
+      email = '20244166';
+      pass = '20244166';
     } else if (role === 'Viewer') {
-      email = 'viewer.whms@cgk-airport.co.id';
+      email = 'viewer.dinas';
       pass = 'ViewerAccess2026!#Wiii';
     }
 
@@ -183,6 +211,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         currentUser,
         user: currentUser,
         sessionToken,
+        isAuthLoading,
         isAuthenticated: !!currentUser,
         isSuperAdmin: currentUser?.role === 'SuperAdmin',
         isAirportAdmin: currentUser?.role === 'AirportAdmin',

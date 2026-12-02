@@ -101,5 +101,67 @@ service cloud.firestore {
     match /monthly_wsr_manual/{docId} {
       allow read, write: if true;
     }
+
+    // Konfigurasi Zona 1-6 dan Sub-Area WOR (Real-time Sync Antar Device)
+    match /zone_config/{configId} {
+      allow read: if true;
+      allow create, update: if isValidId(configId)
+        && request.resource.data.version is number
+        && request.resource.data.zones is list;
+      allow delete: if false;
+    }
+
+    // Permukaan KKOP CGK (GeoJSON Resmi)
+    match /kkop_surfaces/{surfaceId} {
+      allow read: if true;
+      allow create, update: if isValidId(surfaceId)
+        && request.resource.data.id is string
+        && request.resource.data.id.size() > 0
+        && request.resource.data.id.size() <= 128
+        && request.resource.data.jenisKawasan is string
+        && request.resource.data.jenisKawasan.size() > 0
+        && request.resource.data.jenisKawasan.size() <= 160
+        && request.resource.data.runwayTerkait in ['06/24', '07L/25R', '07R/25L', 'UMUM']
+        && request.resource.data.geometry is map
+        && request.resource.data.batasKetinggian is map
+        && request.resource.data.batasKetinggian.nilai is number
+        && request.resource.data.batasKetinggian.nilai >= 0
+        && request.resource.data.batasKetinggian.datum in ['MSL', 'AGL']
+        && request.resource.data.sumberDokumen is map
+        && request.resource.data.sumberDokumen.nomor is string
+        && request.resource.data.sumberDokumen.nomor.size() > 0
+        && request.resource.data.sumberDokumen.nomor.size() <= 160
+        && request.resource.data.sumberDokumen.tanggal is string
+        && request.resource.data.sumberDokumen.tanggal.size() > 0
+        && request.resource.data.sumberDokumen.tanggal.size() <= 64
+        && request.resource.data.versi is number
+        && request.resource.data.aktif is bool;
+      allow delete: if isValidId(surfaceId);
+    }
+
+    // Konfigurasi Jenis Kawasan & Versi Aktif KKOP
+    match /kkop_config/{configId} {
+      allow read: if true;
+      allow create, update: if isValidId(configId)
+        && request.resource.data.id is string
+        && request.resource.data.activeVersion is number
+        && request.resource.data.surfaceTypes is list
+        && request.resource.data.updatedAt is string
+        && request.resource.data.updatedBy is string;
+      allow delete: if false;
+    }
+
+    // Riwayat Versi Unggahan KKOP (Immutable Audit History)
+    match /kkop_versions/{versionId} {
+      allow read: if true;
+      allow create: if isValidId(versionId)
+        && request.resource.data.versi is number
+        && request.resource.data.previousVersion is number
+        && request.resource.data.sumberDokumen is map
+        && request.resource.data.surfaceCount is number
+        && request.resource.data.uploadedBy is string
+        && request.resource.data.uploadedAt is string;
+      allow update, delete: if false;
+    }
   }
 }

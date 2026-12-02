@@ -66,29 +66,70 @@
         }, true);
       })();
     </script>
-    <title>Sistem Pelaporan Wildlife Hazard - PT Angkasa Pura Indonesia</title>
-    <meta name="description" content="Sistem Informasi Laporan Patroli/Inspeksi Harian, Occurrence, Wildlife Strike, dan Pengecekan Kendaraan Operasional Serah Terima Dinas Unit Wildlife Hazard PT Angkasa Pura Indonesia dengan visualisasi tren bulanan Recharts, ekspor PDF/Excel, dan sinkronisasi real-time." />
+    <title>WHU Operational System – PT Angkasa Pura Indonesia | CGK Airside</title>
+    <meta name="description" content="WHU Operational System PT Angkasa Pura Indonesia – Sistem manajemen operasional Wildlife Hazard Unit (WOR, WHR, WSR, Roster) CGK Airside." />
+    <meta name="author" content="PT Angkasa Pura Indonesia – Wildlife Hazard Unit (CGK Airside)" />
+    <meta name="robots" content="noindex, nofollow" />
     
     <!-- PWA & Mobile Web App Meta Tags -->
-    <meta name="theme-color" content="#F5F7FA" />
+    <meta name="theme-color" content="#0F172A" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-    <meta name="apple-mobile-web-app-title" content="WHU CGK" />
-    <meta name="application-name" content="WHU CGK" />
+    <meta name="apple-mobile-web-app-title" content="WHU Operational System" />
+    <meta name="application-name" content="WHU Operational System" />
     <meta name="format-detection" content="telephone=no" />
     
-    <!-- App Icons -->
+    <!-- App Icons / Favicon -->
     <link rel="icon" type="image/svg+xml" href="/icon.svg" />
     <link rel="icon" type="image/png" sizes="192x192" href="/pwa-192x192.png" />
     <link rel="icon" type="image/png" sizes="512x512" href="/pwa-512x512.png" />
     <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
     <link rel="shortcut icon" href="/favicon.ico" />
+    <link id="canonical-link" rel="canonical" href="/" />
 
-    <meta property="og:title" content="Sistem Pelaporan Wildlife Hazard - PT Angkasa Pura Indonesia" />
-    <meta property="og:description" content="Sistem Informasi Laporan Patroli/Inspeksi Harian, Occurrence, Wildlife Strike, dan Pengecekan Kendaraan Operasional Serah Terima Dinas Unit Wildlife Hazard PT Angkasa Pura Indonesia dengan visualisasi tren bulanan Recharts, ekspor PDF/Excel, dan sinkronisasi real-time." />
+    <!-- OpenGraph & Twitter Metadata -->
+    <meta property="og:title" content="WHU Operational System – PT Angkasa Pura Indonesia | CGK Airside" />
+    <meta property="og:description" content="WHU Operational System PT Angkasa Pura Indonesia – Sistem manajemen operasional Wildlife Hazard Unit (WOR, WHR, WSR, Roster) CGK Airside." />
     <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="WHU Operational System" />
+    <meta property="og:locale" content="id_ID" />
+    <meta property="og:image" content="/pwa-512x512.png" />
+    <meta id="og-url-meta" property="og:url" content="/" />
     <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="WHU Operational System – PT Angkasa Pura Indonesia" />
+    <meta name="twitter:description" content="Sistem operasional Wildlife Hazard Management Unit (CGK Airside) PT Angkasa Pura Indonesia." />
+    <meta name="twitter:image" content="/pwa-512x512.png" />
+
+    <!-- Structured Data (Schema.org WebApplication) -->
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "WebApplication",
+        "name": "WHU Operational System",
+        "alternateName": "Wildlife Hazard Management System – CGK Airside",
+        "applicationCategory": "BusinessApplication",
+        "operatingSystem": "Web",
+        "inLanguage": "id",
+        "description": "Sistem operasional Wildlife Hazard Unit PT Angkasa Pura Indonesia di Bandara Internasional Soekarno-Hatta (CGK Airside / WIII) mencakup WOR, WHR, WSR, inspeksi kendaraan, dan roster dinas.",
+        "provider": {
+          "@type": "Organization",
+          "name": "PT Angkasa Pura Indonesia",
+          "department": "Wildlife Hazard Unit (WHU) – CGK Airside"
+        }
+      }
+    </script>
+    <script>
+      (function() {
+        try {
+          var currentUrl = window.location.origin + window.location.pathname;
+          var canonicalEl = document.getElementById('canonical-link');
+          if (canonicalEl) canonicalEl.setAttribute('href', currentUrl);
+          var ogUrlEl = document.getElementById('og-url-meta');
+          if (ogUrlEl) ogUrlEl.setAttribute('content', currentUrl);
+        } catch (e) {}
+      })();
+    </script>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&family=Space+Grotesk:wght@500;700&display=swap" rel="stylesheet">
@@ -99,20 +140,32 @@
       (function() {
         try {
           // Check version to bust stale browser cache automatically
-          var CURRENT_APP_VERSION = '2025.10.27-wsr-v2';
+          var CURRENT_APP_VERSION = '2026.12.02-kkop-v1';
           var storedVer = localStorage.getItem('whu_app_bundle_ver');
           if (storedVer !== CURRENT_APP_VERSION) {
+            var hadPreviousVersion = storedVer !== null;
             localStorage.setItem('whu_app_bundle_ver', CURRENT_APP_VERSION);
+            var cleanupTasks = [];
             if ('caches' in window) {
-              caches.keys().then(function(names) {
-                return Promise.all(names.map(function(n) { return caches.delete(n); }));
-              });
+              cleanupTasks.push(
+                caches.keys().then(function(names) {
+                  return Promise.all(names.map(function(n) { return caches.delete(n); }));
+                }).catch(function() {})
+              );
             }
             if ('serviceWorker' in navigator) {
-              navigator.serviceWorker.getRegistrations().then(function(regs) {
-                regs.forEach(function(reg) { reg.unregister(); });
-              });
+              cleanupTasks.push(
+                navigator.serviceWorker.getRegistrations().then(function(regs) {
+                  return Promise.all(regs.map(function(reg) { return reg.unregister(); }));
+                }).catch(function() {})
+              );
             }
+            Promise.all(cleanupTasks).then(function() {
+              if (hadPreviousVersion && !sessionStorage.getItem('whu_cache_bust_reloaded')) {
+                sessionStorage.setItem('whu_cache_bust_reloaded', CURRENT_APP_VERSION);
+                window.location.reload();
+              }
+            });
           }
 
           // Hapus preferensi tema lama sepenuhnya agar tema cerah aktif murni

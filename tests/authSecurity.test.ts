@@ -90,8 +90,14 @@ console.log('\n--- 4. Testing SuperAdmin Bootstrap & Invariants ---');
 const superAdmins = securityDb.getUsers().filter(u => u.role === 'SuperAdmin' && u.isActive);
 assert(superAdmins.length >= 2, `Seeded with minimum 2 active SuperAdmins (found ${superAdmins.length})`);
 
-const firstSuperAdmin = superAdmins[0];
-assert(firstSuperAdmin.mustChangePassword === true, 'First SuperAdmin is flagged to force password change on first login');
+const primarySuperAdmin = securityDb.getUserByIdentifier('adminwhu');
+assert(!!primarySuperAdmin && primarySuperAdmin.role === 'SuperAdmin', 'Primary SuperAdmin resolves by username adminwhu');
+assert(
+  verifyPassword('Angkasapura001#', primarySuperAdmin!.passwordHash, primarySuperAdmin!.passwordSalt),
+  'Primary SuperAdmin (adminwhu) verifies password Angkasapura001#'
+);
+const secAdmin = securityDb.getUserByIdentifier('secadmin');
+assert(!!secAdmin && secAdmin.mustChangePassword === true, 'Secondary SuperAdmin is flagged to force password change on first login');
 
 // Test: Block deleting the LAST active SuperAdmin
 const initialCount = securityDb.getActiveSuperAdminCount();
@@ -199,6 +205,29 @@ assert(logEntry.rowHash.length === 64, 'Calculated valid 64-char SHA-256 hash fo
 
 const postAppendCheck = securityDb.verifyAuditChain();
 assert(postAppendCheck.isValid === true, 'Chain remains valid after appending new row');
+
+// --- TEST 8: Individual WHU Personnel Accounts (Username, NIP, Email & Password) ---
+console.log('\n--- 8. Testing Individual WHU Personnel Accounts ---');
+const expectedPersonnel = [
+  { username: '20242233', nip: '20242233', role: 'AirportAdmin', pass: '20242233' },
+  { username: '20244166', nip: '20244166', role: 'DataReviewer', pass: '20244166' },
+  { username: '20242969', nip: '20242969', role: 'DataReviewer', pass: '20242969' },
+  { username: '20242880', nip: '20242880', role: 'WildlifeOfficer', pass: '20242880' },
+  { username: '20245256', nip: '20245256', role: 'WildlifeOfficer', pass: '20245256' },
+  { username: '20243777', nip: '20243777', role: 'AirportAdmin', pass: '20243777' },
+  { username: '20246882', nip: '20246882', role: 'WildlifeOfficer', pass: '20246882' },
+  { username: '20245727', nip: '20245727', role: 'WildlifeOfficer', pass: '20245727' },
+  { username: '20245602', nip: '20245602', role: 'WildlifeOfficer', pass: '20245602' }
+];
+
+for (const person of expectedPersonnel) {
+  const byUsername = securityDb.getUserByUsername(person.username);
+  const byNip = securityDb.getUserByIdentifier(person.nip);
+  assert(!!byUsername && !!byNip && byUsername.id === byNip.id, `Personnel NIK ${person.nip} resolves uniquely by username and NIP`);
+  assert(byUsername!.role === person.role, `Personnel ${person.nip} has role ${person.role}`);
+  assert(byUsername!.isActive === true, `Personnel ${person.nip} is active`);
+  assert(verifyPassword(person.pass, byUsername!.passwordHash, byUsername!.passwordSalt), `Personnel ${person.nip} NIK password verifies cleanly`);
+}
 
 console.log('\n======================================================');
 console.log(' ALL SECURITY & RBAC INTEGRATION TESTS PASSED! ');

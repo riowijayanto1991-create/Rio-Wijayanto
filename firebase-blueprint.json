@@ -193,6 +193,69 @@
         "updatedBy": { "type": "string" }
       },
       "required": ["id", "year", "entries", "updatedAt"]
+    },
+    "ZoneConfig": {
+      "title": "ZoneConfig",
+      "description": "Konfigurasi dinamis Zona 1-6 dan sub-area untuk formulir WOR (Wildlife Observation Report)",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "version": { "type": "number" },
+        "zones": { "type": "array" },
+        "updatedAt": { "type": "string" },
+        "updatedBy": { "type": "string" }
+      },
+      "required": ["id", "version", "zones", "updatedAt"]
+    },
+    "KkopSurface": {
+      "title": "KkopSurface",
+      "description": "Permukaan KKOP CGK resmi (GeoJSON WGS84 tersimpan tanpa nested array, batas ketinggian, datum, runway terkait, sumber dokumen, dan versi)",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "jenisKawasanId": { "type": "string" },
+        "jenisKawasan": { "type": "string" },
+        "runwayTerkait": { "type": "string" },
+        "geometry": { "type": "object" },
+        "batasKetinggian": { "type": "object" },
+        "sumberDokumen": { "type": "object" },
+        "versi": { "type": "number" },
+        "aktif": { "type": "boolean" },
+        "keterangan": { "type": "string" }
+      },
+      "required": ["id", "jenisKawasan", "runwayTerkait", "geometry", "batasKetinggian", "sumberDokumen", "versi", "aktif"]
+    },
+    "KkopConfig": {
+      "title": "KkopConfig",
+      "description": "Konfigurasi daftar jenis kawasan KKOP yang dapat diubah Administrator serta versi dokumen KKOP aktif",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "activeVersion": { "type": "number" },
+        "sumberDokumen": { "type": "object" },
+        "surfaceTypes": { "type": "array" },
+        "updatedAt": { "type": "string" },
+        "updatedBy": { "type": "string" },
+        "notes": { "type": "string" }
+      },
+      "required": ["id", "activeVersion", "surfaceTypes", "updatedAt", "updatedBy"]
+    },
+    "KkopVersionRecord": {
+      "title": "KkopVersionRecord",
+      "description": "Riwayat versi publikasi GeoJSON KKOP (siapa, kapan, versi sebelumnya, sumber dokumen)",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "versi": { "type": "number" },
+        "previousVersion": { "type": "number" },
+        "sumberDokumen": { "type": "object" },
+        "surfaceCount": { "type": "number" },
+        "uploadedBy": { "type": "string" },
+        "uploadedAt": { "type": "string" },
+        "notes": { "type": "string" },
+        "surfacesSummary": { "type": "array" }
+      },
+      "required": ["id", "versi", "previousVersion", "sumberDokumen", "surfaceCount", "uploadedBy", "uploadedAt"]
     }
   },
   "firestore": {
@@ -231,6 +294,22 @@
     "/monthly_wsr_manual/{docId}": {
       "schema": "ManualMonthlyWSRDoc",
       "description": "Koleksi data manual input kejadian WSR bulanan tersinkronisasi real-time"
+    },
+    "/zone_config/{configId}": {
+      "schema": "ZoneConfig",
+      "description": "Koleksi konfigurasi Zona 1-6 dan sub-area WOR yang dapat diubah Administrator"
+    },
+    "/kkop_surfaces/{surfaceId}": {
+      "schema": "KkopSurface",
+      "description": "Koleksi permukaan KKOP resmi Bandara Soekarno-Hatta (CGK)"
+    },
+    "/kkop_config/{configId}": {
+      "schema": "KkopConfig",
+      "description": "Koleksi konfigurasi jenis kawasan KKOP dan versi aktif"
+    },
+    "/kkop_versions/{versionId}": {
+      "schema": "KkopVersionRecord",
+      "description": "Koleksi riwayat versi unggahan GeoJSON KKOP"
     }
   }
 }
