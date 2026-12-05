@@ -135,6 +135,10 @@ function mapFirebaseErrorMessage(err: any): string {
       return 'Tidak ada koneksi internet. Periksa sinyal Anda lalu coba lagi.';
     case 'auth/user-disabled':
       return 'Akun ini telah dinonaktifkan. Hubungi Administrator WHU.';
+    case 'auth/unauthorized-domain':
+      return `Domain ${typeof window !== 'undefined' ? window.location.hostname : 'ini'} belum ditambahkan ke Authorized Domains di Firebase Console (Authentication -> Settings).`;
+    case 'auth/operation-not-allowed':
+      return 'Metode login Email/Kata Sandi belum diaktifkan di Firebase Console (Authentication -> Sign-in method).';
     default:
       return err?.message || 'Gagal melakukan autentikasi. Silakan coba lagi.';
   }

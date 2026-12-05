@@ -54,7 +54,10 @@ async function startServer() {
         normalizedOrigin === `https://www.${CUSTOM_DOMAIN}` ||
         configuredOrigins.includes(normalizedOrigin) ||
         (process.env.APP_URL && normalizedOrigin === process.env.APP_URL.trim().toLowerCase()) ||
+        (process.env.RENDER_EXTERNAL_URL &&
+          normalizedOrigin === process.env.RENDER_EXTERNAL_URL.trim().toLowerCase()) ||
         /^https:\/\/[a-z0-9-]+\.[a-z0-9.-]+\.run\.app$/i.test(normalizedOrigin) ||
+        /^https:\/\/[a-z0-9-]+\.onrender\.com$/i.test(normalizedOrigin) ||
         /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(normalizedOrigin);
 
       if (isAllowed) {

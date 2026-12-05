@@ -60,9 +60,10 @@ class LoginAliasStore {
       console.warn('Notice loading loginAliases.json:', err);
     }
 
-    // Ensure bootstrap admin alias exists
+    // Ensure bootstrap admin alias exists with official NIK 20243777
     const bootEmail = BOOTSTRAP_ADMIN_EMAIL.toLowerCase();
-    if (!this.entries.has(bootEmail)) {
+    const existingBoot = this.entries.get(bootEmail);
+    if (!existingBoot) {
       this.entries.set(bootEmail, {
         email: bootEmail,
         fullName: 'RIO WIJAYANTO',
@@ -70,6 +71,12 @@ class LoginAliasStore {
         username: 'riowijayanto1991',
         isActive: true,
         updatedAt: new Date().toISOString()
+      });
+    } else if (!existingBoot.nip) {
+      this.entries.set(bootEmail, {
+        ...existingBoot,
+        nip: '20243777',
+        username: existingBoot.username || 'riowijayanto1991'
       });
     }
   }
@@ -93,13 +100,14 @@ class LoginAliasStore {
     this.ensureLoaded();
     const email = entry.email.trim().toLowerCase();
     if (!email || !email.includes('@')) return;
+    const prev = this.entries.get(email);
     this.entries.set(email, {
       email,
-      fullName: (entry.fullName || email).trim(),
-      nip: entry.nip ? String(entry.nip).trim() : undefined,
+      fullName: (entry.fullName || prev?.fullName || email).trim(),
+      nip: entry.nip ? String(entry.nip).trim() : prev?.nip,
       username: entry.username
         ? normalizeUsernameCompact(entry.username)
-        : normalizeUsernameCompact(email.split('@')[0]),
+        : prev?.username || normalizeUsernameCompact(email.split('@')[0]),
       isActive: entry.isActive !== false,
       updatedAt: entry.updatedAt || new Date().toISOString()
     });

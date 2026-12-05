@@ -186,6 +186,7 @@ async function resolveFirebaseAllowlistUser(
       email: emailLower,
       username: emailLower.split('@')[0],
       fullName: (decoded.name as string) || 'Rio Wijayanto (Administrator Utama)',
+      nip: '20243777',
       jabatan: 'SYSTEM SUPER ADMINISTRATOR',
       pleton: 'Manajemen WHU',
       role: 'SuperAdmin',
