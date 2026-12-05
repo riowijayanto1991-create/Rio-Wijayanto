@@ -5,6 +5,7 @@ import {
   Calendar,
   CheckCircle2,
   CloudRain,
+  Download,
   DownloadCloud,
   Edit3,
   FileSpreadsheet,
@@ -34,12 +35,19 @@ import {
 import { WildlifeStrikeReport, MonthlyReportDocument, ManualMonthlyWSREntry } from '../types';
 import { getNormalizedMonthIndex } from '../utils/dateUtils';
 import { toNumber } from '../utils/monthlyExcelParser';
+import { exportWildlifeOperationalCorporatePDF } from '../utils/corporatePdfReport';
 import { printChartSection } from '../utils/printChart';
+import { classifyMonthRowData, formatMonthlyCellForReport } from '../utils/monthlyReportStatus';
+import { PrintStaticBarChart } from './PrintStaticBarChart';
 import {
   subscribeToManualMonthlyWSR,
   saveManualMonthlyWSRToFirestore,
   clearManualMonthlyWSRFromFirestore
 } from '../services/firestoreService';
+import {
+  BASELINE_2025_DATA,
+  BASELINE_2025_START_MONTH_INDEX
+} from '../data/wildlifePopulationAnalyticsData';
 
 interface WildlifeStrikeMonthlyChartProps {
   strikes: WildlifeStrikeReport[];
@@ -403,6 +411,39 @@ export const WildlifeStrikeMonthlyChart: React.FC<WildlifeStrikeMonthlyChartProp
     setTimeout(() => setFeedbackMsg(null), 4000);
   };
 
+  const handleLoadBaseline2025 = () => {
+    setFormData(() => {
+      const next: Record<number, ManualMonthlyWSREntry> = {};
+      MONTH_NAMES.forEach((m, idx) => {
+        const base = BASELINE_2025_DATA[idx];
+        const isPreBaseline = idx < BASELINE_2025_START_MONTH_INDEX;
+        const totS = isPreBaseline ? 0 : base?.strikes || 0;
+        const totD = isPreBaseline ? 0 : base?.damage || 0;
+        next[idx] = {
+          monthIndex: idx,
+          monthName: m.full,
+          year: 2025,
+          totalStrike: totS,
+          strikeWithDamage: totD,
+          strikeNoDamage: Math.max(0, totS - totD),
+          totalOccurrence: isPreBaseline ? 0 : base?.occurrences || 0,
+          totalPatroli: isPreBaseline ? 0 : 88 + (idx % 4) * 2,
+          totalSatwa: isPreBaseline ? 0 : base?.birds || 0,
+          notes: isPreBaseline
+            ? 'Pra-baseline (pencatatan dimulai Juli 2025)'
+            : 'Baseline historis 2025 (Jul–Des 2025)'
+        };
+      });
+      return next;
+    });
+    setHasUnsavedChanges(true);
+    setFeedbackMsg({
+      type: 'success',
+      text: 'Baseline tahun 2025 (Populasi, Strike & Occurrence mulai Juli 2025) berhasil dimuat. Klik "Simpan Data Manual" untuk menyimpan.'
+    });
+    setTimeout(() => setFeedbackMsg(null), 5000);
+  };
+
   const handleSaveManualData = async () => {
     setIsSaving(true);
     setFeedbackMsg(null);
@@ -568,13 +609,30 @@ export const WildlifeStrikeMonthlyChart: React.FC<WildlifeStrikeMonthlyChartProp
     multi: 'Perbandingan Multi-Indikator (WSR, WHR & WOR)'
   };
 
-  const handlePrintBarChart = () => {
-    if (!showBarChart) {
-      setShowBarChart(true);
-      window.setTimeout(() => printChartSection('manual-monthly-input-section'), 150);
-    } else {
-      printChartSection('manual-monthly-input-section');
-    }
+  const handleExportCorporatePdf = () => {
+    const fileName = exportWildlifeOperationalCorporatePDF({
+      selectedYear,
+      officerName,
+      metricFocus: barMetric,
+      rows: chartData.map((r, idx) => ({
+        monthIndex: idx,
+        monthName: r.monthName,
+        shortMonth: r.shortMonth,
+        totalStrike: r.totalStrike,
+        strikeWithDamage: r.strikeWithDamage,
+        strikeNoDamage: r.strikeNoDamage,
+        totalOccurrence: r.totalOccurrence,
+        totalPatroli: r.totalPatroli,
+        totalSatwa: r.totalSatwa,
+        notes: r.notes
+      })),
+      includeMultiYearAndSpecies: false
+    });
+    setFeedbackMsg({
+      type: 'success',
+      text: `Laporan PDF korporat (${fileName}) berhasil diunduh.`
+    });
+    setTimeout(() => setFeedbackMsg(null), 5000);
   };
 
   const printTimestamp = new Date().toLocaleDateString('id-ID', {
@@ -585,7 +643,7 @@ export const WildlifeStrikeMonthlyChart: React.FC<WildlifeStrikeMonthlyChartProp
 
   return (
     <div
-      className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden print:border-0 print:shadow-none print:rounded-none"
+      className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden print:overflow-visible print:border-0 print:shadow-none print:rounded-none"
       id="manual-monthly-input-section"
     >
       {/* Official Aviation Print Letterhead (Visible only on Print / Save PDF) */}
@@ -599,7 +657,10 @@ export const WildlifeStrikeMonthlyChart: React.FC<WildlifeStrikeMonthlyChartProp
               LAPORAN GRAFIK BATANG &amp; REKAPITULASI DATA WILDLIFE HAZARD MANAGEMENT (WHU)
             </h1>
             <p className="text-[11px] text-slate-600 mt-0.5">
-              Indikator Grafik: <strong className="text-slate-900">{metricLabelMap[barMetric]}</strong> · Periode: <strong className="text-slate-900">Januari – Desember {selectedYear}</strong>
+              Indikator Grafik: <strong className="text-slate-900">{metricLabelMap[barMetric]}</strong> · Periode:{' '}
+              <strong className="text-slate-900">
+                {selectedYear === '2025' ? 'Juli – Desember 2025 (Baseline 2025)' : `Januari – Desember ${selectedYear}`}
+              </strong>
             </p>
           </div>
           <div className="text-right text-[10px] text-slate-600 font-mono shrink-0 border-l-2 border-amber-500 pl-3">
@@ -665,6 +726,18 @@ export const WildlifeStrikeMonthlyChart: React.FC<WildlifeStrikeMonthlyChartProp
             <span>Salin Data Live</span>
           </button>
 
+          {selectedYear === '2025' && (
+            <button
+              type="button"
+              onClick={handleLoadBaseline2025}
+              className="px-2.5 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 rounded-xl text-xs font-semibold transition cursor-pointer flex items-center gap-1.5"
+              title="Muat standar baseline historis 2025 (mulai Juli – Desember 2025)"
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5 text-indigo-600" />
+              <span>Muat Baseline 2025</span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={handleResetInputs}
@@ -715,12 +788,24 @@ export const WildlifeStrikeMonthlyChart: React.FC<WildlifeStrikeMonthlyChartProp
 
           <button
             type="button"
-            onClick={handlePrintBarChart}
+            onClick={() => {
+              void printChartSection('manual-monthly-input-section');
+            }}
             className="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-900 text-white rounded-xl text-xs font-semibold shadow-xs transition cursor-pointer flex items-center gap-1.5"
-            title="Cetak Grafik Batang & Rekapitulasi Tahun Ini (A4 Landscape)"
+            title="Cetak Grafik & Rekapitulasi Tahun Ini (Ctrl+P / Save as PDF)"
           >
             <Printer className="w-3.5 h-3.5 text-amber-300" />
             <span>Cetak Grafik</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleExportCorporatePdf}
+            className="px-2.5 py-1.5 bg-rose-700 hover:bg-rose-800 text-white rounded-xl text-xs font-semibold shadow-xs transition cursor-pointer flex items-center gap-1.5"
+            title="Unduh Laporan Korporat dalam format PDF Resmi"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>Unduh PDF</span>
           </button>
 
           <button
@@ -826,9 +911,9 @@ export const WildlifeStrikeMonthlyChart: React.FC<WildlifeStrikeMonthlyChartProp
         </div>
       </div>
 
-      {/* Grafik Batang Rekapitulasi Bulanan (Terhubung langsung ke Input Manual) */}
+      {/* Grafik Batang Rekapitulasi Bulanan (Screen Interactive) */}
       {showBarChart && (
-        <div className="print-avoid-break p-5 print:px-0 print:py-3 border-b border-slate-100 print:border-slate-300 bg-white space-y-4 print:space-y-2">
+        <div className="no-print p-5 border-b border-slate-100 bg-white space-y-4">
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
             <div>
               <h4 className="text-sm font-bold text-slate-900 flex items-center gap-2">
@@ -841,7 +926,9 @@ export const WildlifeStrikeMonthlyChart: React.FC<WildlifeStrikeMonthlyChartProp
                 )}
               </h4>
               <p className="no-print text-[11px] text-slate-500 mt-0.5">
-                Menampilkan grafik batang real-time dari angka input manual bulan Januari – Desember {selectedYear}.
+                {selectedYear === '2025'
+                  ? 'Baseline historis 2025 dimulai bulan Juli – Desember 2025 (Januari – Juni pra-pencatatan).'
+                  : `Menampilkan grafik batang real-time dari angka input manual bulan Januari – Desember ${selectedYear}.`}
               </p>
             </div>
 
@@ -871,9 +958,9 @@ export const WildlifeStrikeMonthlyChart: React.FC<WildlifeStrikeMonthlyChartProp
             </div>
           </div>
 
-          <div className="h-72 w-full print-chart-box rounded-xl print:border print:border-slate-300 print:p-2 print:bg-white">
+          <div className="h-80 w-full pb-2 print-chart-screen-only rounded-xl">
             <ResponsiveContainer width="100%" height="100%" minWidth={300}>
-              <BarChart data={chartData} margin={{ top: 22, right: 16, left: -10, bottom: 5 }}>
+              <BarChart data={chartData} margin={{ top: 24, right: 16, left: -10, bottom: 18 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#cbd5e1" vertical={false} />
                 <XAxis
                   dataKey="shortMonth"
@@ -935,7 +1022,7 @@ export const WildlifeStrikeMonthlyChart: React.FC<WildlifeStrikeMonthlyChartProp
                     );
                   }}
                 />
-                <Legend wrapperStyle={{ fontSize: '11px', paddingTop: '8px', fontWeight: 600 }} />
+                <Legend wrapperStyle={{ fontSize: '11px', paddingTop: '10px', bottom: 0, fontWeight: 600 }} />
 
                 {barMetric === 'strikes' && (
                   <>
@@ -1099,8 +1186,94 @@ export const WildlifeStrikeMonthlyChart: React.FC<WildlifeStrikeMonthlyChartProp
         </div>
       )}
 
-      {/* Inline Manual Input Table */}
-      <div className="p-5 print:px-0 print:py-3 space-y-4">
+      {/* Grafik Batang SVG Statis Khusus Cetak (Chrome Desktop & Android) */}
+      <div className="print-chart-static-only print-avoid-break py-2">
+        <PrintStaticBarChart
+          title={`Grafik Batang Operasional Tahun ${selectedYear} - ${metricLabelMap[barMetric]}`}
+          yearLabel={selectedYear}
+          metric={barMetric}
+          rows={chartData.map((r, idx) => ({ monthIndex: idx, ...r }))}
+        />
+      </div>
+
+      {/* Print-Only Clean Summary Table (No Input Artifacts, Labelled Empty Months) */}
+      <div className="print-only print-table-wrapper pt-2">
+        <table className="w-full text-left text-[9.5px] border-collapse border border-slate-400">
+          <thead>
+            <tr className="bg-slate-200 text-slate-900 font-bold border-b border-slate-400">
+              <th className="py-1 px-2 border border-slate-300">Bulan ({selectedYear})</th>
+              <th className="py-1 px-2 text-center border border-slate-300">Total Strike (WSR)</th>
+              <th className="py-1 px-2 text-center border border-slate-300">Ada Kerusakan</th>
+              <th className="py-1 px-2 text-center border border-slate-300">Tanpa Rusak</th>
+              <th className="py-1 px-2 text-center border border-slate-300">WHR (Occ)</th>
+              <th className="py-1 px-2 text-center border border-slate-300">Total Patroli</th>
+              <th className="py-1 px-2 text-center border border-slate-300">Satwa (Ekor)</th>
+              <th className="py-1 px-2 border border-slate-300">Catatan Operasional</th>
+            </tr>
+          </thead>
+          <tbody>
+            {MONTH_NAMES.map((m, idx) => {
+              const yearNum = Number(selectedYear) || 2026;
+              const row = formData[idx] || createEmptyMonthEntries(yearNum)[idx];
+              const noDmg = Math.max(0, toNumber(row.totalStrike) - toNumber(row.strikeWithDamage));
+              const meta = classifyMonthRowData(
+                {
+                  monthIndex: idx,
+                  totalStrike: toNumber(row.totalStrike),
+                  strikeWithDamage: toNumber(row.strikeWithDamage),
+                  totalOccurrence: toNumber(row.totalOccurrence),
+                  totalPatroli: toNumber(row.totalPatroli),
+                  totalSatwa: toNumber(row.totalSatwa),
+                  notes: row.notes
+                },
+                yearNum
+              );
+              const emptyTextClass = meta.isCurrentMonth
+                ? 'text-sky-700 italic font-sans font-semibold text-[8.5px]'
+                : 'text-slate-400 italic font-sans font-normal text-[8.5px]';
+              return (
+                <tr key={`stat-print-${m.key}`} className="border-b border-slate-300">
+                  <td className="py-1 px-2 font-bold border border-slate-300 whitespace-nowrap">{m.full}</td>
+                  <td className={`py-1 px-2 text-center border border-slate-300 ${meta.hasData ? 'font-mono font-bold' : emptyTextClass}`}>
+                    {formatMonthlyCellForReport(toNumber(row.totalStrike), meta)}
+                  </td>
+                  <td className={`py-1 px-2 text-center border border-slate-300 ${meta.hasData ? 'font-mono text-rose-700 font-bold' : emptyTextClass}`}>
+                    {formatMonthlyCellForReport(toNumber(row.strikeWithDamage), meta)}
+                  </td>
+                  <td className={`py-1 px-2 text-center border border-slate-300 ${meta.hasData ? 'font-mono' : emptyTextClass}`}>
+                    {formatMonthlyCellForReport(noDmg, meta)}
+                  </td>
+                  <td className={`py-1 px-2 text-center border border-slate-300 ${meta.hasData ? 'font-mono' : emptyTextClass}`}>
+                    {formatMonthlyCellForReport(toNumber(row.totalOccurrence), meta)}
+                  </td>
+                  <td className={`py-1 px-2 text-center border border-slate-300 ${meta.hasData ? 'font-mono' : emptyTextClass}`}>
+                    {formatMonthlyCellForReport(toNumber(row.totalPatroli), meta)}
+                  </td>
+                  <td className={`py-1 px-2 text-center border border-slate-300 ${meta.hasData ? 'font-mono' : emptyTextClass}`}>
+                    {formatMonthlyCellForReport(toNumber(row.totalSatwa), meta)}
+                  </td>
+                  <td className="py-1 px-2 border border-slate-300 text-slate-700">
+                    {row.notes && row.notes.trim().length > 0 ? row.notes : meta.noteFallback}
+                  </td>
+                </tr>
+              );
+            })}
+            <tr className="bg-slate-800 text-white font-bold">
+              <td className="py-1.5 px-2 border border-slate-400">TOTAL TAHUN {selectedYear}</td>
+              <td className="py-1.5 px-2 text-center font-mono border border-slate-400">{totals.totalStrike}</td>
+              <td className="py-1.5 px-2 text-center font-mono border border-slate-400">{totals.totalDamage}</td>
+              <td className="py-1.5 px-2 text-center font-mono border border-slate-400">{totals.totalNoDamage}</td>
+              <td className="py-1.5 px-2 text-center font-mono border border-slate-400">{totals.totalOccurrence}</td>
+              <td className="py-1.5 px-2 text-center font-mono border border-slate-400">{totals.totalPatroli}</td>
+              <td className="py-1.5 px-2 text-center font-mono border border-slate-400">{totals.totalSatwa.toLocaleString('id-ID')}</td>
+              <td className="py-1.5 px-2 border border-slate-400">{totals.filledMonths} dari 12 bulan terisi</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      {/* Inline Manual Input Table (Screen Only) */}
+      <div className="no-print p-5 space-y-4">
         <div className="no-print flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-slate-50 p-3 rounded-xl border border-slate-200 text-xs">
           <div className="flex items-center gap-2 text-slate-600">
             <Info className="w-4 h-4 text-sky-600 shrink-0" />
@@ -1121,7 +1294,7 @@ export const WildlifeStrikeMonthlyChart: React.FC<WildlifeStrikeMonthlyChartProp
           </div>
         </div>
 
-        <div className="overflow-x-auto rounded-xl border border-slate-200 print:border-slate-400 print:rounded-none">
+        <div className="overflow-x-auto rounded-xl border border-slate-200">
           <table className="w-full text-left text-xs border-collapse min-w-[780px] print:min-w-0">
             <thead>
               <tr className="bg-slate-100 border-b border-slate-200 text-slate-700 font-bold">

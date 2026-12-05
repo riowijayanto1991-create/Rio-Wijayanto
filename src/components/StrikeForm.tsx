@@ -37,6 +37,8 @@ import { WHMP_ZONES } from '../config/whmpRiskConfig';
 import { getCachedKkopConfig, getCachedKkopSurfaces } from '../services/kkopService';
 import { matchReportWithKkop } from '../utils/kkopGeoUtils';
 import { Layers } from 'lucide-react';
+import { useAuth } from '../context/AuthContext';
+import { getUserDraftStorageKey } from '../utils/offlineSyncQueue';
 
 interface StrikeFormProps {
   onSaveReport: (report: WildlifeStrikeReport) => void;
@@ -59,6 +61,8 @@ export const StrikeForm: React.FC<StrikeFormProps> = ({
   onOpenDutyRoster,
   existingReports = []
 }) => {
+  const { user } = useAuth();
+  const draftStorageKey = useMemo(() => getUserDraftStorageKey(user?.id, 'strike'), [user?.id]);
   const [createdAt] = useState<string>(() => initialData?.createdAt || new Date().toISOString());
   const [reportNumber, setReportNumber] = useState<string>(() => {
     if (initialData?.reportNumber) return initialData.reportNumber;
@@ -330,11 +334,11 @@ export const StrikeForm: React.FC<StrikeFormProps> = ({
   const [hasAutoDraft, setHasAutoDraft] = useState<boolean>(false);
   const [autoDraftTimestamp, setAutoDraftTimestamp] = useState<string>('');
 
-  // Check for auto-saved draft in localStorage on mount
+  // Check for auto-saved draft in localStorage on mount (scoped per user UID)
   useEffect(() => {
     if (!initialData) {
       try {
-        const raw = localStorage.getItem('whu_draft_strike_auto');
+        const raw = localStorage.getItem(draftStorageKey);
         if (raw) {
           const parsed = JSON.parse(raw);
           if (parsed && (parsed.hariTanggal || parsed.flightNumber || parsed.operatorAirline || parsed.kronologiStrike || (parsed.pod && parsed.pod.trim() !== ''))) {
@@ -344,11 +348,11 @@ export const StrikeForm: React.FC<StrikeFormProps> = ({
         }
       } catch {}
     }
-  }, [initialData]);
+  }, [initialData, draftStorageKey]);
 
   const loadAutoDraft = () => {
     try {
-      const raw = localStorage.getItem('whu_draft_strike_auto');
+      const raw = localStorage.getItem(draftStorageKey);
       if (raw) {
         const d = JSON.parse(raw);
         if (d.hariTanggal) setHariTanggal(d.hariTanggal);
@@ -408,7 +412,7 @@ export const StrikeForm: React.FC<StrikeFormProps> = ({
 
   const discardAutoDraft = () => {
     try {
-      localStorage.removeItem('whu_draft_strike_auto');
+      localStorage.removeItem(draftStorageKey);
     } catch {}
     setHasAutoDraft(false);
   };
@@ -470,7 +474,7 @@ export const StrikeForm: React.FC<StrikeFormProps> = ({
               fotos,
               _savedAt: new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })
             };
-            localStorage.setItem('whu_draft_strike_auto', JSON.stringify(draftData));
+            localStorage.setItem(draftStorageKey, JSON.stringify(draftData));
           }
         } catch {}
       }, 1500);
@@ -479,6 +483,7 @@ export const StrikeForm: React.FC<StrikeFormProps> = ({
   }, [
     initialData,
     savedSuccess,
+    draftStorageKey,
     hariTanggal,
     waktuKejadian,
     pleton,
@@ -545,7 +550,7 @@ export const StrikeForm: React.FC<StrikeFormProps> = ({
     setIsLastSavedDraft(asDraft);
     setSavedSuccess(true);
     try {
-      localStorage.removeItem('whu_draft_strike_auto');
+      localStorage.removeItem(draftStorageKey);
     } catch {}
   };
 
@@ -559,7 +564,7 @@ export const StrikeForm: React.FC<StrikeFormProps> = ({
   };
 
   return (
-    <form onSubmit={handleSave} className="max-w-4xl mx-auto bg-white rounded-xl border border-red-200 shadow-sm p-6 sm:p-8 text-slate-800 space-y-8">
+    <form onSubmit={handleSave} className="max-w-4xl mx-auto bg-white rounded-xl border border-red-200 shadow-sm p-4 sm:p-8 text-slate-800 space-y-6 sm:space-y-8">
       {/* Official Header */}
       <div className="border-b-2 border-red-600 pb-5">
         <div className="flex flex-col sm:flex-row items-center justify-between gap-3 text-center sm:text-left">

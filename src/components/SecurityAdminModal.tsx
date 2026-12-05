@@ -1,495 +1,508 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
-  Shield,
-  ShieldAlert,
   ShieldCheck,
   Users,
-  UserCheck,
-  UserPlus,
-  KeyRound,
   Lock,
-  Unlock,
   AlertTriangle,
   CheckCircle2,
-  XCircle,
   FileText,
   Clock,
   RefreshCw,
   Search,
-  Filter,
-  Check,
   X,
-  ExternalLink,
-  ChevronDown,
-  Building,
   Hash,
   Activity,
-  Layers
+  Layers,
+  UserPlus,
+  Trash2,
+  Sparkles,
+  FlaskConical,
+  KeyRound
 } from 'lucide-react';
-import { useAuth } from '../context/AuthContext';
-import { UserRole, AuditLogEntry, ChainVerificationResult, TwoPersonRequest } from '../types/security';
+import { createUserWithEmailAndPassword, getAuth, sendEmailVerification, signOut } from 'firebase/auth';
+import { useAuth, saveLocalLoginAliases } from '../context/AuthContext';
+import { UserRole, AuditLogEntry, ChainVerificationResult, AllowlistUserEntry } from '../types/security';
 import { ZoneConfigAdminPanel } from './ZoneConfigAdminPanel';
 import { KkopAdminPanel } from './KkopAdminPanel';
 import { ZoneConfigDocument } from '../types/zoneConfig';
-import { getLocalZoneConfig, subscribeToZoneConfig } from '../services/firestoreService';
+import {
+  getLocalZoneConfig,
+  subscribeToZoneConfig,
+  subscribeToAllowlistUsers,
+  saveAllowlistUserToFirestore,
+  deleteAllowlistUserFromFirestore,
+  subscribeToFirestoreAuditLogs
+} from '../services/firestoreService';
+import { BOOTSTRAP_ADMIN_EMAIL, getSecondaryProvisionerApp } from '../lib/firebase';
+import { authFetch } from '../utils/apiClient';
+import { recordAuditEvent } from '../services/auditService';
+import { fetchGeminiQuota, GeminiQuotaStatus } from '../utils/geminiAiService';
+import { getActiveRosterPersonnel, RosterPersonnel } from '../utils/dutyRosterService';
 
 interface SecurityAdminModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onOpenMfaEnrollment?: () => void;
-  onOpenPasswordChange?: () => void;
   initialTab?: 'users' | 'twoperson' | 'audit' | 'system' | 'zones' | 'kkop';
 }
+
+const ROLE_LABELS_ID: Record<UserRole, string> = {
+  SuperAdmin: 'Administrator Utama',
+  AirportAdmin: 'Administrator',
+  DataReviewer: 'Supervisor / Danpleton',
+  WildlifeOfficer: 'Petugas WHU',
+  Viewer: 'Viewer (Baca)'
+};
 
 export const SecurityAdminModal: React.FC<SecurityAdminModalProps> = ({
   isOpen,
   onClose,
-  onOpenMfaEnrollment,
-  onOpenPasswordChange,
   initialTab = 'users'
 }) => {
-  const { currentUser, sessionToken, hasPermission, activeSuperAdmins, superAdminWarning } = useAuth();
+  const { currentUser, isSuperAdmin, isAdmin, hasPermission, activeSuperAdmins } = useAuth();
 
-  const [activeTab, setActiveTab] = useState<'users' | 'twoperson' | 'audit' | 'system' | 'zones' | 'kkop'>(initialTab);
+  const [activeTab, setActiveTab] = useState<'users' | 'audit' | 'system' | 'zones' | 'kkop'>(
+    initialTab === 'twoperson' ? 'users' : initialTab
+  );
   const [zoneConfig, setZoneConfig] = useState<ZoneConfigDocument>(() => getLocalZoneConfig());
 
-  useEffect(() => {
-    if (!isOpen) return;
-    setActiveTab(initialTab);
-    const unsub = subscribeToZoneConfig((cfg) => setZoneConfig(cfg));
-    return () => unsub();
-  }, [isOpen, initialTab]);
-
-  // Users state
-  const [users, setUsers] = useState<any[]>([]);
+  // Allowlist users from Firestore
+  const [allowlistUsers, setAllowlistUsers] = useState<AllowlistUserEntry[]>([]);
   const [loadingUsers, setLoadingUsers] = useState(false);
   const [userSearch, setUserSearch] = useState('');
   const [roleFilter, setRoleFilter] = useState<string>('ALL');
+  const [userActionMsg, setUserActionMsg] = useState<string | null>(null);
 
-  // Create user form state
+  // Create/Edit user modal state
   const [showCreateUser, setShowCreateUser] = useState(false);
-  const [createUsername, setCreateUsername] = useState('');
   const [createEmail, setCreateEmail] = useState('');
   const [createFullName, setCreateFullName] = useState('');
   const [createNip, setCreateNip] = useState('');
-  const [createPleton, setCreatePleton] = useState('');
+  const [createJabatan, setCreateJabatan] = useState('Petugas WHU');
+  const [createPleton, setCreatePleton] = useState('Pleton Alpha');
   const [createRole, setCreateRole] = useState<UserRole>('WildlifeOfficer');
   const [createAirports, setCreateAirports] = useState<string>('WIII');
-  const [createPassword, setCreatePassword] = useState('');
+  const [createInitialPassword, setCreateInitialPassword] = useState('');
+  const [createIsTestAccount, setCreateIsTestAccount] = useState(false);
   const [createLoading, setCreateLoading] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
-  const [createSuccess, setCreateSuccess] = useState<string | null>(null);
 
-  // Reset password modal state
-  const [resetTargetUser, setResetTargetUser] = useState<any>(null);
-  const [resetNewPassword, setResetNewPassword] = useState('');
-  const [resetLoading, setResetLoading] = useState(false);
-  const [resetError, setResetError] = useState<string | null>(null);
-  const [userActionMsg, setUserActionMsg] = useState<string | null>(null);
-
-  // Two-Person requests state
-  const [twoPersonRequests, setTwoPersonRequests] = useState<TwoPersonRequest[]>([]);
-  const [loadingTwoPerson, setLoadingTwoPerson] = useState(false);
-  const [showSubmit2PModal, setShowSubmit2PModal] = useState(false);
-  const [targetUserFor2P, setTargetUserFor2P] = useState<any>(null);
-  const [action2P, setAction2P] = useState<'PROMOTE_SUPERADMIN' | 'REVOKE_SUPERADMIN'>('PROMOTE_SUPERADMIN');
-  const [reason2P, setReason2P] = useState('');
-  const [actorPassword2P, setActorPassword2P] = useState('');
-  const [submit2PError, setSubmit2PError] = useState<string | null>(null);
-  const [submit2PSuccess, setSubmit2PSuccess] = useState<string | null>(null);
-
-  // Approve request state
-  const [approvingRequestId, setApprovingRequestId] = useState<string | null>(null);
-  const [approverPassword, setApproverPassword] = useState('');
-  const [approveError, setApproveError] = useState<string | null>(null);
-
-  // Audit Log state
-  const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
+  // Audit Log state (merged Firestore + Server SHA-256 ledger)
+  const [firestoreLogs, setFirestoreLogs] = useState<AuditLogEntry[]>([]);
+  const [serverLogs, setServerLogs] = useState<AuditLogEntry[]>([]);
   const [loadingLogs, setLoadingLogs] = useState(false);
   const [auditActionFilter, setAuditActionFilter] = useState('');
-  const [auditAirportFilter, setAuditAirportFilter] = useState('*');
   const [chainResult, setChainResult] = useState<ChainVerificationResult | null>(null);
   const [verifyingChain, setVerifyingChain] = useState(false);
 
-  // Fetch Users
-  const fetchUsers = async () => {
-    if (!sessionToken) return;
+  // Gemini Quota
+  const [geminiQuota, setGeminiQuota] = useState<GeminiQuotaStatus | null>(null);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    setActiveTab(initialTab === 'twoperson' ? 'users' : initialTab);
+    const unsubZones = subscribeToZoneConfig(
+      (cfg) => setZoneConfig(cfg),
+      undefined,
+      hasPermission('Users.Manage') || isAdmin
+    );
+    return () => unsubZones();
+  }, [isOpen, initialTab, isAdmin]);
+
+  // Subscribe to Firestore Allowlist when modal opens on users tab
+  useEffect(() => {
+    if (!isOpen || !isAdmin) return;
     setLoadingUsers(true);
-    try {
-      const res = await fetch('/api/users', {
-        headers: { Authorization: `Bearer ${sessionToken}` }
-      });
-      if (res.ok) {
-        const data = await res.json();
-        setUsers(data.users || []);
+    const unsub = subscribeToAllowlistUsers(
+      (list) => {
+        setAllowlistUsers(list);
+        setLoadingUsers(false);
+        saveLocalLoginAliases(list);
+        void authFetch('/api/auth/sync-login-aliases', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ entries: list }),
+          skipAuthErrorEvent: true
+        }).catch(() => {});
+      },
+      (err) => {
+        setLoadingUsers(false);
+        setUserActionMsg(`Error: Gagal memuat daftar izin pengguna (${err.message})`);
       }
-    } catch (err) {
-      console.error('Failed to fetch users:', err);
-    } finally {
-      setLoadingUsers(false);
-    }
-  };
+    );
+    return () => unsub();
+  }, [isOpen, isAdmin]);
 
-  // Fetch Two-Person Requests
-  const fetchTwoPersonRequests = async () => {
-    if (!sessionToken) return;
-    setLoadingTwoPerson(true);
-    try {
-      const res = await fetch('/api/superadmin-requests', {
-        headers: { Authorization: `Bearer ${sessionToken}` }
-      });
-      if (res.ok) {
-        const data = await res.json();
-        setTwoPersonRequests(data.requests || []);
-      }
-    } catch (err) {
-      console.error('Failed to fetch 2P requests:', err);
-    } finally {
-      setLoadingTwoPerson(false);
-    }
-  };
-
-  // Fetch Audit Logs
-  const fetchAuditLogs = async () => {
-    if (!sessionToken) return;
+  // Subscribe to Firestore Audit Logs & Server SHA-256 Audit Logs when audit tab opens
+  const fetchServerAuditLogs = async () => {
     setLoadingLogs(true);
     try {
       let url = '/api/audit-logs?limit=150';
-      if (auditAirportFilter && auditAirportFilter !== '*') {
-        url += `&airportId=${encodeURIComponent(auditAirportFilter)}`;
-      }
       if (auditActionFilter.trim()) {
         url += `&action=${encodeURIComponent(auditActionFilter.trim())}`;
       }
-      const res = await fetch(url, {
-        headers: { Authorization: `Bearer ${sessionToken}` }
-      });
+      const res = await authFetch(url, { skipAuthErrorEvent: true });
       if (res.ok) {
         const data = await res.json();
-        setAuditLogs(data.logs || []);
+        setServerLogs(data.logs || []);
       }
-    } catch (err) {
-      console.error('Failed to fetch audit logs:', err);
+    } catch {
+      // Offline / non-blocking — Firestore logs remain visible
     } finally {
       setLoadingLogs(false);
     }
   };
 
-  // Verify Cryptographic Hash Chain
   const handleVerifyChain = async () => {
-    if (!sessionToken) return;
     setVerifyingChain(true);
     try {
-      const res = await fetch('/api/audit-logs/verify-chain', {
-        headers: { Authorization: `Bearer ${sessionToken}` }
-      });
+      const res = await authFetch('/api/audit-logs/verify-chain', { skipAuthErrorEvent: true });
       if (res.ok) {
         const data: ChainVerificationResult = await res.json();
         setChainResult(data);
       }
-    } catch (err) {
-      console.error('Failed to verify chain:', err);
+    } catch {
+      setChainResult({
+        isValid: false,
+        totalEntries: 0,
+        verifiedEntries: 0,
+        tamperedEntryId: null,
+        tamperedIndex: null,
+        message: 'Server verifikasi rantai tidak terjangkau saat ini (periksa koneksi internet).',
+        verifiedAt: new Date().toISOString()
+      });
     } finally {
       setVerifyingChain(false);
     }
   };
 
   useEffect(() => {
-    if (isOpen) {
-      if (activeTab === 'users') fetchUsers();
-      if (activeTab === 'twoperson') fetchTwoPersonRequests();
-      if (activeTab === 'audit') {
-        fetchAuditLogs();
-        handleVerifyChain();
-      }
+    if (!isOpen) return;
+    if (activeTab === 'audit') {
+      const unsubLogs = subscribeToFirestoreAuditLogs((items) => setFirestoreLogs(items));
+      fetchServerAuditLogs();
+      handleVerifyChain();
+      return () => unsubLogs();
     }
-  }, [isOpen, activeTab, sessionToken]);
+    if (activeTab === 'system') {
+      fetchGeminiQuota().then(setGeminiQuota).catch(() => {});
+    }
+  }, [isOpen, activeTab]);
+
+  const combinedAuditLogs = useMemo(() => {
+    const map = new Map<string, AuditLogEntry>();
+    for (const item of serverLogs) map.set(item.id, item);
+    for (const item of firestoreLogs) {
+      if (!map.has(item.id)) map.set(item.id, item);
+    }
+    const q = auditActionFilter.trim().toLowerCase();
+    return Array.from(map.values())
+      .filter((item) => {
+        if (!q) return true;
+        return `${item.action} ${item.actorEmail} ${item.entityType} ${item.entityId}`.toLowerCase().includes(q);
+      })
+      .sort((a, b) => b.timestamp.localeCompare(a.timestamp))
+      .slice(0, 150);
+  }, [firestoreLogs, serverLogs, auditActionFilter]);
 
   if (!isOpen) return null;
 
-  // Handle Create User
+  const isBootstrapAccount = (email: string) =>
+    email.trim().toLowerCase() === BOOTSTRAP_ADMIN_EMAIL.toLowerCase();
+
+  const isSelfAccount = (email: string) =>
+    email.trim().toLowerCase() === (currentUser?.email || '').trim().toLowerCase();
+
   const handleCreateUserSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setCreateLoading(true);
     setCreateError(null);
-    setCreateSuccess(null);
+
+    const normalizedEmail = createEmail.trim().toLowerCase();
+    if (!normalizedEmail || !normalizedEmail.includes('@')) {
+      setCreateError('Masukkan alamat email resmi yang valid.');
+      setCreateLoading(false);
+      return;
+    }
+
+    if (createInitialPassword && createInitialPassword.length < 8) {
+      setCreateError('Kata sandi awal minimal 8 karakter.');
+      setCreateLoading(false);
+      return;
+    }
+
+    if (createRole === 'SuperAdmin' && !isSuperAdmin) {
+      setCreateError('Hanya Administrator Utama (SuperAdmin) yang dapat menetapkan peran SuperAdmin.');
+      setCreateLoading(false);
+      return;
+    }
 
     try {
-      const airports = createAirports.split(',').map(a => a.trim().toUpperCase()).filter(Boolean);
-      const res = await fetch('/api/users', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${sessionToken}`
-        },
-        body: JSON.stringify({
-          username: createUsername.trim() || undefined,
-          email: createEmail,
-          fullName: createFullName,
-          nip: createNip.trim() || undefined,
-          pleton: createPleton.trim() || undefined,
-          role: createRole,
-          assignedAirports: airports,
-          initialPassword: createPassword
-        })
-      });
+      const airports = createAirports
+        .split(',')
+        .map((a) => a.trim().toUpperCase())
+        .filter(Boolean);
 
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || 'Gagal membuat pengguna');
+      const entry: AllowlistUserEntry = {
+        email: normalizedEmail,
+        fullName: createFullName.trim() || normalizedEmail,
+        role: createRole,
+        nip: createNip.trim() || undefined,
+        jabatan: createJabatan.trim() || ROLE_LABELS_ID[createRole],
+        pleton: createPleton.trim() || undefined,
+        assignedAirports: airports.length > 0 ? airports : ['WIII'],
+        isActive: true,
+        isTestAccount: createIsTestAccount,
+        createdAt: new Date().toISOString(),
+        createdBy: currentUser?.email || 'Administrator',
+        updatedAt: new Date().toISOString(),
+        updatedBy: currentUser?.email || 'Administrator'
+      };
+
+      await saveAllowlistUserToFirestore(entry);
+      saveLocalLoginAliases([entry]);
+      void authFetch('/api/auth/sync-login-aliases', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ entries: [...allowlistUsers.filter((u) => u.email !== entry.email), entry] }),
+        skipAuthErrorEvent: true
+      }).catch(() => {});
+
+      let authProvisionMsg = '';
+      if (createInitialPassword.trim().length >= 8) {
+        try {
+          const secApp = getSecondaryProvisionerApp();
+          const secAuth = getAuth(secApp);
+          const cred = await createUserWithEmailAndPassword(secAuth, normalizedEmail, createInitialPassword.trim());
+          await sendEmailVerification(cred.user).catch(() => {});
+          await signOut(secAuth).catch(() => {});
+          authProvisionMsg = ' Akun login Firebase Email/Password juga berhasil dibuat & email verifikasi dikirim.';
+        } catch (authErr: any) {
+          const code = String(authErr?.code || '');
+          if (code === 'auth/email-already-in-use') {
+            authProvisionMsg = ' Email sudah terdaftar di Firebase Auth (daftar izin allowlist diperbarui).';
+          } else {
+            authProvisionMsg = ` Daftar izin disimpan, namun pembuatan sandi Firebase gagal (${code || authErr?.message}). Pengguna tetap dapat login via Google jika memakai akun Google.`;
+          }
+        }
       }
 
-      setCreateSuccess(`Pengguna ${data.user.fullName} (${data.user.username || data.user.email}) berhasil dibuat.`);
-      setUserActionMsg(`Akun personel ${data.user.fullName} berhasil dibuat.`);
+      await recordAuditEvent({
+        action: 'ALLOWLIST_USER_UPSERT',
+        entityType: 'AllowlistUser',
+        entityId: normalizedEmail,
+        actorRole: currentUser?.role,
+        details: `Menambahkan/memperbarui ${normalizedEmail} dengan peran ${createRole}${createIsTestAccount ? ' [AKUN UJI]' : ''}`
+      });
+
+      setUserActionMsg(`Pengguna ${entry.fullName} (${normalizedEmail}) berhasil didaftarkan ke Allowlist.${authProvisionMsg}`);
       setShowCreateUser(false);
-      setCreateUsername('');
       setCreateEmail('');
       setCreateFullName('');
       setCreateNip('');
-      setCreatePleton('');
-      setCreatePassword('');
-      fetchUsers();
+      setCreateInitialPassword('');
+      setCreateIsTestAccount(false);
     } catch (err: any) {
-      setCreateError(err.message || 'Gagal membuat pengguna');
+      setCreateError(err?.message || 'Gagal menyimpan pengguna ke daftar izin.');
     } finally {
       setCreateLoading(false);
     }
   };
 
-  // Toggle User Active/Inactive Status
-  const handleToggleUserStatus = async (targetUser: any) => {
-    if (!sessionToken) return;
-    setUserActionMsg(null);
+  const handleChangeUserRole = async (target: AllowlistUserEntry, newRole: UserRole) => {
+    if (isSelfAccount(target.email)) {
+      setUserActionMsg('Error: Anda tidak dapat mengubah peran akun Anda sendiri.');
+      return;
+    }
+    if (isBootstrapAccount(target.email)) {
+      setUserActionMsg('Error: Akun Administrator Utama awal dilindungi dan tidak dapat diubah perannya dari panel ini.');
+      return;
+    }
+    if (newRole === 'SuperAdmin' && !isSuperAdmin) {
+      setUserActionMsg('Error: Hanya SuperAdmin yang dapat menetapkan peran SuperAdmin.');
+      return;
+    }
+
     try {
-      const res = await fetch(`/api/users/${targetUser.id}`, {
-        method: 'PATCH',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${sessionToken}`
-        },
-        body: JSON.stringify({ isActive: !targetUser.isActive })
+      await saveAllowlistUserToFirestore({
+        ...target,
+        role: newRole,
+        updatedAt: new Date().toISOString(),
+        updatedBy: currentUser?.email || 'Administrator'
       });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || 'Gagal mengubah status akun');
-      }
-      setUserActionMsg(
-        `Status akun ${targetUser.fullName} berhasil diubah menjadi ${!targetUser.isActive ? 'Aktif' : 'Nonaktif'}.`
-      );
-      fetchUsers();
+      await recordAuditEvent({
+        action: 'ALLOWLIST_ROLE_CHANGE',
+        entityType: 'AllowlistUser',
+        entityId: target.email,
+        actorRole: currentUser?.role,
+        details: `Peran ${target.email} diubah: ${target.role} -> ${newRole}`
+      });
+      setUserActionMsg(`Peran ${target.fullName} diperbarui menjadi ${ROLE_LABELS_ID[newRole]} (${newRole}).`);
     } catch (err: any) {
-      setUserActionMsg(`Error: ${err.message || 'Gagal mengubah status akun'}`);
+      setUserActionMsg(`Error: ${err?.message || 'Gagal mengubah peran'}`);
     }
   };
 
-  // Handle Admin Reset Password
-  const handleResetPasswordSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!resetTargetUser || !sessionToken) return;
-    setResetLoading(true);
-    setResetError(null);
+  const handleToggleUserStatus = async (target: AllowlistUserEntry) => {
+    if (isSelfAccount(target.email)) {
+      setUserActionMsg('Error: Anda tidak dapat menonaktifkan akun Anda sendiri.');
+      return;
+    }
+    if (isBootstrapAccount(target.email)) {
+      setUserActionMsg('Error: Akun Administrator Utama awal tidak dapat dinonaktifkan.');
+      return;
+    }
+
     try {
-      const res = await fetch(`/api/users/${resetTargetUser.id}/reset-password`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${sessionToken}`
-        },
-        body: JSON.stringify({ newPassword: resetNewPassword, mustChangePassword: false })
+      const nextActive = !target.isActive;
+      await saveAllowlistUserToFirestore({
+        ...target,
+        isActive: nextActive,
+        updatedAt: new Date().toISOString(),
+        updatedBy: currentUser?.email || 'Administrator'
       });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || 'Gagal memperbarui kata sandi');
-      }
-      setUserActionMsg(data.message || `Kata sandi ${resetTargetUser.fullName} berhasil direset.`);
-      setResetTargetUser(null);
-      setResetNewPassword('');
-      fetchUsers();
+      await recordAuditEvent({
+        action: 'ALLOWLIST_STATUS_TOGGLE',
+        entityType: 'AllowlistUser',
+        entityId: target.email,
+        actorRole: currentUser?.role,
+        details: `Status akun ${target.email} -> ${nextActive ? 'AKTIF' : 'NONAKTIF'}`
+      });
+      setUserActionMsg(`Status akun ${target.fullName} diubah menjadi ${nextActive ? 'Aktif' : 'Nonaktif'}.`);
     } catch (err: any) {
-      setResetError(err.message || 'Gagal memperbarui kata sandi');
-    } finally {
-      setResetLoading(false);
+      setUserActionMsg(`Error: ${err?.message || 'Gagal mengubah status akun'}`);
     }
   };
 
-  // Handle Submit Two-Person Request
-  const handleSubmit2P = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setSubmit2PError(null);
-    setSubmit2PSuccess(null);
-
-    if (!targetUserFor2P) return;
-
+  const handleToggleTestFlag = async (target: AllowlistUserEntry) => {
+    if (isBootstrapAccount(target.email)) return;
     try {
-      const res = await fetch('/api/superadmin-requests', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${sessionToken}`
-        },
-        body: JSON.stringify({
-          targetUserId: targetUserFor2P.id,
-          action: action2P,
-          reason: reason2P,
-          actorPassword: actorPassword2P
-        })
+      const nextTest = !target.isTestAccount;
+      await saveAllowlistUserToFirestore({
+        ...target,
+        isTestAccount: nextTest,
+        updatedAt: new Date().toISOString(),
+        updatedBy: currentUser?.email || 'Administrator'
       });
-
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || 'Gagal mengajukan permintaan');
-      }
-
-      setSubmit2PSuccess(data.message || 'Permintaan Two-Person Rule berhasil diajukan.');
-      setShowSubmit2PModal(false);
-      setReason2P('');
-      setActorPassword2P('');
-      fetchTwoPersonRequests();
+      await recordAuditEvent({
+        action: 'ALLOWLIST_TEST_FLAG',
+        entityType: 'AllowlistUser',
+        entityId: target.email,
+        actorRole: currentUser?.role,
+        details: `Penanda akun uji ${target.email} -> ${nextTest ? 'AKUN UJI' : 'PRODUKSI'}`
+      });
+      setUserActionMsg(`Akun ${target.fullName} ditandai sebagai ${nextTest ? 'AKUN UJI' : 'AKUN PRODUKSI'}.`);
     } catch (err: any) {
-      setSubmit2PError(err.message || 'Gagal mengajukan permintaan');
+      setUserActionMsg(`Error: ${err?.message || 'Gagal mengubah penanda akun uji'}`);
     }
   };
 
-  // Handle Approve Two-Person Request
-  const handleApprove2P = async (requestId: string) => {
-    setApproveError(null);
+  const handleDeleteUser = async (target: AllowlistUserEntry) => {
+    if (isSelfAccount(target.email) || isBootstrapAccount(target.email)) {
+      setUserActionMsg('Error: Akun ini tidak dapat dihapus dari daftar izin.');
+      return;
+    }
     try {
-      const res = await fetch(`/api/superadmin-requests/${requestId}/approve`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${sessionToken}`
-        },
-        body: JSON.stringify({ approverPassword })
+      await deleteAllowlistUserFromFirestore(target.email);
+      await recordAuditEvent({
+        action: 'ALLOWLIST_USER_DELETE',
+        entityType: 'AllowlistUser',
+        entityId: target.email,
+        actorRole: currentUser?.role,
+        details: `Menghapus ${target.email} dari daftar izin allowlist`
       });
-
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || 'Gagal menyetujui permintaan');
-      }
-
-      setApprovingRequestId(null);
-      setApproverPassword('');
-      fetchTwoPersonRequests();
-      fetchUsers();
+      setUserActionMsg(`Pengguna ${target.email} telah dihapus dari daftar izin akses.`);
     } catch (err: any) {
-      setApproveError(err.message || 'Gagal memproses persetujuan');
+      setUserActionMsg(`Error: ${err?.message || 'Gagal menghapus pengguna'}`);
     }
   };
 
-  // Filtered users
-  const filteredUsers = users.filter(u => {
-    const searchable = `${u.fullName || ''} ${u.username || ''} ${u.email || ''} ${u.nip || ''} ${u.pleton || ''}`.toLowerCase();
+  const filteredUsers = allowlistUsers.filter((u) => {
+    const searchable = `${u.fullName || ''} ${u.email || ''} ${u.nip || ''} ${u.pleton || ''}`.toLowerCase();
     const matchSearch = searchable.includes(userSearch.toLowerCase());
     const matchRole = roleFilter === 'ALL' || u.role === roleFilter;
     return matchSearch && matchRole;
   });
 
   return (
-    <div className="fixed inset-0 z-60 bg-black/75 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5 overflow-y-auto">
-      <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-5xl w-full border border-slate-200 dark:border-slate-800 shadow-2xl flex flex-col max-h-[92vh] overflow-hidden animate-in fade-in zoom-in-95">
-        
+    <div className="fixed inset-0 z-60 bg-black/75 backdrop-blur-xs flex items-center justify-center p-2 sm:p-5 overflow-y-auto">
+      <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-5xl w-full border border-slate-200 dark:border-slate-800 shadow-2xl flex flex-col max-h-[94vh] overflow-hidden animate-in fade-in zoom-in-95">
         {/* Header */}
-        <div className="p-4 sm:p-5 bg-slate-900 text-white flex items-center justify-between border-b border-slate-800">
-          <div className="flex items-center gap-3">
-            <div className="p-2.5 rounded-xl bg-blue-600/20 text-blue-400 border border-blue-500/30">
+        <div className="p-4 sm:p-5 bg-slate-900 text-white flex items-center justify-between border-b border-slate-800 gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="p-2.5 rounded-xl bg-blue-600/20 text-blue-400 border border-blue-500/30 shrink-0">
               <ShieldCheck className="w-6 h-6" />
             </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <h3 className="font-extrabold text-base sm:text-lg text-white">
-                  Sistem Keamanan, RBAC &amp; Audit Log Bandara
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 flex-wrap">
+                <h3 className="font-extrabold text-sm sm:text-lg text-white truncate">
+                  Pusat Keamanan, RBAC &amp; Audit Log
                 </h3>
                 <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-blue-500/20 text-blue-300 border border-blue-500/30">
-                  WIII SAFETY REGULATION
+                  ALLOWLIST ZERO-TRUST
                 </span>
               </div>
-              <p className="text-xs text-slate-400 mt-0.5">
-                Role-Based Access Control, Multi-Airport Scope, Two-Person Rule, dan Rantai Hash Kriptografis SHA-256.
+              <p className="text-[11px] sm:text-xs text-slate-400 mt-0.5 truncate">
+                Daftar Izin Akun Firebase, Kontrol Peran Server-Side, &amp; Log Audit Operasional.
               </p>
             </div>
           </div>
 
           <button
+            type="button"
             onClick={onClose}
-            className="p-1.5 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800 transition cursor-pointer"
+            className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-slate-400 hover:text-white hover:bg-slate-800 transition cursor-pointer shrink-0"
             title="Tutup panel"
+            aria-label="Tutup panel"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        {/* SuperAdmin Warning Banner if < 2 SuperAdmins (Requirement: Enforce min 2 recommendation) */}
-        {superAdminWarning && (
-          <div className="px-4 py-2.5 bg-amber-500/10 border-b border-amber-500/30 text-amber-800 dark:text-amber-200 text-xs flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
-              <span>{superAdminWarning}</span>
-            </div>
-            <span className="text-[10px] font-bold font-mono px-2 py-0.5 rounded bg-amber-500/20 text-amber-700 dark:text-amber-300">
-              {activeSuperAdmins} SuperAdmin Aktif
-            </span>
-          </div>
-        )}
-
         {/* Tab Navigation */}
-        <div className="px-4 sm:px-6 pt-3 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/50 flex flex-wrap gap-2 text-xs font-bold">
+        <div className="px-3 sm:px-6 pt-2.5 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/50 flex flex-wrap gap-1.5 text-xs font-bold">
           <button
+            type="button"
             onClick={() => setActiveTab('users')}
-            className={`px-3.5 py-2 rounded-t-xl transition border-b-2 flex items-center gap-1.5 cursor-pointer ${
+            className={`min-h-[44px] px-3 py-2 rounded-t-xl transition border-b-2 flex items-center gap-1.5 cursor-pointer ${
               activeTab === 'users'
                 ? 'border-blue-600 text-blue-600 dark:text-blue-400 bg-white dark:bg-slate-800 shadow-2xs'
                 : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
             }`}
           >
             <Users className="w-4 h-4" />
-            <span>Daftar Pengguna &amp; Peran ({users.length})</span>
+            <span>Daftar Izin Pengguna ({allowlistUsers.length})</span>
           </button>
 
           <button
-            onClick={() => setActiveTab('twoperson')}
-            className={`px-3.5 py-2 rounded-t-xl transition border-b-2 flex items-center gap-1.5 cursor-pointer ${
-              activeTab === 'twoperson'
-                ? 'border-blue-600 text-blue-600 dark:text-blue-400 bg-white dark:bg-slate-800 shadow-2xs'
-                : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-            }`}
-          >
-            <KeyRound className="w-4 h-4" />
-            <span>Persetujuan Two-Person Rule</span>
-            {twoPersonRequests.length > 0 && (
-              <span className="ml-1 px-1.5 py-0.2 rounded-full text-[10px] font-mono bg-rose-600 text-white">
-                {twoPersonRequests.length}
-              </span>
-            )}
-          </button>
-
-          <button
+            type="button"
             onClick={() => setActiveTab('audit')}
-            className={`px-3.5 py-2 rounded-t-xl transition border-b-2 flex items-center gap-1.5 cursor-pointer ${
+            className={`min-h-[44px] px-3 py-2 rounded-t-xl transition border-b-2 flex items-center gap-1.5 cursor-pointer ${
               activeTab === 'audit'
                 ? 'border-blue-600 text-blue-600 dark:text-blue-400 bg-white dark:bg-slate-800 shadow-2xs'
                 : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
             }`}
           >
             <FileText className="w-4 h-4" />
-            <span>Audit Log Rantai Hash SHA-256</span>
+            <span>Audit Log ({combinedAuditLogs.length})</span>
           </button>
 
           <button
+            type="button"
             onClick={() => setActiveTab('system')}
-            className={`px-3.5 py-2 rounded-t-xl transition border-b-2 flex items-center gap-1.5 cursor-pointer ${
+            className={`min-h-[44px] px-3 py-2 rounded-t-xl transition border-b-2 flex items-center gap-1.5 cursor-pointer ${
               activeTab === 'system'
                 ? 'border-blue-600 text-blue-600 dark:text-blue-400 bg-white dark:bg-slate-800 shadow-2xs'
                 : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
             }`}
           >
             <Activity className="w-4 h-4" />
-            <span>Kebijakan Keamanan &amp; Sesi</span>
+            <span>Keamanan, AI &amp; Admin Pertama</span>
           </button>
 
           <button
+            type="button"
             onClick={() => setActiveTab('zones')}
-            className={`px-3.5 py-2 rounded-t-xl transition border-b-2 flex items-center gap-1.5 cursor-pointer ${
+            className={`min-h-[44px] px-3 py-2 rounded-t-xl transition border-b-2 flex items-center gap-1.5 cursor-pointer ${
               activeTab === 'zones'
                 ? 'border-blue-600 text-blue-600 dark:text-blue-400 bg-white dark:bg-slate-800 shadow-2xs'
                 : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
@@ -500,452 +513,344 @@ export const SecurityAdminModal: React.FC<SecurityAdminModalProps> = ({
           </button>
 
           <button
+            type="button"
             onClick={() => setActiveTab('kkop')}
-            className={`px-3.5 py-2 rounded-t-xl transition border-b-2 flex items-center gap-1.5 cursor-pointer ${
+            className={`min-h-[44px] px-3 py-2 rounded-t-xl transition border-b-2 flex items-center gap-1.5 cursor-pointer ${
               activeTab === 'kkop'
                 ? 'border-blue-600 text-blue-600 dark:text-blue-400 bg-white dark:bg-slate-800 shadow-2xs'
                 : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
             }`}
           >
             <Layers className="w-4 h-4" />
-            <span>Data &amp; Konfigurasi KKOP</span>
+            <span>Data &amp; GeoJSON KKOP</span>
           </button>
         </div>
 
         {/* Tab Body */}
-        <div className="p-4 sm:p-6 overflow-y-auto flex-1 space-y-4">
-          
-          {/* TAB 1: USERS & ROLES */}
+        <div className="p-3.5 sm:p-6 overflow-y-auto flex-1 space-y-4">
+          {/* TAB 1: ALLOWLIST USERS & ROLES */}
           {activeTab === 'users' && (
             <div className="space-y-4">
-              <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
-                <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
-                  {/* Search */}
-                  <div className="relative flex-1 sm:w-64">
-                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2.5" />
+              <div className="p-3 rounded-xl bg-sky-50 dark:bg-sky-950/30 border border-sky-200 dark:border-sky-800 text-xs text-sky-900 dark:text-sky-100 flex items-start gap-2.5">
+                <KeyRound className="w-4 h-4 text-sky-600 shrink-0 mt-0.5" />
+                <div>
+                  <p className="font-bold">Pendaftaran Bebas Dinonaktifkan (Strict Allowlist)</p>
+                  <p className="text-[11px] text-sky-800/90 dark:text-sky-200/80 mt-0.5">
+                    Hanya email yang terdaftar &amp; berstatus <strong>Aktif</strong> di tabel ini (plus akun Administrator Utama awal <span className="font-mono font-bold">{BOOTSTRAP_ADMIN_EMAIL}</span>) yang dapat mengakses sistem. Pengguna tidak dapat mengubah perannya sendiri (dikunci di Firestore Security Rules).
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-2 flex-1">
+                  <div className="relative flex-1 min-w-[200px] sm:max-w-xs">
+                    <Search className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
                     <input
                       type="text"
                       value={userSearch}
-                      onChange={e => setUserSearch(e.target.value)}
-                      placeholder="Cari nama, username, NIP, atau email..."
-                      className="w-full pl-8 pr-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 text-xs bg-white dark:bg-slate-800 focus:ring-1 focus:ring-blue-500"
+                      onChange={(e) => setUserSearch(e.target.value)}
+                      placeholder="Cari nama, email, NIP, pleton..."
+                      className="w-full min-h-[44px] pl-9 pr-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-base sm:text-xs bg-white dark:bg-slate-800"
                     />
                   </div>
 
-                  {/* Role filter */}
                   <select
                     value={roleFilter}
-                    onChange={e => setRoleFilter(e.target.value)}
-                    className="px-2.5 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 text-xs bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200"
+                    onChange={(e) => setRoleFilter(e.target.value)}
+                    className="min-h-[44px] px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-base sm:text-xs bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200"
                   >
                     <option value="ALL">Semua Peran</option>
-                    <option value="SuperAdmin">SuperAdmin</option>
-                    <option value="AirportAdmin">AirportAdmin</option>
-                    <option value="WildlifeOfficer">WildlifeOfficer</option>
-                    <option value="DataReviewer">DataReviewer</option>
+                    <option value="SuperAdmin">Administrator Utama</option>
+                    <option value="AirportAdmin">Administrator</option>
+                    <option value="DataReviewer">Supervisor / Danpleton</option>
+                    <option value="WildlifeOfficer">Petugas WHU</option>
                     <option value="Viewer">Viewer</option>
                   </select>
-
-                  <button
-                    onClick={fetchUsers}
-                    className="p-1.5 rounded-xl border border-slate-300 dark:border-slate-700 hover:bg-slate-100 text-slate-600 dark:text-slate-300 cursor-pointer"
-                    title="Segarkan daftar pengguna"
-                  >
-                    <RefreshCw className={`w-3.5 h-3.5 ${loadingUsers ? 'animate-spin' : ''}`} />
-                  </button>
                 </div>
 
                 {hasPermission('Users.Manage') && (
                   <button
-                    onClick={() => setShowCreateUser(true)}
-                    className="px-3.5 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs flex items-center gap-1.5 cursor-pointer shadow-sm transition"
+                    type="button"
+                    onClick={() => {
+                      setCreateError(null);
+                      setShowCreateUser(true);
+                    }}
+                    className="min-h-[44px] px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer shadow-sm transition"
                   >
-                    <UserPlus className="w-3.5 h-3.5" />
-                    <span>Tambah Pengguna Baru</span>
+                    <UserPlus className="w-4 h-4" />
+                    <span>Daftarkan Akun Baru</span>
                   </button>
                 )}
               </div>
 
               {userActionMsg && (
-                <div className={`p-2.5 rounded-xl text-xs border flex items-center justify-between ${
-                  userActionMsg.startsWith('Error:')
-                    ? 'bg-rose-50 border-rose-200 text-rose-700'
-                    : 'bg-emerald-50 border-emerald-200 text-emerald-800'
-                }`}>
+                <div
+                  className={`p-3 rounded-xl text-xs border flex items-center justify-between gap-2 ${
+                    userActionMsg.startsWith('Error:')
+                      ? 'bg-rose-50 border-rose-200 text-rose-700'
+                      : 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                  }`}
+                >
                   <span>{userActionMsg}</span>
-                  <button onClick={() => setUserActionMsg(null)} className="text-[11px] font-bold px-1.5">✕</button>
+                  <button
+                    type="button"
+                    onClick={() => setUserActionMsg(null)}
+                    className="text-xs font-bold px-2 py-1 cursor-pointer"
+                  >
+                    ✕
+                  </button>
                 </div>
               )}
 
               {/* Users Table */}
               <div className="rounded-xl border border-slate-200 dark:border-slate-800 overflow-x-auto shadow-2xs">
-                <table className="w-full text-left text-xs divide-y divide-slate-200 dark:divide-slate-800">
+                <table className="w-full text-left text-xs divide-y divide-slate-200 dark:divide-slate-800 min-w-[680px]">
                   <thead className="bg-slate-50 dark:bg-slate-800/80 text-[11px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
                     <tr>
-                      <th className="py-2.5 px-3">Personel, Username &amp; Email</th>
-                      <th className="py-2.5 px-3">Peran (Role)</th>
-                      <th className="py-2.5 px-3">Bandara / Pleton</th>
-                      <th className="py-2.5 px-3">Status MFA</th>
-                      <th className="py-2.5 px-3">Status Akun</th>
-                      <th className="py-2.5 px-3 text-right">Aksi</th>
+                      <th className="py-2.5 px-3">Personel &amp; Email</th>
+                      <th className="py-2.5 px-3">Peran Akses</th>
+                      <th className="py-2.5 px-3">Unit / Bandara</th>
+                      <th className="py-2.5 px-3">Jenis &amp; Status</th>
+                      <th className="py-2.5 px-3 text-right">Kontrol Admin</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60 bg-white dark:bg-slate-900">
-                    {filteredUsers.map(u => {
-                      const isSelf = currentUser?.id === u.id;
-                      const isSuper = u.role === 'SuperAdmin';
+                    {loadingUsers ? (
+                      <tr>
+                        <td colSpan={5} className="py-8 text-center text-slate-400">
+                          Memuat daftar izin dari Firestore...
+                        </td>
+                      </tr>
+                    ) : filteredUsers.length === 0 ? (
+                      <tr>
+                        <td colSpan={5} className="py-8 text-center text-slate-400">
+                          Belum ada akun terdaftar pada daftar izin sesuai filter ini. Klik "Daftarkan Akun Baru" untuk menambahkan petugas atau supervisor.
+                        </td>
+                      </tr>
+                    ) : (
+                      filteredUsers.map((u) => {
+                        const isSelf = isSelfAccount(u.email);
+                        const isBoot = isBootstrapAccount(u.email);
+                        const protectedUser = isSelf || isBoot;
 
-                      return (
-                        <tr key={u.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
-                          <td className="py-2.5 px-3">
-                            <div className="font-bold text-slate-900 dark:text-white flex items-center gap-1.5 flex-wrap">
-                              <span>{u.fullName}</span>
-                              {u.nip && (
-                                <span className="px-1.5 py-0.2 rounded text-[9.5px] font-mono bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300 border border-slate-200 dark:border-slate-700">
-                                  NIP {u.nip}
-                                </span>
+                        return (
+                          <tr key={u.email} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
+                            <td className="py-2.5 px-3">
+                              <div className="font-bold text-slate-900 dark:text-white flex items-center gap-1.5 flex-wrap">
+                                <span>{u.fullName}</span>
+                                {u.nip && (
+                                  <span className="px-1.5 py-0.2 rounded text-[10px] font-mono bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300 border border-slate-200 dark:border-slate-700">
+                                    NIP {u.nip}
+                                  </span>
+                                )}
+                                {isSelf && (
+                                  <span className="px-1.5 py-0.2 rounded text-[9.5px] font-mono bg-blue-100 text-blue-800">
+                                    Anda
+                                  </span>
+                                )}
+                                {isBoot && (
+                                  <span className="px-1.5 py-0.2 rounded text-[9.5px] font-mono bg-purple-100 text-purple-800">
+                                    Bootstrap
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-[11px] text-sky-700 dark:text-sky-400 font-mono mt-0.5">
+                                {u.email}
+                              </div>
+                            </td>
+
+                            <td className="py-2.5 px-3">
+                              <select
+                                value={u.role}
+                                disabled={protectedUser || (u.role === 'SuperAdmin' && !isSuperAdmin)}
+                                onChange={(e) => handleChangeUserRole(u, e.target.value as UserRole)}
+                                className="min-h-[36px] px-2 py-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold disabled:opacity-60"
+                              >
+                                <option value="WildlifeOfficer">Petugas WHU</option>
+                                <option value="DataReviewer">Supervisor / Danpleton</option>
+                                <option value="AirportAdmin">Administrator</option>
+                                {isSuperAdmin && <option value="SuperAdmin">Administrator Utama</option>}
+                                <option value="Viewer">Viewer</option>
+                              </select>
+                            </td>
+
+                            <td className="py-2.5 px-3">
+                              <div className="font-mono text-[11px] text-slate-700 dark:text-slate-300 font-semibold">
+                                {(u.assignedAirports || ['WIII']).join(', ')}
+                              </div>
+                              {u.pleton && (
+                                <div className="text-[10px] text-slate-500">{u.pleton}</div>
                               )}
-                              {isSelf && (
-                                <span className="px-1.5 py-0.2 rounded text-[9px] font-mono bg-blue-100 text-blue-800 dark:bg-blue-900/60 dark:text-blue-300">
-                                  Anda
-                                </span>
-                              )}
-                            </div>
-                            <div className="text-[11px] text-sky-700 dark:text-sky-400 font-mono font-semibold mt-0.5">
-                              {u.username ? `@${u.username}` : '-'} <span className="text-slate-400 font-normal">• {u.email}</span>
-                            </div>
-                          </td>
+                            </td>
 
-                          <td className="py-2.5 px-3">
-                            <span className={`px-2 py-0.5 rounded text-[10.5px] font-bold ${
-                              u.role === 'SuperAdmin' ? 'bg-purple-100 text-purple-800 dark:bg-purple-950/60 dark:text-purple-300 border border-purple-200' :
-                              u.role === 'AirportAdmin' ? 'bg-blue-100 text-blue-800 dark:bg-blue-950/60 dark:text-blue-300 border border-blue-200' :
-                              u.role === 'DataReviewer' ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300 border border-amber-200' :
-                              u.role === 'WildlifeOfficer' ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300 border border-emerald-200' :
-                              'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
-                            }`}>
-                              {u.role}
-                            </span>
-                          </td>
-
-                          <td className="py-2.5 px-3">
-                            <div className="font-mono text-[11px]">
-                              {u.assignedAirports.includes('*') ? (
-                                <span className="text-emerald-600 font-bold">Semua Bandara (*)</span>
-                              ) : (
-                                <span className="text-slate-700 dark:text-slate-300 font-semibold">{u.assignedAirports.join(', ')}</span>
-                              )}
-                            </div>
-                            {u.pleton && (
-                              <div className="text-[10px] text-slate-500 dark:text-slate-400">{u.pleton}</div>
-                            )}
-                          </td>
-
-                          <td className="py-2.5 px-3">
-                            {u.mfaEnrolled ? (
-                              <span className="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400 font-semibold text-[11px]">
-                                <CheckCircle2 className="w-3.5 h-3.5" />
-                                <span>Aktif (TOTP)</span>
-                              </span>
-                            ) : (
-                              <span className="inline-flex items-center gap-1 text-slate-400 text-[11px]">
-                                <XCircle className="w-3.5 h-3.5" />
-                                <span>Belum Aktif</span>
-                              </span>
-                            )}
-                          </td>
-
-                          <td className="py-2.5 px-3">
-                            {u.isLocked ? (
-                              <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-rose-100 text-rose-800">
-                                Terkunci
-                              </span>
-                            ) : u.isActive ? (
-                              <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-100 text-emerald-800">
-                                Aktif
-                              </span>
-                            ) : (
-                              <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-slate-200 text-slate-600">
-                                Nonaktif
-                              </span>
-                            )}
-                          </td>
-
-                          <td className="py-2.5 px-3 text-right">
-                            <div className="flex items-center justify-end gap-1.5 flex-wrap">
-                              {hasPermission('Users.Manage') && (!isSuper || currentUser?.role === 'SuperAdmin') && (
-                                <button
-                                  onClick={() => {
-                                    setResetTargetUser(u);
-                                    setResetNewPassword('');
-                                    setResetError(null);
-                                  }}
-                                  className="px-2 py-1 rounded bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-[10px] font-bold border border-slate-200 dark:border-slate-700 cursor-pointer"
-                                  title="Atur ulang kata sandi pengguna"
-                                >
-                                  Reset Sandi
-                                </button>
-                              )}
-
-                              {hasPermission('Users.Manage') && !isSelf && (!isSuper || currentUser?.role === 'SuperAdmin') && (
-                                <button
-                                  onClick={() => handleToggleUserStatus(u)}
-                                  className={`px-2 py-1 rounded text-[10px] font-bold border cursor-pointer ${
-                                    u.isActive
-                                      ? 'bg-amber-50 hover:bg-amber-100 text-amber-800 border-amber-200'
-                                      : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border-emerald-200'
+                            <td className="py-2.5 px-3">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span
+                                  className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                                    u.isActive ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-600'
                                   }`}
                                 >
-                                  {u.isActive ? 'Nonaktifkan' : 'Aktifkan'}
-                                </button>
-                              )}
+                                  {u.isActive ? 'Aktif' : 'Nonaktif'}
+                                </span>
+                                {u.isTestAccount && (
+                                  <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-300 flex items-center gap-1">
+                                    <FlaskConical className="w-3 h-3" />
+                                    AKUN UJI
+                                  </span>
+                                )}
+                              </div>
+                            </td>
 
-                              {/* If user is not SuperAdmin and current user is SuperAdmin, allow requesting promotion */}
-                              {currentUser?.role === 'SuperAdmin' && !isSuper && !isSelf && (
-                                <button
-                                  onClick={() => {
-                                    setTargetUserFor2P(u);
-                                    setAction2P('PROMOTE_SUPERADMIN');
-                                    setShowSubmit2PModal(true);
-                                  }}
-                                  className="px-2 py-1 rounded bg-purple-50 hover:bg-purple-100 text-purple-700 text-[10px] font-bold border border-purple-200 cursor-pointer"
-                                  title="Ajukan promosi ke SuperAdmin via Two-Person Rule"
-                                >
-                                  Ajukan SuperAdmin
-                                </button>
-                              )}
-
-                              {currentUser?.role === 'SuperAdmin' && isSuper && !isSelf && (
-                                <button
-                                  onClick={() => {
-                                    setTargetUserFor2P(u);
-                                    setAction2P('REVOKE_SUPERADMIN');
-                                    setShowSubmit2PModal(true);
-                                  }}
-                                  className="px-2 py-1 rounded bg-rose-50 hover:bg-rose-100 text-rose-700 text-[10px] font-bold border border-rose-200 cursor-pointer"
-                                  title="Ajukan pencabutan SuperAdmin via Two-Person Rule"
-                                >
-                                  Cabut SuperAdmin
-                                </button>
-                              )}
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })}
+                            <td className="py-2.5 px-3 text-right">
+                              <div className="flex items-center justify-end gap-1.5 flex-wrap">
+                                {!protectedUser && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleToggleTestFlag(u)}
+                                      className="px-2 py-1.5 rounded border border-amber-200 bg-amber-50 hover:bg-amber-100 text-amber-800 text-[10px] font-bold cursor-pointer"
+                                      title="Tandai / batalkan sebagai Akun Uji"
+                                    >
+                                      {u.isTestAccount ? 'Set Produksi' : 'Set Uji'}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleToggleUserStatus(u)}
+                                      className={`px-2 py-1.5 rounded text-[10px] font-bold border cursor-pointer ${
+                                        u.isActive
+                                          ? 'bg-slate-100 hover:bg-slate-200 text-slate-800 border-slate-300'
+                                          : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border-emerald-200'
+                                      }`}
+                                    >
+                                      {u.isActive ? 'Nonaktifkan' : 'Aktifkan'}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleDeleteUser(u)}
+                                      className="p-1.5 rounded border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 cursor-pointer"
+                                      title="Hapus dari daftar izin"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                    </button>
+                                  </>
+                                )}
+                                {protectedUser && (
+                                  <span className="text-[10px] text-slate-400 italic">Dilindungi</span>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
                   </tbody>
                 </table>
               </div>
             </div>
           )}
 
-          {/* TAB 2: TWO-PERSON RULE APPROVALS */}
-          {activeTab === 'twoperson' && (
-            <div className="space-y-4">
-              <div className="p-3.5 rounded-xl bg-purple-50 dark:bg-purple-950/30 border border-purple-200 dark:border-purple-800 text-purple-900 dark:text-purple-200 text-xs space-y-1">
-                <div className="flex items-center gap-2 font-bold text-sm">
-                  <KeyRound className="w-4 h-4 text-purple-600" />
-                  <span>Prosedur Keamanan Tingkat Tinggi (Two-Person Rule)</span>
-                </div>
-                <p className="text-[11px] leading-relaxed">
-                  Pemberian atau pencabutan hak istimewa <strong>SuperAdmin</strong> tidak dapat dilakukan oleh satu orang saja. Pengajuan membutuhkan input kata sandi aktor awal dan wajib disetujui oleh <strong>SuperAdmin kedua</strong> yang berbeda. Permintaan otomatis kedaluwarsa dalam 24 jam.
-                </p>
-              </div>
-
-              {loadingTwoPerson ? (
-                <div className="p-8 text-center text-slate-400">Memuat permintaan pending...</div>
-              ) : twoPersonRequests.length === 0 ? (
-                <div className="p-8 rounded-xl border border-slate-200 dark:border-slate-800 text-center space-y-2">
-                  <ShieldCheck className="w-10 h-10 text-emerald-500 mx-auto" />
-                  <h4 className="font-bold text-slate-800 dark:text-slate-200 text-sm">Tidak Ada Permintaan Pending</h4>
-                  <p className="text-xs text-slate-400 max-w-md mx-auto">
-                    Semua pengajuan hak akses SuperAdmin telah diproses atau kedaluwarsa.
-                  </p>
-                </div>
-              ) : (
-                <div className="space-y-3">
-                  {twoPersonRequests.map(req => {
-                    const isActor = currentUser?.id === req.actorUserId;
-
-                    return (
-                      <div
-                        key={req.id}
-                        className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xs space-y-3"
-                      >
-                        <div className="flex items-start justify-between gap-3">
-                          <div>
-                            <div className="flex items-center gap-2">
-                              <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                                req.action === 'PROMOTE_SUPERADMIN' ? 'bg-purple-100 text-purple-800' : 'bg-rose-100 text-rose-800'
-                              }`}>
-                                {req.action === 'PROMOTE_SUPERADMIN' ? 'PROMOSI KE SUPERADMIN' : 'PENCABUTAN HAK SUPERADMIN'}
-                              </span>
-                              <span className="font-bold text-xs text-slate-800 dark:text-slate-200">
-                                Target: {req.targetEmail}
-                              </span>
-                            </div>
-                            <p className="text-xs text-slate-600 dark:text-slate-300 mt-1">
-                              <strong>Alasan:</strong> {req.reason}
-                            </p>
-                          </div>
-
-                          <div className="text-right text-[11px] text-slate-400">
-                            <div>Diajukan oleh: <strong className="text-slate-700 dark:text-slate-300">{req.actorEmail}</strong></div>
-                            <div>Kedaluwarsa: {new Date(req.expiresAt).toLocaleTimeString('id-ID')} WIB</div>
-                          </div>
-                        </div>
-
-                        {/* Approval Controls */}
-                        <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between">
-                          {isActor ? (
-                            <span className="text-amber-600 text-xs italic font-medium flex items-center gap-1">
-                              <AlertTriangle className="w-3.5 h-3.5" />
-                              <span>Anda adalah inisiator permintaan ini. Sesuai aturan Two-Person, SuperAdmin kedua harus menyetujuinya.</span>
-                            </span>
-                          ) : (
-                            <div className="flex items-center gap-2 w-full justify-end">
-                              {approvingRequestId === req.id ? (
-                                <div className="flex items-center gap-2">
-                                  <input
-                                    type="password"
-                                    value={approverPassword}
-                                    onChange={e => setApproverPassword(e.target.value)}
-                                    placeholder="Masukkan kata sandi Anda..."
-                                    className="px-2.5 py-1 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
-                                  />
-                                  <button
-                                    onClick={() => handleApprove2P(req.id)}
-                                    className="px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs cursor-pointer"
-                                  >
-                                    Konfirmasi Setuju
-                                  </button>
-                                  <button
-                                    onClick={() => {
-                                      setApprovingRequestId(null);
-                                      setApproverPassword('');
-                                    }}
-                                    className="px-2 py-1 text-xs text-slate-400 hover:text-slate-600 cursor-pointer"
-                                  >
-                                    Batal
-                                  </button>
-                                </div>
-                              ) : (
-                                <button
-                                  onClick={() => setApprovingRequestId(req.id)}
-                                  className="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs flex items-center gap-1 cursor-pointer"
-                                >
-                                  <Check className="w-3.5 h-3.5" />
-                                  <span>Setujui Permintaan (SuperAdmin Ke-2)</span>
-                                </button>
-                              )}
-                            </div>
-                          )}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* TAB 3: AUDIT LOG & CRYPTOGRAPHIC HASH CHAIN */}
+          {/* TAB 2: AUDIT LOG */}
           {activeTab === 'audit' && (
             <div className="space-y-4">
-              {/* Hash Chain Verification Status Box */}
-              <div className={`p-4 rounded-xl border flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 ${
-                chainResult?.isValid
-                  ? 'bg-emerald-50/80 dark:bg-emerald-950/30 border-emerald-300 dark:border-emerald-800 text-emerald-950 dark:text-emerald-100'
-                  : 'bg-rose-50/80 dark:bg-rose-950/30 border-rose-300 dark:border-rose-800 text-rose-950 dark:text-rose-100'
-              }`}>
+              <div
+                className={`p-4 rounded-xl border flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 ${
+                  chainResult?.isValid
+                    ? 'bg-emerald-50/80 dark:bg-emerald-950/30 border-emerald-300 dark:border-emerald-800 text-emerald-950 dark:text-emerald-100'
+                    : 'bg-amber-50/80 dark:bg-amber-950/30 border-amber-300 dark:border-amber-800 text-amber-950 dark:text-amber-100'
+                }`}
+              >
                 <div className="flex items-center gap-3">
-                  <div className={`p-2 rounded-xl ${chainResult?.isValid ? 'bg-emerald-600 text-white' : 'bg-rose-600 text-white'}`}>
+                  <div className={`p-2 rounded-xl ${chainResult?.isValid ? 'bg-emerald-600 text-white' : 'bg-amber-600 text-white'}`}>
                     <Hash className="w-5 h-5" />
                   </div>
                   <div>
-                    <h4 className="font-bold text-sm flex items-center gap-2">
-                      <span>Integritas Rantai Hash SHA-256 (Tamper-Evident Chain)</span>
-                      <span className={`px-2 py-0.2 rounded text-[10px] font-mono font-bold ${chainResult?.isValid ? 'bg-emerald-200 text-emerald-800' : 'bg-rose-200 text-rose-800'}`}>
-                        {chainResult?.isValid ? 'VERIFIED INTACT' : 'TAMPER DETECTED'}
+                    <h4 className="font-bold text-sm flex items-center gap-2 flex-wrap">
+                      <span>Log Audit Sistem &amp; Integritas SHA-256</span>
+                      <span
+                        className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold ${
+                          chainResult?.isValid ? 'bg-emerald-200 text-emerald-800' : 'bg-amber-200 text-amber-900'
+                        }`}
+                      >
+                        {chainResult?.isValid ? 'VERIFIED INTACT' : 'CHECK PENDING'}
                       </span>
                     </h4>
                     <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">
-                      {chainResult?.message || 'Memverifikasi rantai hash matematis seluruh baris riwayat audit...'}
+                      {chainResult?.message || 'Mencatat siapa, kapan, dan tindakan penting di Firestore & server ledger.'}
                     </p>
                   </div>
                 </div>
 
                 <button
-                  onClick={handleVerifyChain}
-                  disabled={verifyingChain}
-                  className="px-3.5 py-1.5 rounded-xl bg-slate-900 dark:bg-slate-700 hover:bg-slate-800 text-white font-bold text-xs flex items-center gap-1.5 cursor-pointer shrink-0"
+                  type="button"
+                  onClick={() => {
+                    fetchServerAuditLogs();
+                    handleVerifyChain();
+                  }}
+                  disabled={verifyingChain || loadingLogs}
+                  className="min-h-[44px] px-3.5 py-2 rounded-xl bg-slate-900 dark:bg-slate-700 hover:bg-slate-800 text-white font-bold text-xs flex items-center gap-1.5 cursor-pointer shrink-0"
                 >
-                  <RefreshCw className={`w-3.5 h-3.5 ${verifyingChain ? 'animate-spin' : ''}`} />
-                  <span>Jalankan Verifikasi Ulang</span>
+                  <RefreshCw className={`w-3.5 h-3.5 ${verifyingChain || loadingLogs ? 'animate-spin' : ''}`} />
+                  <span>Segarkan &amp; Verifikasi</span>
                 </button>
               </div>
 
-              {/* Filters */}
               <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-2">
-                  <input
-                    type="text"
-                    value={auditActionFilter}
-                    onChange={e => setAuditActionFilter(e.target.value)}
-                    placeholder="Filter tindakan (misal: LOGIN, USER, ROLE)..."
-                    className="px-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 text-xs bg-white dark:bg-slate-800 w-56"
-                  />
-                  <button
-                    onClick={fetchAuditLogs}
-                    className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-semibold cursor-pointer"
-                  >
-                    Cari
-                  </button>
-                </div>
-
+                <input
+                  type="text"
+                  value={auditActionFilter}
+                  onChange={(e) => setAuditActionFilter(e.target.value)}
+                  placeholder="Filter aksi, email, atau dokumen..."
+                  className="min-h-[44px] px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-base sm:text-xs bg-white dark:bg-slate-800 w-full sm:w-72"
+                />
                 <span className="text-[11px] text-slate-400 font-mono">
-                  Menampilkan {auditLogs.length} Entri Terbaru
+                  Menampilkan {combinedAuditLogs.length} Entri Terbaru
                 </span>
               </div>
 
-              {/* Audit Table */}
-              <div className="rounded-xl border border-slate-200 dark:border-slate-800 overflow-hidden shadow-2xs">
-                <table className="w-full text-left text-xs divide-y divide-slate-200 dark:divide-slate-800">
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 overflow-x-auto shadow-2xs">
+                <table className="w-full text-left text-xs divide-y divide-slate-200 dark:divide-slate-800 min-w-[640px]">
                   <thead className="bg-slate-50 dark:bg-slate-800/80 text-[11px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
                     <tr>
-                      <th className="py-2 px-3">Waktu (UTC / WIB)</th>
-                      <th className="py-2 px-3">Aktor &amp; IP</th>
-                      <th className="py-2 px-3">Tindakan (Action)</th>
+                      <th className="py-2 px-3">Waktu</th>
+                      <th className="py-2 px-3">Aktor</th>
+                      <th className="py-2 px-3">Tindakan</th>
                       <th className="py-2 px-3">Entitas</th>
                       <th className="py-2 px-3">Hasil</th>
-                      <th className="py-2 px-3">Hash SHA-256 (64-bit)</th>
+                      <th className="py-2 px-3">Hash / Jejak</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60 font-mono text-[11px] bg-white dark:bg-slate-900">
-                    {auditLogs.map(log => (
+                    {combinedAuditLogs.map((log) => (
                       <tr key={log.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
                         <td className="py-2 px-3 text-slate-600 dark:text-slate-400 whitespace-nowrap">
-                          {new Date(log.timestamp).toLocaleTimeString('id-ID')} WIB
+                          {new Date(log.timestamp).toLocaleString('id-ID', {
+                            day: '2-digit',
+                            month: 'short',
+                            hour: '2-digit',
+                            minute: '2-digit'
+                          })}
                         </td>
                         <td className="py-2 px-3 font-sans">
                           <div className="font-bold text-slate-900 dark:text-white text-xs">{log.actorEmail}</div>
                           <div className="text-[10px] text-slate-400 font-mono">{log.actorIp}</div>
                         </td>
-                        <td className="py-2 px-3 font-bold text-slate-800 dark:text-slate-200">
-                          {log.action}
-                        </td>
+                        <td className="py-2 px-3 font-bold text-slate-800 dark:text-slate-200">{log.action}</td>
                         <td className="py-2 px-3 text-slate-600 dark:text-slate-400">
                           {log.entityType} ({log.entityId})
                         </td>
                         <td className="py-2 px-3">
-                          <span className={`px-1.5 py-0.2 rounded text-[10px] font-bold ${
-                            log.result === 'SUCCESS' ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'
-                          }`}>
+                          <span
+                            className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                              log.result === 'SUCCESS'
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : 'bg-rose-100 text-rose-800'
+                            }`}
+                          >
                             {log.result}
                           </span>
                         </td>
-                        <td className="py-2 px-3 text-[10px] text-slate-400 font-mono select-all">
-                          {log.rowHash.slice(0, 12)}...{log.rowHash.slice(-8)}
+                        <td className="py-2 px-3 text-[10px] text-slate-400 font-mono">
+                          {log.rowHash ? `${log.rowHash.slice(0, 12)}...` : 'FIRESTORE'}
                         </td>
                       </tr>
                     ))}
@@ -955,72 +860,63 @@ export const SecurityAdminModal: React.FC<SecurityAdminModalProps> = ({
             </div>
           )}
 
-          {/* TAB 4: SYSTEM SECURITY POLICIES */}
+          {/* TAB 3: SECURITY POLICIES, AI QUOTA & BOOTSTRAP ADMIN GUIDE */}
           {activeTab === 'system' && (
             <div className="space-y-4">
+              <div className="p-4 rounded-xl border border-purple-200 dark:border-purple-900/60 bg-purple-50/70 dark:bg-purple-950/20 space-y-2">
+                <div className="flex items-center gap-2 font-bold text-purple-950 dark:text-purple-100 text-sm">
+                  <ShieldCheck className="w-4 h-4 text-purple-600" />
+                  <span>Pemulihan &amp; Aktivasi Administrator Pertama (Anti-Lockout)</span>
+                </div>
+                <ol className="text-xs text-purple-900/90 dark:text-purple-200/90 space-y-1 list-decimal list-inside leading-relaxed">
+                  <li>
+                    Email <span className="font-mono font-bold">{BOOTSTRAP_ADMIN_EMAIL}</span> ditetapkan sebagai Administrator Utama awal baik di aplikasi maupun di <span className="font-mono">firestore.rules</span> sehingga sistem tidak pernah terkunci meski koleksi daftar izin masih kosong.
+                  </li>
+                  <li>
+                    Pastikan metode login <strong>Email/Password</strong> dan/atau <strong>Google</strong> sudah aktif di Firebase Authentication Console, dan akun tersebut sudah memiliki kata sandi atau login Google terverifikasi.
+                  </li>
+                  <li>
+                    Setelah masuk, Administrator Utama wajib mendaftarkan akun <strong>Petugas WHU</strong>, <strong>Supervisor/Danpleton</strong>, serta minimal satu <strong>Administrator cadangan</strong> pada tab Daftar Izin Pengguna ({activeSuperAdmins} SuperAdmin terdeteksi saat ini).
+                  </li>
+                </ol>
+              </div>
+
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 space-y-2">
                   <div className="flex items-center gap-2 font-bold text-slate-900 dark:text-white text-sm">
-                    <Lock className="w-4 h-4 text-blue-600" />
-                    <span>Kebijakan Kata Sandi Enterprise</span>
+                    <Clock className="w-4 h-4 text-amber-600" />
+                    <span>Kebijakan Sesi &amp; Pembatasan Akses</span>
                   </div>
                   <ul className="text-xs text-slate-600 dark:text-slate-300 space-y-1 list-disc list-inside">
-                    <li>Panjang minimum 12 karakter.</li>
-                    <li>Wajib kombinasi huruf besar, huruf kecil, angka, dan karakter khusus.</li>
-                    <li>Pengecekan daftar hitam kata sandi rentan (*common breached blocklist*).</li>
-                    <li>Penguncian otomatis (*lockout*) 15 menit setelah 5 kali gagal.</li>
-                    <li>Pesan kesalahan generik untuk mencegah enumerasi akun (*anti-enumeration*).</li>
+                    <li>Timeout sesi diam (idle) otomatis setelah <strong>30 menit</strong> tanpa aktivitas.</li>
+                    <li>Masa berlaku maksimal sesi <strong>12 jam</strong>; setelahnya wajib login ulang.</li>
+                    <li>Semua koleksi operasional menolak baca/tulis anonim di <span className="font-mono">firestore.rules</span>.</li>
+                    <li>Petugas hanya membaca &amp; mengedit laporan miliknya sendiri; pengubahan peran sendiri diblokir di server &amp; aturan database.</li>
                   </ul>
                 </div>
 
                 <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 space-y-2">
                   <div className="flex items-center gap-2 font-bold text-slate-900 dark:text-white text-sm">
-                    <Clock className="w-4 h-4 text-amber-600" />
-                    <span>Manajemen Sesi &amp; Security Stamp</span>
+                    <Sparkles className="w-4 h-4 text-indigo-600" />
+                    <span>Keamanan Proxy Gemini AI &amp; Kuota Per Pengguna</span>
                   </div>
                   <ul className="text-xs text-slate-600 dark:text-slate-300 space-y-1 list-disc list-inside">
-                    <li>*Idle session timeout* otomatis 30 menit.</li>
-                    <li>*Absolute session lifetime* maksimum 12 jam.</li>
-                    <li>Rotasi *Security Stamp* otomatis saat peran atau kata sandi diubah.</li>
-                    <li>Semua sesi aktif target pengguna langsung hangus saat terjadi perubahan privilege.</li>
+                    <li>Kunci API Gemini disimpan eksklusif di server (<span className="font-mono">/api/gemini/*</span>), tidak pernah dikirim ke browser.</li>
+                    <li>Setiap permintaan AI mewajibkan token Firebase valid &amp; melewati pembatasan laju per akun.</li>
+                    {geminiQuota ? (
+                      <li className="font-mono text-indigo-700 dark:text-indigo-300 font-semibold">
+                        Sisa kuota akun Anda: {geminiQuota.remainingHourly}/{geminiQuota.hourlyLimit} per jam • {geminiQuota.remainingDaily}/{geminiQuota.dailyLimit} per hari.
+                      </li>
+                    ) : (
+                      <li>Batas standar: 20 permintaan/jam dan 80 permintaan/hari per pengguna.</li>
+                    )}
                   </ul>
-                </div>
-              </div>
-
-              {/* Personal Quick Actions */}
-              <div className="p-4 rounded-xl border border-blue-200 dark:border-blue-900/60 bg-blue-50/40 dark:bg-blue-950/20 flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <h4 className="font-bold text-sm text-blue-950 dark:text-blue-100">
-                    Pengaturan Keamanan Akun Anda ({currentUser?.email})
-                  </h4>
-                  <p className="text-xs text-blue-800/80 dark:text-blue-300/80 mt-0.5">
-                    MFA TOTP: {currentUser?.mfaEnrolled ? 'Aktif' : 'Belum Aktif'} • Peran: {currentUser?.role}
-                  </p>
-                </div>
-
-                <div className="flex items-center gap-2">
-                  {onOpenMfaEnrollment && (
-                    <button
-                      onClick={onOpenMfaEnrollment}
-                      className="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs cursor-pointer shadow-xs"
-                    >
-                      {currentUser?.mfaEnrolled ? 'Atur Ulang MFA' : 'Aktifkan MFA Sekarang'}
-                    </button>
-                  )}
-                  {onOpenPasswordChange && (
-                    <button
-                      onClick={onOpenPasswordChange}
-                      className="px-3 py-1.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 hover:bg-slate-50 text-slate-700 dark:text-slate-200 font-semibold text-xs cursor-pointer"
-                    >
-                      Ubah Kata Sandi
-                    </button>
-                  )}
                 </div>
               </div>
             </div>
           )}
 
-          {/* TAB 5: KONFIGURASI ZONA WOR */}
+          {/* TAB 4: ZONES */}
           {activeTab === 'zones' && (
             <ZoneConfigAdminPanel
               zoneConfig={zoneConfig}
@@ -1029,7 +925,7 @@ export const SecurityAdminModal: React.FC<SecurityAdminModalProps> = ({
             />
           )}
 
-          {/* TAB 6: DATA & KONFIGURASI KKOP */}
+          {/* TAB 5: KKOP */}
           {activeTab === 'kkop' && (
             <KkopAdminPanel
               canManage={hasPermission('Users.Manage')}
@@ -1038,68 +934,101 @@ export const SecurityAdminModal: React.FC<SecurityAdminModalProps> = ({
           )}
         </div>
 
-        {/* Modal Footer */}
+        {/* Footer */}
         <div className="p-3.5 bg-slate-50 dark:bg-slate-800/80 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between text-xs">
-          <div className="text-[11px] text-slate-500 font-mono">
-            Bandara Soekarno-Hatta (WIII) • Safety-Related Management System
+          <div className="text-[11px] text-slate-500 font-mono truncate">
+            Bandara Soekarno-Hatta (WIII) • Firebase Zero-Trust RBAC
           </div>
           <button
+            type="button"
             onClick={onClose}
-            className="px-4 py-1.5 rounded-xl bg-slate-900 dark:bg-slate-700 text-white font-bold cursor-pointer hover:bg-slate-800"
+            className="min-h-[44px] px-5 py-2 rounded-xl bg-slate-900 dark:bg-slate-700 text-white font-bold cursor-pointer hover:bg-slate-800"
           >
             Tutup
           </button>
         </div>
       </div>
 
-      {/* SUB-MODAL: Create User */}
+      {/* SUB-MODAL: Daftarkan Pengguna Allowlist */}
       {showCreateUser && (
-        <div className="fixed inset-0 z-70 bg-black/60 flex items-center justify-center p-3">
+        <div className="fixed inset-0 z-70 bg-black/60 flex items-center justify-center p-3 overflow-y-auto">
           <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-md w-full p-5 border border-slate-200 dark:border-slate-800 shadow-2xl space-y-3.5 text-xs">
             <div className="flex items-center justify-between border-b pb-2">
-              <h4 className="font-bold text-sm text-slate-900 dark:text-white">Tambah Pengguna Baru</h4>
-              <button onClick={() => setShowCreateUser(false)} className="text-slate-400 hover:text-slate-600">✕</button>
+              <h4 className="font-bold text-sm text-slate-900 dark:text-white">Daftarkan Akun ke Allowlist</h4>
+              <button
+                type="button"
+                onClick={() => setShowCreateUser(false)}
+                className="min-h-[40px] min-w-[40px] flex items-center justify-center text-slate-400 hover:text-slate-600"
+              >
+                ✕
+              </button>
             </div>
 
             {createError && (
-              <div className="p-2 rounded bg-rose-50 border border-rose-200 text-rose-700 text-[11px]">
+              <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs">
                 {createError}
               </div>
             )}
 
             <form onSubmit={handleCreateUserSubmit} className="space-y-3">
-              <div className="grid grid-cols-2 gap-2.5">
-                <div>
-                  <label className="block font-semibold mb-1">Username</label>
-                  <input
-                    type="text"
-                    value={createUsername}
-                    onChange={e => setCreateUsername(e.target.value)}
-                    placeholder="e.g. 20249999 (NIK)"
-                    className="w-full px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold mb-1">NIP / NIK</label>
-                  <input
-                    type="text"
-                    value={createNip}
-                    onChange={e => setCreateNip(e.target.value)}
-                    placeholder="e.g. 20249999"
-                    className="w-full px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
-                  />
-                </div>
+              {/* 1-Klik Isi Otomatis dari Roster Personel Terdaftar */}
+              <div className="p-2.5 rounded-xl bg-sky-50 dark:bg-sky-950/30 border border-sky-200 dark:border-sky-800 space-y-1.5">
+                <label className="block font-bold text-sky-900 dark:text-sky-200">
+                  Isi Otomatis dari Data Petugas Terdaftar (Opsional)
+                </label>
+                <select
+                  defaultValue=""
+                  onChange={(e) => {
+                    const nik = e.target.value;
+                    if (!nik) return;
+                    const roster = getActiveRosterPersonnel();
+                    const allMembers: RosterPersonnel[] = [
+                      ...roster.ALPHA,
+                      ...roster.BRAVO,
+                      ...roster.CHARLIE,
+                      ...roster.DELTA
+                    ];
+                    const picked = allMembers.find((m) => m.nik === nik);
+                    if (picked) {
+                      setCreateFullName(picked.nama);
+                      setCreateNip(picked.nik);
+                      setCreatePleton(picked.pleton);
+                      setCreateJabatan('Petugas WHU');
+                      setCreateRole('WildlifeOfficer');
+                    }
+                  }}
+                  className="w-full min-h-[44px] px-3 py-2 rounded-lg border border-sky-300 dark:border-sky-700 bg-white dark:bg-slate-800 text-base sm:text-xs font-medium"
+                >
+                  <option value="">-- Pilih Petugas Roster (Alpha / Bravo / Charlie / Delta) --</option>
+                  {(() => {
+                    const roster = getActiveRosterPersonnel();
+                    const allMembers: RosterPersonnel[] = [
+                      ...roster.ALPHA,
+                      ...roster.BRAVO,
+                      ...roster.CHARLIE,
+                      ...roster.DELTA
+                    ];
+                    return allMembers.map((m) => (
+                      <option key={`${m.pletonCode}-${m.nik}`} value={m.nik}>
+                        {m.nama} — NIK {m.nik} ({m.pleton})
+                      </option>
+                    ));
+                  })()}
+                </select>
+                <p className="text-[10px] text-sky-700 dark:text-sky-300">
+                  Setelah NIK terisi, petugas dapat masuk memakai <strong>NIK</strong>, <strong>Username</strong>, atau <strong>Email</strong> dengan kata sandi pribadi mereka.
+                </p>
               </div>
 
               <div>
-                <label className="block font-semibold mb-1">Email Dinas</label>
+                <label className="block font-semibold mb-1">Email Dinas / Akun Google Resmi</label>
                 <input
                   type="email"
                   required
                   value={createEmail}
-                  onChange={e => setCreateEmail(e.target.value)}
-                  placeholder="e.g. nama.petugas@cgk-airport.co.id"
-                  className="w-full px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
+                  onChange={(e) => setCreateEmail(e.target.value)}
+                  placeholder="cth: petugas.whu@injourneyairports.id"
+                  className="w-full min-h-[44px] px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-base sm:text-xs"
                 />
               </div>
 
@@ -1110,19 +1039,42 @@ export const SecurityAdminModal: React.FC<SecurityAdminModalProps> = ({
                     type="text"
                     required
                     value={createFullName}
-                    onChange={e => setCreateFullName(e.target.value)}
-                    placeholder="e.g. NURJAYA"
-                    className="w-full px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
+                    onChange={(e) => setCreateFullName(e.target.value)}
+                    placeholder="cth: NURJAYA"
+                    className="w-full min-h-[44px] px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-base sm:text-xs"
                   />
                 </div>
                 <div>
-                  <label className="block font-semibold mb-1">Pleton / Unit</label>
+                  <label className="block font-semibold mb-1">NIP / NIK</label>
+                  <input
+                    type="text"
+                    value={createNip}
+                    onChange={(e) => setCreateNip(e.target.value)}
+                    placeholder="cth: 20249999"
+                    className="w-full min-h-[44px] px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-base sm:text-xs"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block font-semibold mb-1">Pleton</label>
                   <input
                     type="text"
                     value={createPleton}
-                    onChange={e => setCreatePleton(e.target.value)}
-                    placeholder="e.g. Pleton Alpha"
-                    className="w-full px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
+                    onChange={(e) => setCreatePleton(e.target.value)}
+                    placeholder="Pleton Alpha"
+                    className="w-full min-h-[44px] px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-base sm:text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold mb-1">Jabatan</label>
+                  <input
+                    type="text"
+                    value={createJabatan}
+                    onChange={(e) => setCreateJabatan(e.target.value)}
+                    placeholder="Petugas WHU"
+                    className="w-full min-h-[44px] px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-base sm:text-xs"
                   />
                 </div>
               </div>
@@ -1131,177 +1083,63 @@ export const SecurityAdminModal: React.FC<SecurityAdminModalProps> = ({
                 <label className="block font-semibold mb-1">Peran (Role)</label>
                 <select
                   value={createRole}
-                  onChange={e => setCreateRole(e.target.value as UserRole)}
-                  className="w-full px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
+                  onChange={(e) => setCreateRole(e.target.value as UserRole)}
+                  className="w-full min-h-[44px] px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-base sm:text-xs"
                 >
-                  <option value="WildlifeOfficer">WildlifeOfficer (Entri Laporan &amp; Permintaan Koreksi)</option>
-                  <option value="DataReviewer">DataReviewer (Verifikasi &amp; Persetujuan Data)</option>
-                  <option value="AirportAdmin">AirportAdmin (Pengelola Pengguna Bandara)</option>
-                  <option value="Viewer">Viewer (Hanya Baca)</option>
+                  <option value="WildlifeOfficer">Petugas WHU (Input &amp; Lihat Laporan Sendiri)</option>
+                  <option value="DataReviewer">Supervisor / Danpleton (Lihat Unit &amp; Mengesahkan)</option>
+                  <option value="AirportAdmin">Administrator (Konfigurasi &amp; Kelola Pengguna)</option>
+                  {isSuperAdmin && <option value="SuperAdmin">Administrator Utama (SuperAdmin)</option>}
                 </select>
+              </div>
+
+              <div>
+                <label className="block font-semibold mb-1">
+                  Kata Sandi Awal Email/Password (Opsional, Min. 8 Karakter)
+                </label>
+                <input
+                  type="password"
+                  value={createInitialPassword}
+                  onChange={(e) => setCreateInitialPassword(e.target.value)}
+                  placeholder="Kosongkan jika pengguna masuk via Google"
+                  className="w-full min-h-[44px] px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-base sm:text-xs"
+                />
                 <p className="text-[10px] text-slate-400 mt-1">
-                  *Peran SuperAdmin hanya dapat diberikan via mekanisme Two-Person Rule.
+                  Jika diisi, sistem otomatis membuat kredensial Email/Password &amp; mengirim tautan verifikasi tanpa mengeluarkan sesi Anda.
                 </p>
               </div>
 
-              <div>
-                <label className="block font-semibold mb-1">Cakupan Bandara (Kode ICAO)</label>
+              <label className="flex items-center gap-2.5 p-2.5 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 cursor-pointer">
                 <input
-                  type="text"
-                  required
-                  value={createAirports}
-                  onChange={e => setCreateAirports(e.target.value)}
-                  placeholder="e.g. WIII, WARR"
-                  className="w-full px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
+                  type="checkbox"
+                  checked={createIsTestAccount}
+                  onChange={(e) => setCreateIsTestAccount(e.target.checked)}
+                  className="w-4 h-4 accent-amber-600"
                 />
-              </div>
-
-              <div>
-                <label className="block font-semibold mb-1">Kata Sandi Awal (NIK atau Min. 12 Karakter)</label>
-                <input
-                  type="password"
-                  required
-                  value={createPassword}
-                  onChange={e => setCreatePassword(e.target.value)}
-                  placeholder="Isi NIK (sama dgn NIP) atau min. 12 karakter kompleks"
-                  className="w-full px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
-                />
-              </div>
+                <div>
+                  <span className="font-bold text-amber-900 dark:text-amber-200 block">
+                    Tandai sebagai Akun Uji (Test Account)
+                  </span>
+                  <span className="text-[10px] text-amber-700 dark:text-amber-300">
+                    Laporan yang dibuat akun ini otomatis ditandai [DATA UJI] &amp; dipisahkan dari metrik produksi.
+                  </span>
+                </div>
+              </label>
 
               <div className="flex items-center justify-end gap-2 pt-2 border-t">
                 <button
                   type="button"
                   onClick={() => setShowCreateUser(false)}
-                  className="px-3 py-1.5 rounded-lg border text-slate-600 hover:bg-slate-100"
+                  className="min-h-[44px] px-4 py-2 rounded-lg border text-slate-600 hover:bg-slate-100"
                 >
                   Batal
                 </button>
                 <button
                   type="submit"
                   disabled={createLoading}
-                  className="px-4 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-bold"
+                  className="min-h-[44px] px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-bold cursor-pointer"
                 >
-                  {createLoading ? 'Menyimpan...' : 'Buat Pengguna'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* SUB-MODAL: Admin Reset Password */}
-      {resetTargetUser && (
-        <div className="fixed inset-0 z-70 bg-black/60 flex items-center justify-center p-3">
-          <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-md w-full p-5 border border-slate-200 dark:border-slate-800 shadow-2xl space-y-3.5 text-xs">
-            <div className="flex items-center justify-between border-b pb-2">
-              <h4 className="font-bold text-sm text-slate-900 dark:text-white">Reset Kata Sandi Personel</h4>
-              <button onClick={() => setResetTargetUser(null)} className="text-slate-400 hover:text-slate-600">✕</button>
-            </div>
-
-            <div className="p-2.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-[11px]">
-              <strong>{resetTargetUser.fullName}</strong> ({resetTargetUser.username || resetTargetUser.email})
-            </div>
-
-            {resetError && (
-              <div className="p-2 rounded bg-rose-50 border border-rose-200 text-rose-700 text-[11px]">
-                {resetError}
-              </div>
-            )}
-
-            <form onSubmit={handleResetPasswordSubmit} className="space-y-3">
-              <div>
-                <label className="block font-semibold mb-1">Kata Sandi Baru (NIK atau Min. 12 Karakter)</label>
-                <input
-                  type="text"
-                  required
-                  value={resetNewPassword}
-                  onChange={e => setResetNewPassword(e.target.value)}
-                  placeholder="Isi NIK personel atau min. 12 karakter kompleks"
-                  className="w-full px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono"
-                />
-              </div>
-
-              <div className="flex items-center justify-end gap-2 pt-2 border-t">
-                <button
-                  type="button"
-                  onClick={() => setResetTargetUser(null)}
-                  className="px-3 py-1.5 rounded-lg border text-slate-600 hover:bg-slate-100 cursor-pointer"
-                >
-                  Batal
-                </button>
-                <button
-                  type="submit"
-                  disabled={resetLoading}
-                  className="px-4 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-bold cursor-pointer"
-                >
-                  {resetLoading ? 'Menyimpan...' : 'Simpan Kata Sandi'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* SUB-MODAL: Two-Person Rule Submit */}
-      {showSubmit2PModal && targetUserFor2P && (
-        <div className="fixed inset-0 z-70 bg-black/60 flex items-center justify-center p-3">
-          <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-md w-full p-5 border border-slate-200 dark:border-slate-800 shadow-2xl space-y-3.5 text-xs">
-            <div className="flex items-center justify-between border-b pb-2">
-              <h4 className="font-bold text-sm text-slate-900 dark:text-white">
-                Ajukan Perubahan Hak Akses SuperAdmin (Two-Person Rule)
-              </h4>
-              <button onClick={() => setShowSubmit2PModal(false)} className="text-slate-400 hover:text-slate-600">✕</button>
-            </div>
-
-            <div className="p-2.5 rounded-lg bg-purple-50 text-purple-900 text-[11px] leading-relaxed">
-              Target: <strong>{targetUserFor2P.fullName}</strong> ({targetUserFor2P.email})<br/>
-              Tindakan: <strong>{action2P === 'PROMOTE_SUPERADMIN' ? 'PROMOSI KE SUPERADMIN' : 'PENCABUTAN SUPERADMIN'}</strong>
-            </div>
-
-            {submit2PError && (
-              <div className="p-2 rounded bg-rose-50 border border-rose-200 text-rose-700 text-[11px]">
-                {submit2PError}
-              </div>
-            )}
-
-            <form onSubmit={handleSubmit2P} className="space-y-3">
-              <div>
-                <label className="block font-semibold mb-1">Alasan Pengajuan Hak Istimewa</label>
-                <textarea
-                  required
-                  rows={3}
-                  value={reason2P}
-                  onChange={e => setReason2P(e.target.value)}
-                  placeholder="Jelaskan kebutuhan operasional resmi untuk perubahan peran SuperAdmin ini..."
-                  className="w-full px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
-                />
-              </div>
-
-              <div>
-                <label className="block font-semibold mb-1">Konfirmasi Kata Sandi Anda (Re-Authentication)</label>
-                <input
-                  type="password"
-                  required
-                  value={actorPassword2P}
-                  onChange={e => setActorPassword2P(e.target.value)}
-                  placeholder="Masukkan kata sandi SuperAdmin Anda saat ini..."
-                  className="w-full px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
-                />
-              </div>
-
-              <div className="flex items-center justify-end gap-2 pt-2 border-t">
-                <button
-                  type="button"
-                  onClick={() => setShowSubmit2PModal(false)}
-                  className="px-3 py-1.5 rounded-lg border text-slate-600 hover:bg-slate-100"
-                >
-                  Batal
-                </button>
-                <button
-                  type="submit"
-                  className="px-4 py-1.5 rounded-lg bg-purple-600 hover:bg-purple-700 text-white font-bold"
-                >
-                  Kirim Pengajuan
+                  {createLoading ? 'Menyimpan...' : 'Simpan ke Allowlist'}
                 </button>
               </div>
             </form>

@@ -51,6 +51,31 @@ class WhmpRiskStore {
       console.warn('Could not read existing whmpRiskStore.json, seeding defaults:', err);
     }
 
+    const sampleProposedSpecies: ProposedSpecies[] =
+      process.env.SEED_SAMPLE_DATA === 'true'
+        ? [
+            {
+              id: 'prop-sp-01',
+              common_name_id: '[DATA UJI] Musang Rase (Luwak Rase)',
+              common_name_en: 'Small Indian Civet',
+              proposed_latin_name: 'Viverricula indica',
+              group: 'Mamalia',
+              proposed_severity: 2,
+              severity_justification: 'Bobot tubuh 2.5 kg, teramati menyeberang taxiway South Cargo di malam hari.',
+              estimated_likelihood: 'B',
+              first_observed_date: '2026-03-12',
+              first_observed_zone_id: 'zone-4',
+              first_observed_location_desc: 'Apron Terminal Kargo Selatan',
+              estimated_population: 3,
+              proposed_by_name: '[AKUN UJI] Darmawan',
+              proposed_by_user_id: 'usr-officer-01',
+              proposed_at: '2026-03-14T02:30:00Z',
+              status: 'UNDER_REVIEW',
+              review_notes: 'Data contoh pengujian (bukan data operasional aktual).'
+            }
+          ]
+        : [];
+
     const initial: WhmpStorageSchema = {
       version: '1.0.0-WHMP-CH2',
       lastUpdated: new Date().toISOString(),
@@ -58,45 +83,7 @@ class WhmpRiskStore {
       zones: WHMP_ZONES,
       likelihoodConfig: WHMP_LIKELIHOOD_CONFIG,
       speciesCatalog: WHMP_60_SPECIES,
-      proposedSpecies: [
-        {
-          id: 'prop-sp-01',
-          common_name_id: 'Musang Rase (Luwak Rase)',
-          common_name_en: 'Small Indian Civet',
-          proposed_latin_name: 'Viverricula indica',
-          group: 'Mamalia',
-          proposed_severity: 2,
-          severity_justification: 'Bobot tubuh 2.5 kg, teramati menyeberang taxiway South Cargo di malam hari.',
-          estimated_likelihood: 'B',
-          first_observed_date: '2026-03-12',
-          first_observed_zone_id: 'zone-4',
-          first_observed_location_desc: 'Apron Terminal Kargo Selatan',
-          estimated_population: 3,
-          proposed_by_name: 'Darmawan (WHU Airside Officer)',
-          proposed_by_user_id: 'usr-officer-01',
-          proposed_at: '2026-03-14T02:30:00Z',
-          status: 'UNDER_REVIEW',
-          review_notes: 'Menunggu konfirmasi verifikasi jebakan kamera (camera trap) di perimeter kargo.'
-        },
-        {
-          id: 'prop-sp-02',
-          common_name_id: 'Kuntul Karang',
-          common_name_en: 'Pacific Reef Heron',
-          proposed_latin_name: 'Egretta sacra',
-          group: 'Burung (Aves)',
-          proposed_severity: 3,
-          severity_justification: 'Fase morph gelap mirip gagak, mencari makan di saluran buangan air RWY 3.',
-          estimated_likelihood: 'B',
-          first_observed_date: '2026-04-05',
-          first_observed_zone_id: 'zone-1',
-          first_observed_location_desc: 'Bahu Runway 3 (06-24) Grid C12',
-          estimated_population: 2,
-          proposed_by_name: 'Rudi Hermawan (Pleton Alpha)',
-          proposed_by_user_id: 'usr-officer-02',
-          proposed_at: '2026-04-06T08:15:00Z',
-          status: 'PROPOSED'
-        }
-      ]
+      proposedSpecies: sampleProposedSpecies
     };
 
     this.saveStore(initial);

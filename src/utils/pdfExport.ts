@@ -120,6 +120,11 @@ const drawOfficialHeader = (
   standardRef = 'ICAO ANNEX 14 & DOC 9137 PART 3'
 ): number => {
   const pageWidth = doc.internal.pageSize.getWidth();
+  doc.setFillColor(0, 43, 102);
+  doc.rect(0, 0, pageWidth, 2.0, 'F');
+  doc.setFillColor(217, 119, 6);
+  doc.rect(0, 2.0, pageWidth, 0.7, 'F');
+
   let y = 9.5;
 
   // 1. Draw Official Soekarno-Hatta International Airport Logo (Left)
@@ -278,7 +283,7 @@ const drawNarrativeCard = (
     columnStyles: {
       0: { fillColor: [255, 255, 255] }
     },
-    margin: { left: 14, right: 14 }
+    margin: { top: 20, right: 14, bottom: 18, left: 14 }
   });
 
   // @ts-expect-error autoTable attaches lastAutoTable
@@ -459,7 +464,7 @@ const drawPhotoDocumentation = (
         0: { cellWidth: 44, fontStyle: 'bold', fillColor: [248, 250, 252] },
         1: { cellWidth: 138 }
       },
-      margin: { left: 14, right: 14 }
+      margin: { top: 20, right: 14, bottom: 18, left: 14 }
     });
     // @ts-expect-error autoTable adds lastAutoTable
     y = doc.lastAutoTable.finalY + 3.5;
@@ -599,7 +604,7 @@ export const exportPatrolPDF = async (report: PatrolReport, sequentialDocNumber?
       2: { cellWidth: 36 },
       3: { cellWidth: 55 }
     },
-    margin: { left: 14, right: 14 }
+    margin: { top: 20, right: 14, bottom: 18, left: 14 }
   });
 
   // @ts-expect-error autoTable adds lastAutoTable
@@ -648,7 +653,7 @@ export const exportPatrolPDF = async (report: PatrolReport, sequentialDocNumber?
       2: { cellWidth: 36 },
       3: { cellWidth: 55 }
     },
-    margin: { left: 14, right: 14 }
+    margin: { top: 20, right: 14, bottom: 18, left: 14 }
   });
 
   // @ts-expect-error autoTable adds lastAutoTable
@@ -689,7 +694,7 @@ export const exportPatrolPDF = async (report: PatrolReport, sequentialDocNumber?
         2: { cellWidth: 24, halign: 'center', fontStyle: 'bold' },
         3: { cellWidth: 78 }
       },
-      margin: { left: 14, right: 14 }
+      margin: { top: 20, right: 14, bottom: 18, left: 14 }
     });
 
     // @ts-expect-error autoTable adds lastAutoTable
@@ -738,7 +743,7 @@ export const exportPatrolPDF = async (report: PatrolReport, sequentialDocNumber?
         4: { cellWidth: 18, halign: 'center' },
         5: { cellWidth: 26, halign: 'right', fontStyle: 'bold' }
       },
-      margin: { left: 14, right: 14 }
+      margin: { top: 20, right: 14, bottom: 18, left: 14 }
     });
 
     // @ts-expect-error autoTable adds lastAutoTable
@@ -776,7 +781,7 @@ export const exportPatrolPDF = async (report: PatrolReport, sequentialDocNumber?
           4: { cellWidth: 22, halign: 'center', fontStyle: 'bold' },
           5: { cellWidth: 52 }
         },
-        margin: { left: 14, right: 14 }
+        margin: { top: 20, right: 14, bottom: 18, left: 14 }
       });
 
       // @ts-expect-error autoTable adds lastAutoTable
@@ -808,7 +813,7 @@ export const exportPatrolPDF = async (report: PatrolReport, sequentialDocNumber?
         2: { cellWidth: 26, halign: 'center', fontStyle: 'bold' },
         3: { cellWidth: 74 }
       },
-      margin: { left: 14, right: 14 }
+      margin: { top: 20, right: 14, bottom: 18, left: 14 }
     });
 
     // @ts-expect-error autoTable adds lastAutoTable
@@ -844,7 +849,7 @@ export const exportPatrolPDF = async (report: PatrolReport, sequentialDocNumber?
       0: { cellWidth: 44 },
       1: { cellWidth: 138 }
     },
-    margin: { left: 14, right: 14 }
+    margin: { top: 20, right: 14, bottom: 18, left: 14 }
   });
 
   // @ts-expect-error autoTable adds lastAutoTable
@@ -881,7 +886,7 @@ export const exportPatrolPDF = async (report: PatrolReport, sequentialDocNumber?
       0: { cellWidth: 44 },
       1: { cellWidth: 138 }
     },
-    margin: { left: 14, right: 14 }
+    margin: { top: 20, right: 14, bottom: 18, left: 14 }
   });
 
   // @ts-expect-error autoTable adds lastAutoTable
@@ -908,7 +913,7 @@ export const exportPatrolPDF = async (report: PatrolReport, sequentialDocNumber?
       0: { cellWidth: 44 },
       1: { cellWidth: 138 }
     },
-    margin: { left: 14, right: 14 }
+    margin: { top: 20, right: 14, bottom: 18, left: 14 }
   });
 
   // @ts-expect-error autoTable adds lastAutoTable
@@ -998,7 +1003,7 @@ export const exportOccurrencePDF = async (report: OccurrenceReport, sequentialDo
       2: { cellWidth: 36 },
       3: { cellWidth: 55 }
     },
-    margin: { left: 14, right: 14 }
+    margin: { top: 20, right: 14, bottom: 18, left: 14 }
   });
 
   // @ts-expect-error autoTable adds lastAutoTable
@@ -1058,7 +1063,7 @@ export const exportOccurrencePDF = async (report: OccurrenceReport, sequentialDo
       2: { cellWidth: 36 },
       3: { cellWidth: 55 }
     },
-    margin: { left: 14, right: 14 }
+    margin: { top: 20, right: 14, bottom: 18, left: 14 }
   });
 
   // @ts-expect-error autoTable adds lastAutoTable
@@ -1090,7 +1095,7 @@ export const exportOccurrencePDF = async (report: OccurrenceReport, sequentialDo
       0: { cellWidth: 42 },
       1: { cellWidth: 140 }
     },
-    margin: { left: 14, right: 14 }
+    margin: { top: 20, right: 14, bottom: 18, left: 14 }
   });
 
   // @ts-expect-error autoTable adds lastAutoTable
@@ -1137,7 +1142,7 @@ export const exportOccurrencePDF = async (report: OccurrenceReport, sequentialDo
       0: { cellWidth: 42 },
       1: { cellWidth: 140 }
     },
-    margin: { left: 14, right: 14 }
+    margin: { top: 20, right: 14, bottom: 18, left: 14 }
   });
 
   // @ts-expect-error autoTable adds lastAutoTable
@@ -1227,7 +1232,7 @@ export const exportStrikePDF = async (report: WildlifeStrikeReport, sequentialDo
       2: { cellWidth: 36 },
       3: { cellWidth: 55 }
     },
-    margin: { left: 14, right: 14 }
+    margin: { top: 20, right: 14, bottom: 18, left: 14 }
   });
 
   // @ts-expect-error autoTable adds lastAutoTable
@@ -1267,7 +1272,7 @@ export const exportStrikePDF = async (report: WildlifeStrikeReport, sequentialDo
       2: { cellWidth: 36 },
       3: { cellWidth: 55 }
     },
-    margin: { left: 14, right: 14 }
+    margin: { top: 20, right: 14, bottom: 18, left: 14 }
   });
 
   // @ts-expect-error autoTable adds lastAutoTable
@@ -1318,7 +1323,7 @@ export const exportStrikePDF = async (report: WildlifeStrikeReport, sequentialDo
       2: { cellWidth: 36 },
       3: { cellWidth: 55 }
     },
-    margin: { left: 14, right: 14 }
+    margin: { top: 20, right: 14, bottom: 18, left: 14 }
   });
 
   // @ts-expect-error autoTable adds lastAutoTable
@@ -1359,7 +1364,7 @@ export const exportStrikePDF = async (report: WildlifeStrikeReport, sequentialDo
       0: { cellWidth: 44 },
       1: { cellWidth: 138 }
     },
-    margin: { left: 14, right: 14 }
+    margin: { top: 20, right: 14, bottom: 18, left: 14 }
   });
 
   // @ts-expect-error autoTable adds lastAutoTable
@@ -1402,7 +1407,7 @@ export const exportStrikePDF = async (report: WildlifeStrikeReport, sequentialDo
       0: { cellWidth: 44 },
       1: { cellWidth: 138 }
     },
-    margin: { left: 14, right: 14 }
+    margin: { top: 20, right: 14, bottom: 18, left: 14 }
   });
 
   // @ts-expect-error autoTable adds lastAutoTable
@@ -1430,7 +1435,7 @@ export const exportStrikePDF = async (report: WildlifeStrikeReport, sequentialDo
       0: { cellWidth: 44 },
       1: { cellWidth: 138 }
     },
-    margin: { left: 14, right: 14 }
+    margin: { top: 20, right: 14, bottom: 18, left: 14 }
   });
 
   // @ts-expect-error autoTable adds lastAutoTable
@@ -1457,7 +1462,7 @@ export const exportStrikePDF = async (report: WildlifeStrikeReport, sequentialDo
       0: { cellWidth: 44 },
       1: { cellWidth: 138 }
     },
-    margin: { left: 14, right: 14 }
+    margin: { top: 20, right: 14, bottom: 18, left: 14 }
   });
 
   // @ts-expect-error autoTable adds lastAutoTable
@@ -1481,7 +1486,7 @@ export const exportStrikePDF = async (report: WildlifeStrikeReport, sequentialDo
       0: { cellWidth: 44 },
       1: { cellWidth: 138 }
     },
-    margin: { left: 14, right: 14 }
+    margin: { top: 20, right: 14, bottom: 18, left: 14 }
   });
 
   // @ts-expect-error autoTable adds lastAutoTable
@@ -1532,7 +1537,7 @@ export const exportStrikePDF = async (report: WildlifeStrikeReport, sequentialDo
       0: { cellWidth: 44 },
       1: { cellWidth: 138 }
     },
-    margin: { left: 14, right: 14 }
+    margin: { top: 20, right: 14, bottom: 18, left: 14 }
   });
 
   // @ts-expect-error autoTable adds lastAutoTable
@@ -1675,7 +1680,7 @@ export const exportVehiclePDF = async (report: VehicleCheckReport, sequentialDoc
       2: { cellWidth: 42, fontStyle: 'bold', fillColor: [248, 250, 252] },
       3: { cellWidth: 48 }
     },
-    margin: { left: 14, right: 14 }
+    margin: { top: 20, right: 14, bottom: 18, left: 14 }
   });
 
   // @ts-expect-error autoTable attaches lastAutoTable
@@ -1726,7 +1731,7 @@ export const exportVehiclePDF = async (report: VehicleCheckReport, sequentialDoc
       2: { cellWidth: 42, fontStyle: 'bold', fillColor: [248, 250, 252] },
       3: { cellWidth: 48 }
     },
-    margin: { left: 14, right: 14 }
+    margin: { top: 20, right: 14, bottom: 18, left: 14 }
   });
   // @ts-expect-error autoTable adds lastAutoTable
   y = doc.lastAutoTable.finalY + 3.5;
@@ -1777,7 +1782,7 @@ export const exportVehiclePDF = async (report: VehicleCheckReport, sequentialDoc
       2: { cellWidth: 50, fontStyle: 'bold', fillColor: [248, 250, 252] },
       3: { cellWidth: 41 }
     },
-    margin: { left: 14, right: 14 }
+    margin: { top: 20, right: 14, bottom: 18, left: 14 }
   });
   // @ts-expect-error autoTable adds lastAutoTable
   y = doc.lastAutoTable.finalY + 3.5;
@@ -1828,7 +1833,7 @@ export const exportVehiclePDF = async (report: VehicleCheckReport, sequentialDoc
       2: { cellWidth: 50, fontStyle: 'bold', fillColor: [248, 250, 252] },
       3: { cellWidth: 41 }
     },
-    margin: { left: 14, right: 14 }
+    margin: { top: 20, right: 14, bottom: 18, left: 14 }
   });
   // @ts-expect-error autoTable adds lastAutoTable
   y = doc.lastAutoTable.finalY + 3.5;
@@ -1855,7 +1860,7 @@ export const exportVehiclePDF = async (report: VehicleCheckReport, sequentialDoc
       0: { cellWidth: 46, fontStyle: 'bold', fillColor: [248, 250, 252] },
       1: { cellWidth: 136 }
     },
-    margin: { left: 14, right: 14 }
+    margin: { top: 20, right: 14, bottom: 18, left: 14 }
   });
   // @ts-expect-error autoTable adds lastAutoTable
   y = doc.lastAutoTable.finalY + 4;

@@ -368,6 +368,7 @@ export const generateWhatsAppMessage = (
   report: PatrolReport | OccurrenceReport | WildlifeStrikeReport | VehicleCheckReport,
   mode: 'DETAILED' | 'CONCISE' = 'DETAILED'
 ): string => {
+
   if (mode === 'DETAILED') {
     if (type === 'VEHICLE') return generateDetailedVehicleWhatsApp(report as VehicleCheckReport);
     if (type === 'STRIKE') return generateDetailedStrikeWhatsApp(report as WildlifeStrikeReport);
@@ -458,15 +459,17 @@ export const createNotificationLogsForRecipients = (
   recipients: ManagementRecipient[]
 ): NotificationLog[] => {
   const messageSummary = generateWhatsAppMessage(type, report, 'CONCISE');
-  const titleMap = {
-    STRIKE: `URGENT STRIKE ALERT: ${report.reportNumber} - ${(report as WildlifeStrikeReport).flightNumber}`,
-    OCCURRENCE: `OCCURRENCE ALERT: ${report.reportNumber} - ${(report as OccurrenceReport).jenisSatwa}`,
-    PATROL: `DAILY PATROL SUMMARY: ${report.reportNumber} - ${(report as PatrolReport).pleton}`,
-    VEHICLE: `LAPORAN KENDARAAN & SERAH TERIMA: ${report.reportNumber} - ${(report as VehicleCheckReport).nomorLambung}`
+  const reportNumber = (report as { reportNumber?: string }).reportNumber || 'WHU/OP';
+
+  const titleMap: Record<'PATROL' | 'OCCURRENCE' | 'STRIKE' | 'VEHICLE', string> = {
+    STRIKE: `URGENT STRIKE ALERT: ${reportNumber} - ${(report as WildlifeStrikeReport).flightNumber}`,
+    OCCURRENCE: `OCCURRENCE ALERT: ${reportNumber} - ${(report as OccurrenceReport).jenisSatwa}`,
+    PATROL: `DAILY PATROL SUMMARY: ${reportNumber} - ${(report as PatrolReport).pleton}`,
+    VEHICLE: `LAPORAN KENDARAAN & SERAH TERIMA: ${reportNumber} - ${(report as VehicleCheckReport).nomorLambung}`
   };
 
   const relevantRecipients = recipients.filter(r => {
-    if (type === 'STRIKE') return r.notifyOnStrike;
+    if (type === 'STRIKE') return r.notifyOnStrike || r.notifyOnOccurrence;
     if (type === 'OCCURRENCE') return r.notifyOnOccurrence;
     if (type === 'VEHICLE') return true;
     return r.notifyOnPatrol;
@@ -476,7 +479,7 @@ export const createNotificationLogsForRecipients = (
     id: `notif-${Date.now()}-${idx}`,
     timestamp: new Date().toISOString(),
     reportType: type,
-    reportNumber: report.reportNumber,
+    reportNumber,
     title: titleMap[type],
     recipientName: r.name,
     recipientRole: `${r.role} (${r.department})`,

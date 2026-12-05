@@ -57,7 +57,7 @@ export const Header: React.FC<HeaderProps> = ({
   unreadCount,
   onOpenNotifications,
   onExportAllExcel,
-  isAdmin = false,
+  isAdmin: _isAdminProp = false,
   onOpenAdminAuth,
   onLogoutAdmin,
   onOpenDutyRoster,
@@ -73,12 +73,23 @@ export const Header: React.FC<HeaderProps> = ({
   syncStatus = 'synced',
   lastSyncTime = 'Terhubung'
 }) => {
-  const { user, activeSuperAdminCount, logout, isAuthenticated } = useAuth();
+  const { user, activeSuperAdminCount, logout, isAuthenticated, isAdmin, isSupervisor } = useAuth();
   const [currentTime, setCurrentTime] = useState<string>('');
   const [activeDuty, setActiveDuty] = useState(() => getActiveDutyInfo());
   const [isMoreMenuOpen, setIsMoreMenuOpen] = useState<boolean>(false);
   const [showStatusTooltip, setShowStatusTooltip] = useState<boolean>(false);
   const moreMenuRef = useRef<HTMLDivElement>(null);
+
+  const roleLabelId =
+    user?.role === 'SuperAdmin'
+      ? 'Administrator Utama'
+      : user?.role === 'AirportAdmin'
+      ? 'Administrator'
+      : user?.role === 'DataReviewer'
+      ? 'Supervisor'
+      : user?.role === 'WildlifeOfficer'
+      ? 'Petugas WHU'
+      : 'Viewer';
 
   useEffect(() => {
     const updateTime = () => {
@@ -116,13 +127,13 @@ export const Header: React.FC<HeaderProps> = ({
 
   return (
     <header className="no-print h-14 max-h-14 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 border-b border-slate-200 dark:border-slate-800 sticky top-0 z-30 shadow-xs select-none">
-      <div className="w-full h-full px-3 sm:px-5 flex items-center justify-between gap-2 sm:gap-3">
+      <div className="w-full h-full px-2.5 sm:px-5 flex items-center justify-between gap-1.5 sm:gap-3">
         {/* Left: Hamburger & App Title + Live Status */}
-        <div className="flex items-center space-x-2.5 min-w-0">
+        <div className="flex items-center space-x-2 min-w-0">
           <button
             type="button"
             onClick={onToggleMobileSidebar}
-            className="lg:hidden p-1.5 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
+            className="lg:hidden min-h-[44px] min-w-[44px] -ml-1 flex items-center justify-center rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer shrink-0"
             aria-label="Buka Menu"
           >
             <Menu className="w-5 h-5" />
@@ -130,11 +141,11 @@ export const Header: React.FC<HeaderProps> = ({
 
           <div className="flex items-center space-x-2 min-w-0">
             <h1 className="text-sm font-bold tracking-tight text-slate-900 dark:text-white truncate">
-              WHU Operational System
+              WHU Operational
             </h1>
 
             {/* System Status Indicator: 1 Dot with Tooltip */}
-            <div className="relative">
+            <div className="relative shrink-0">
               <button
                 type="button"
                 onMouseEnter={() => setShowStatusTooltip(true)}
@@ -151,7 +162,6 @@ export const Header: React.FC<HeaderProps> = ({
                 <span className="hidden xs:inline font-mono">{syncStatus === 'error' ? 'Cache' : 'Live'}</span>
               </button>
 
-              {/* Status Tooltip */}
               {showStatusTooltip && (
                 <div className="absolute left-0 top-full mt-1.5 z-50 w-64 bg-slate-900 text-white text-[11px] rounded-lg p-2.5 shadow-xl border border-slate-700 space-y-1 animate-in fade-in duration-150">
                   <div className={`flex items-center gap-1.5 font-bold ${syncStatus === 'error' ? 'text-amber-400' : 'text-emerald-400'}`}>
@@ -173,12 +183,12 @@ export const Header: React.FC<HeaderProps> = ({
           </div>
         </div>
 
-        {/* Right: Chip Clock/Shift, Primary AI Button, Notifications, Theme, More Menu */}
-        <div className="flex items-center space-x-1.5 sm:space-x-2 shrink-0">
-          {/* Time & Shift Compact Chip in 1 element */}
-          <div 
+        {/* Right: Chip Clock/Shift, Role, AI Gemini, Notifications, Theme, Keluar, More Menu */}
+        <div className="flex items-center space-x-1 sm:space-x-2 shrink-0">
+          {/* Time & Shift Compact Chip */}
+          <div
             onClick={onOpenDutyRoster}
-            className="hidden sm:flex items-center gap-2 bg-slate-50 dark:bg-slate-800/80 hover:bg-slate-100 dark:hover:bg-slate-800 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-xs cursor-pointer transition"
+            className="hidden xl:flex items-center gap-2 bg-slate-50 dark:bg-slate-800/80 hover:bg-slate-100 dark:hover:bg-slate-800 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-xs cursor-pointer transition"
             title="Klik untuk membuka Kalender & Roster Dinas"
           >
             <Clock className="w-3.5 h-3.5 text-slate-400 dark:text-slate-400" />
@@ -196,37 +206,42 @@ export const Header: React.FC<HeaderProps> = ({
             <button
               type="button"
               onClick={onOpenGeminiAnalytics}
-              className="flex items-center gap-1.5 bg-violet-600 hover:bg-violet-700 text-white font-semibold px-2.5 py-1.5 rounded-lg text-xs shadow-xs transition cursor-pointer"
+              className="min-h-[38px] flex items-center gap-1.5 bg-violet-600 hover:bg-violet-700 text-white font-semibold px-2.5 py-1.5 rounded-lg text-xs shadow-xs transition cursor-pointer"
               title="Buka Analisis Risiko & Mitigasi AI Gemini"
             >
               <Sparkles className="w-3.5 h-3.5 text-violet-200" />
-              <span className="hidden xs:inline">AI Gemini</span>
+              <span className="hidden sm:inline">AI Gemini</span>
             </button>
           )}
 
-          {/* RBAC Security Role Badge & 2-SuperAdmin Warning */}
+          {/* RBAC Security Role Badge */}
           <button
             type="button"
-            onClick={onOpenSecurityAdmin || onOpenLogin}
-            className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition cursor-pointer ${
+            onClick={() => isAdmin && onOpenSecurityAdmin?.()}
+            className={`min-h-[38px] flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition ${
+              isAdmin ? 'cursor-pointer' : 'cursor-default'
+            } ${
               user?.role === 'SuperAdmin'
-                ? 'bg-purple-50 text-purple-700 border-purple-200 hover:bg-purple-100 dark:bg-purple-950/40 dark:text-purple-300 dark:border-purple-800'
+                ? 'bg-purple-50 text-purple-700 border-purple-200 dark:bg-purple-950/40 dark:text-purple-300 dark:border-purple-800'
                 : user?.role === 'AirportAdmin'
-                ? 'bg-sky-50 text-sky-700 border-sky-200 hover:bg-sky-100 dark:bg-sky-950/40 dark:text-sky-300 dark:border-sky-800'
-                : user?.role === 'WildlifeOfficer'
-                ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800'
+                ? 'bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-950/40 dark:text-sky-300 dark:border-sky-800'
                 : user?.role === 'DataReviewer'
-                ? 'bg-amber-50 text-amber-700 border-amber-200 hover:bg-amber-100 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800'
-                : 'bg-slate-100 text-slate-700 border-slate-200 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300'
+                ? 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800'
+                : 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800'
             }`}
-            title={`Akun: ${user?.fullName || 'User'} (${user?.role || 'Guest'}) • Klik untuk Pusat Keamanan & RBAC`}
+            title={`${user?.fullName || 'Pengguna'} • ${roleLabelId}${user?.isTestAccount ? ' [AKUN UJI]' : ''}`}
           >
             <ShieldCheck className="w-3.5 h-3.5 text-current shrink-0" />
-            <span className="hidden md:inline">{user?.role || 'Keamanan RBAC'}</span>
-            {activeSuperAdminCount < 2 && (
-              <span 
-                className="w-2 h-2 rounded-full bg-amber-500 animate-pulse shrink-0" 
-                title="Peringatan: Terdeteksi < 2 SuperAdmin aktif! Rekomendasi minimal 2 SuperAdmin aktif untuk mitigasi risiko." 
+            <span className="hidden md:inline">{roleLabelId}</span>
+            {user?.isTestAccount && (
+              <span className="px-1.5 py-0.5 rounded bg-amber-500 text-slate-950 text-[9px] font-black tracking-wide">
+                UJI
+              </span>
+            )}
+            {isAdmin && activeSuperAdminCount < 2 && (
+              <span
+                className="w-2 h-2 rounded-full bg-amber-500 animate-pulse shrink-0"
+                title="Peringatan: Terdeteksi < 2 Administrator Utama aktif."
               />
             )}
           </button>
@@ -235,7 +250,7 @@ export const Header: React.FC<HeaderProps> = ({
           <button
             type="button"
             onClick={onOpenNotifications}
-            className="relative p-1.5 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg transition border border-transparent hover:border-slate-200 dark:hover:border-slate-700 cursor-pointer"
+            className="relative min-h-[38px] min-w-[38px] flex items-center justify-center text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg transition border border-transparent hover:border-slate-200 dark:hover:border-slate-700 cursor-pointer"
             title="Broadcast WhatsApp & Log Notifikasi"
             aria-label="Notifikasi"
           >
@@ -247,97 +262,97 @@ export const Header: React.FC<HeaderProps> = ({
             )}
           </button>
 
-          {/* Theme Toggle (Light / Dark) */}
+          {/* Theme Toggle */}
           <button
             type="button"
             onClick={onToggleDarkMode}
-            className="p-1.5 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg transition border border-transparent hover:border-slate-200 dark:hover:border-slate-700 cursor-pointer"
+            className="hidden sm:flex min-h-[38px] min-w-[38px] items-center justify-center text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg transition border border-transparent hover:border-slate-200 dark:hover:border-slate-700 cursor-pointer"
             title={isDarkMode ? 'Beralih ke Tema Cerah (Light Mode)' : 'Beralih ke Tema Gelap (Night Vision)'}
             aria-label="Toggle Tema"
           >
-            {isDarkMode ? (
-              <Sun className="w-4 h-4 text-amber-400" />
-            ) : (
-              <Moon className="w-4 h-4 text-slate-600" />
-            )}
+            {isDarkMode ? <Sun className="w-4 h-4 text-amber-400" /> : <Moon className="w-4 h-4 text-slate-600" />}
           </button>
+
+          {/* Visible Keluar Button */}
+          {isAuthenticated && (
+            <button
+              type="button"
+              onClick={() => logout()}
+              className="hidden sm:flex min-h-[38px] items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-rose-700 dark:text-rose-300 bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/40 dark:hover:bg-rose-950/70 border border-rose-200 dark:border-rose-800 transition cursor-pointer"
+              title={`Keluar dari akun ${user?.email || ''}`}
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              <span>Keluar</span>
+            </button>
+          )}
 
           {/* "Lainnya" Dropdown Menu */}
           <div className="relative" ref={moreMenuRef}>
             <button
               type="button"
               onClick={() => setIsMoreMenuOpen(prev => !prev)}
-              className="flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 transition cursor-pointer"
-              title="Menu Lainnya: Keamanan RBAC, Draft JSON, Export Excel, Instal App"
+              className="min-h-[38px] flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 transition cursor-pointer"
+              title="Menu Lainnya"
+              aria-label="Menu Lainnya"
             >
+              <MoreVertical className="w-4 h-4 sm:hidden" />
               <span className="hidden sm:inline">Lainnya</span>
-              <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
+              <ChevronDown className="hidden sm:inline w-3.5 h-3.5 text-slate-400" />
             </button>
 
             {isMoreMenuOpen && (
-              <div className="absolute right-0 top-full mt-1.5 w-60 bg-white dark:bg-slate-900 rounded-xl shadow-xl border border-slate-200 dark:border-slate-800 py-1.5 z-50 text-xs animate-in fade-in duration-150">
-                {/* Security Admin & RBAC */}
-                <button
-                  type="button"
-                  onClick={() => {
-                    onOpenSecurityAdmin && onOpenSecurityAdmin();
-                    setIsMoreMenuOpen(false);
-                  }}
-                  className="w-full px-3 py-2 text-left flex items-center justify-between text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer font-medium"
-                >
-                  <div className="flex items-center gap-2.5">
-                    <ShieldCheck className="w-4 h-4 text-purple-600 dark:text-purple-400" />
-                    <span>Pusat Keamanan &amp; RBAC</span>
-                  </div>
-                  {activeSuperAdminCount < 2 && (
-                    <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-amber-100 dark:bg-amber-950 text-amber-700 dark:text-amber-400 border border-amber-300 dark:border-amber-800">
-                      1 Admin
-                    </span>
-                  )}
-                </button>
+              <div className="absolute right-0 top-full mt-1.5 w-64 bg-white dark:bg-slate-900 rounded-xl shadow-xl border border-slate-200 dark:border-slate-800 py-1.5 z-50 text-xs animate-in fade-in duration-150">
+                <div className="px-3 py-2 border-b border-slate-100 dark:border-slate-800">
+                  <p className="font-bold text-slate-900 dark:text-white truncate">{user?.fullName || '-'}</p>
+                  <p className="text-[11px] text-slate-500 truncate">{user?.email || '-'}</p>
+                </div>
 
-                {/* MFA Enrollment */}
-                <button
-                  type="button"
-                  onClick={() => {
-                    onOpenMfaEnrollment && onOpenMfaEnrollment();
-                    setIsMoreMenuOpen(false);
-                  }}
-                  className="w-full px-3 py-2 text-left flex items-center gap-2.5 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
-                >
-                  <Fingerprint className="w-4 h-4 text-emerald-600" />
-                  <span>Aktivasi / Kelola MFA (TOTP)</span>
-                </button>
+                {/* Security Admin & RBAC (Admin Only) */}
+                {isAdmin && onOpenSecurityAdmin && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onOpenSecurityAdmin();
+                      setIsMoreMenuOpen(false);
+                    }}
+                    className="w-full min-h-[44px] px-3 py-2 text-left flex items-center justify-between text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer font-medium"
+                  >
+                    <div className="flex items-center gap-2.5">
+                      <ShieldCheck className="w-4 h-4 text-purple-600 dark:text-purple-400" />
+                      <span>Pusat Keamanan &amp; RBAC</span>
+                    </div>
+                  </button>
+                )}
 
-                <div className="my-1 border-t border-slate-100 dark:border-slate-800" />
-
-                {/* Draft JSON */}
-                {onOpenMonthlyDraft && (
+                {/* Draft JSON (Supervisor & Admin) */}
+                {(isAdmin || isSupervisor) && onOpenMonthlyDraft && (
                   <button
                     type="button"
                     onClick={() => {
                       onOpenMonthlyDraft();
                       setIsMoreMenuOpen(false);
                     }}
-                    className="w-full px-3 py-2 text-left flex items-center gap-2.5 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
+                    className="w-full min-h-[44px] px-3 py-2 text-left flex items-center gap-2.5 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
                   >
                     <FileCode className="w-4 h-4 text-amber-500" />
                     <span>Draft JSON Bulanan</span>
                   </button>
                 )}
 
-                {/* Export Excel */}
-                <button
-                  type="button"
-                  onClick={() => {
-                    onExportAllExcel();
-                    setIsMoreMenuOpen(false);
-                  }}
-                  className="w-full px-3 py-2 text-left flex items-center gap-2.5 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
-                >
-                  <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
-                  <span>Unduh Rekapitulasi Excel</span>
-                </button>
+                {/* Export Excel (Supervisor & Admin) */}
+                {(isAdmin || isSupervisor) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onExportAllExcel();
+                      setIsMoreMenuOpen(false);
+                    }}
+                    className="w-full min-h-[44px] px-3 py-2 text-left flex items-center gap-2.5 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
+                  >
+                    <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
+                    <span>Unduh Rekapitulasi Excel</span>
+                  </button>
+                )}
 
                 {/* Duty Roster */}
                 {onOpenDutyRoster && (
@@ -347,33 +362,35 @@ export const Header: React.FC<HeaderProps> = ({
                       onOpenDutyRoster();
                       setIsMoreMenuOpen(false);
                     }}
-                    className="w-full px-3 py-2 text-left flex items-center gap-2.5 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
+                    className="w-full min-h-[44px] px-3 py-2 text-left flex items-center gap-2.5 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
                   >
                     <Calendar className="w-4 h-4 text-sky-600" />
                     <span>Jadwal Roster 4 Pleton</span>
                   </button>
                 )}
 
+                {/* Theme Toggle for mobile */}
+                {onToggleDarkMode && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onToggleDarkMode();
+                      setIsMoreMenuOpen(false);
+                    }}
+                    className="sm:hidden w-full min-h-[44px] px-3 py-2 text-left flex items-center gap-2.5 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
+                  >
+                    {isDarkMode ? <Sun className="w-4 h-4 text-amber-400" /> : <Moon className="w-4 h-4 text-slate-600" />}
+                    <span>{isDarkMode ? 'Tema Terang' : 'Tema Gelap (Malam)'}</span>
+                  </button>
+                )}
+
                 {/* Pasang Aplikasi PWA */}
-                <PWAInstallButton 
-                  variant="menu-item" 
-                  onItemClick={() => setIsMoreMenuOpen(false)} 
+                <PWAInstallButton
+                  variant="menu-item"
+                  onItemClick={() => setIsMoreMenuOpen(false)}
                 />
 
                 <div className="my-1 border-t border-slate-100 dark:border-slate-800" />
-
-                {/* Switch Account or Logout */}
-                <button
-                  type="button"
-                  onClick={() => {
-                    onOpenLogin && onOpenLogin();
-                    setIsMoreMenuOpen(false);
-                  }}
-                  className="w-full px-3 py-2 text-left flex items-center gap-2.5 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
-                >
-                  <Users className="w-4 h-4 text-sky-500" />
-                  <span>Ganti Akun / Masuk</span>
-                </button>
 
                 {isAuthenticated && (
                   <button
@@ -382,10 +399,10 @@ export const Header: React.FC<HeaderProps> = ({
                       logout();
                       setIsMoreMenuOpen(false);
                     }}
-                    className="w-full px-3 py-2 text-left flex items-center gap-2.5 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition cursor-pointer"
+                    className="w-full min-h-[44px] px-3 py-2 text-left flex items-center gap-2.5 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 font-bold transition cursor-pointer"
                   >
                     <LogOut className="w-4 h-4" />
-                    <span>Keluar Sesi ({user?.email})</span>
+                    <span>Keluar Sesi</span>
                   </button>
                 )}
               </div>

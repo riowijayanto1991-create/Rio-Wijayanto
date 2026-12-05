@@ -401,4 +401,211 @@ export interface WbwhiCorrelationAnalysisResponse {
   keyFindings: string[];
 }
 
+// ============================================================================
+// PHASE 7 — GIS & EXECUTIVE ANALYTICAL REPORTING TYPES
+// ============================================================================
+
+export type AnalyticsWeatherRegimeId =
+  | 'THUNDERSTORM'
+  | 'RAIN'
+  | 'LOW_VIS'
+  | 'HIGH_WIND'
+  | 'CLEAR_CALM'
+  | 'UNMATCHED';
+
+export interface AnalyticsDailyTrendPoint {
+  dateKeyWib: string; // YYYY-MM-DD in Asia/Jakarta
+  label: string;
+  weatherSamples: number;
+  avgTempC: number | null;
+  avgHumidityPct: number | null;
+  avgWindKt: number | null;
+  maxWindKt: number | null;
+  rainfallTotalMm: number | null;
+  minVisibilityM: number | null;
+  wildlifeEvents: number;
+  wildlifeIndividuals: number;
+  strikeCount: number;
+  rainyEvents: number;
+}
+
+export interface AnalyticsZoneWeatherMatrixRow {
+  zoneId: number | null;
+  zoneLabel: string;
+  eventsCount: number;
+  individualsCount: number;
+  strikeCount: number;
+  matchedEventsCount: number;
+  rainyEventsCount: number;
+  lowVisEventsCount: number;
+  thunderstormEventsCount: number;
+  avgTempC: number | null;
+  avgWindKt: number | null;
+  topSpecies: string | null;
+}
+
+export interface AnalyticsRunwayExposureRow {
+  runwayId: '07R/25L' | '07L/25R' | '06/24';
+  runwayLabel: string;
+  trueBearings: string;
+  primaryEndId: string;
+  currentHeadwindKt: number | null;
+  currentCrosswindKt: number | null;
+  crosswindFrom: 'Kiri' | 'Kanan' | 'Sejajar' | null;
+  windStatus: string;
+  historicalHighWindEvents: number;
+  wildlifeEventsNearRunway: number;
+  strikesOnRunway: number;
+}
+
+export interface AnalyticsTimeBucketWeatherRow {
+  bucket: WildlifeTimeOfDayBucket;
+  label: string;
+  eventsCount: number;
+  individualsCount: number;
+  strikeCount: number;
+  avgTempC: number | null;
+  avgHumidityPct: number | null;
+  avgWindKt: number | null;
+  rainyEventsCount: number;
+}
+
+export interface AnalyticsGeoIncidentPoint {
+  id: string;
+  reportNumber: string;
+  sourceReportType: WildlifeSourceReportType;
+  speciesCanonical: string;
+  speciesCategory: WildlifeSpeciesCategory;
+  count: number;
+  zoneId: number | null;
+  zoneName: string;
+  runwayOrGrid: string | null;
+  latitude: number;
+  longitude: number;
+  eventTimestampUtc: string;
+  eventTimestampWib: string;
+  weatherRegime: AnalyticsWeatherRegimeId;
+  weatherSummaryText: string;
+  hasDamage: boolean | null;
+  weatherSource: WeatherSourceId | null;
+}
+
+export interface WbwhiAnalyticsSummaryResponse {
+  airportIcao: 'WIII';
+  airportIata: 'CGK';
+  generatedAtUtc: string;
+  generatedAtWib: string;
+  filtersApplied: {
+    days: number | null;
+    sourceType: WildlifeSourceReportType | 'ALL';
+    zoneId: number | null;
+  };
+  dataQuality: {
+    totalObservations: number;
+    actualMetarCount: number;
+    modelOpenMeteoCount: number;
+    totalEventsEvaluated: number;
+    matchedWeatherEvents: number;
+    matchedActualCount: number;
+    matchedModelCount: number;
+    unmatchedEventsCount: number;
+    mappedGeoCount: number;
+    unmappedGeoCount: number;
+    isStale: boolean;
+    staleReason: string | null;
+  };
+  kpis: {
+    totalEvents: number;
+    totalIndividuals: number;
+    totalStrikes: number;
+    avgTempC: number | null;
+    avgHumidityPct: number | null;
+    avgWindKt: number | null;
+    cumulativeRainfallMm: number;
+    minVisibilityM: number | null;
+    thunderstormObsCount: number;
+  };
+  activeWindVector: {
+    windDirectionDeg: number | null;
+    windDirectionCardinal: string;
+    windSpeedKt: number | null;
+    windGustKt: number | null;
+    sourceLabel: string | null;
+    timestampWib: string | null;
+  };
+  dailyTrends: AnalyticsDailyTrendPoint[];
+  timeBucketStats: AnalyticsTimeBucketWeatherRow[];
+  zoneMatrix: AnalyticsZoneWeatherMatrixRow[];
+  runwayExposure: AnalyticsRunwayExposureRow[];
+  geoPoints: AnalyticsGeoIncidentPoint[];
+  topCorrelations: WeatherCorrelationMetric[];
+  executiveNarratives: string[];
+}
+
+// ==========================================
+// PHASE 8: OPERATIONAL DECISION BRIEFING & FIELD INTEGRATION
+// ==========================================
+
+export type OperationalZoneFocusTier = 'PRIORITAS_TINGGI' | 'PEMANTAUAN_AKTIF' | 'RUTIN';
+
+export interface OperationalZoneFocusItem {
+  zoneId: number;
+  zoneLabel: string;
+  focusTier: OperationalZoneFocusTier;
+  eventsLast24h: number;
+  individualsLast24h: number;
+  eventsLast7d: number;
+  strikesLast7d: number;
+  dominantSpecies7d: string | null;
+  evidenceReasons: string[];
+}
+
+export interface OperationalChecklistItem {
+  id: string;
+  category: 'PATROLI_ZONA' | 'HABITAT_DRAINASE' | 'KOORDINASI_ATC' | 'DISPERSAL' | 'MONITORING_CUACA';
+  priority: 'TINGGI' | 'SEDANG' | 'RUTIN';
+  actionText: string;
+  sourceRef: string;
+  targetZones: number[];
+  targetRunways: Array<'07R/25L' | '07L/25R' | '06/24'>;
+}
+
+export interface OperationalForecastOutlook12h {
+  forecastSamples: number;
+  sourceLabels: string[];
+  hasThunderstormRisk: boolean;
+  maxRainfallMm: number | null;
+  maxPrecipProbabilityPct: number | null;
+  maxWindSpeedKt: number | null;
+  maxWindGustKt: number | null;
+  minVisibilityM: number | null;
+  summaryText: string;
+}
+
+export interface WbwhiOperationalBriefingResponse {
+  airportIcao: 'WIII';
+  airportIata: 'CGK';
+  generatedAtUtc: string;
+  generatedAtWib: string;
+  actualMetar: WeatherObservationRecord | null;
+  supplementaryModel: WeatherObservationRecord | null;
+  isWeatherStale: boolean;
+  staleReason: string | null;
+  forecastOutlook12h: OperationalForecastOutlook12h;
+  wildlifeActivitySummary: {
+    eventsLast24h: number;
+    individualsLast24h: number;
+    strikesLast24h: number;
+    strikesLast7d: number;
+    timeBucketWib: WildlifeTimeOfDayBucket;
+    isCrepuscularWib: boolean;
+  };
+  runwayAdvisories: AnalyticsRunwayExposureRow[];
+  zoneFocusList: OperationalZoneFocusItem[];
+  mitigationChecklist: OperationalChecklistItem[];
+  whatsAppBriefingText: string;
+}
+
+
+
 

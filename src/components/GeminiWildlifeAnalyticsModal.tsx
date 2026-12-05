@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { 
   Sparkles, 
   X, 
@@ -25,7 +25,11 @@ import {
   OccurrenceReport, 
   WildlifeStrikeReport 
 } from '../types';
-import { fetchGeminiTrendAnalysis } from '../utils/geminiAiService';
+import {
+  fetchGeminiTrendAnalysis,
+  fetchGeminiQuota,
+  GeminiQuotaStatus
+} from '../utils/geminiAiService';
 
 interface GeminiWildlifeAnalyticsModalProps {
   isOpen: boolean;
@@ -51,11 +55,24 @@ export const GeminiWildlifeAnalyticsModal: React.FC<GeminiWildlifeAnalyticsModal
   const [customQuery, setCustomQuery] = useState<string>('');
   const [activeCategoryFilter, setActiveCategoryFilter] = useState<'ALL' | 'HABITAT' | 'TAKTIK_PENGUSIRAN' | 'OPERASIONAL_ATC' | 'MONITORING'>('ALL');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [quota, setQuota] = useState<GeminiQuotaStatus | null>(null);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    setErrorMessage(null);
+    fetchGeminiQuota()
+      .then(setQuota)
+      .catch(() => {
+        // Ignore quota preview error when offline; handled during analysis run
+      });
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
   const handleRunAnalysis = async (focusQueryOverride?: string) => {
     setIsLoading(true);
+    setErrorMessage(null);
     try {
       const queryToUse = focusQueryOverride !== undefined ? focusQueryOverride : customQuery;
       const res = await fetchGeminiTrendAnalysis({
@@ -66,8 +83,12 @@ export const GeminiWildlifeAnalyticsModal: React.FC<GeminiWildlifeAnalyticsModal
         airportCode: 'CGK',
       });
       onAnalysisUpdated(res);
-    } catch (err) {
+      fetchGeminiQuota().then(setQuota).catch(() => {});
+    } catch (err: any) {
       console.error('Failed to run Gemini analysis:', err);
+      setErrorMessage(
+        err?.message || 'Gagal menjalankan analisis Gemini AI. Pastikan Anda telah login dan terhubung ke internet.'
+      );
     } finally {
       setIsLoading(false);
     }
@@ -211,10 +232,27 @@ export const GeminiWildlifeAnalyticsModal: React.FC<GeminiWildlifeAnalyticsModal
               )}
             </button>
           </div>
+          {quota && (
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
+              <span>Layanan AI terproteksi server-side (tanpa kunci API di browser)</span>
+              <span className="font-mono text-sky-300">
+                Kuota AI Anda: {quota.remainingHourly}/{quota.hourlyLimit} per jam • {quota.remainingDaily}/{quota.dailyLimit} per hari
+              </span>
+            </div>
+          )}
         </div>
 
         {/* Content Area */}
         <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-6">
+          {errorMessage && (
+            <div className="p-3.5 rounded-xl bg-rose-950/70 border border-rose-500/40 text-rose-200 text-xs flex items-start gap-2.5">
+              <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+              <div className="flex-1">
+                <p className="font-bold text-rose-100">Analisis Gemini AI Tidak Dapat Diproses</p>
+                <p className="mt-0.5 text-rose-200/90">{errorMessage}</p>
+              </div>
+            </div>
+          )}
           {isLoading && (
             <div className="py-12 flex flex-col items-center justify-center text-center space-y-3">
               <div className="w-14 h-14 rounded-2xl bg-indigo-500/20 border border-indigo-500/40 flex items-center justify-center text-indigo-400 animate-pulse">

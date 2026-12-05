@@ -53,6 +53,7 @@ import {
   getZoneById
 } from '../utils/whmpRiskCalculator';
 import { useAuth } from '../context/AuthContext';
+import { authFetch } from '../utils/apiClient';
 
 interface WhmpRiskDashboardProps {
   patrols: any[];
@@ -67,8 +68,8 @@ export const WhmpRiskDashboard: React.FC<WhmpRiskDashboardProps> = ({
   strikes,
   onOpenReportForm
 }) => {
-  const { user, isSuperAdmin, isAirportAdmin, hasPerm } = useAuth();
-  const canEditRiskRules = isSuperAdmin || isAirportAdmin || hasPerm('RiskRules.Edit');
+  const { user, isSuperAdmin, isAirportAdmin, isSupervisor, hasPerm } = useAuth();
+  const canEditRiskRules = isSuperAdmin || isAirportAdmin || isSupervisor || hasPerm('RiskRules.Edit');
 
   // Sub-navigation tabs
   const [activeSubTab, setActiveSubTab] = useState<'comparison' | 'matrix' | 'zones' | 'proposed'>('comparison');
@@ -125,10 +126,11 @@ export const WhmpRiskDashboard: React.FC<WhmpRiskDashboardProps> = ({
 
   // Fetch live config, species, and proposed species from API
   const fetchWhmpData = async () => {
+    if (!user) return;
     setLoading(true);
     try {
       // 1. Config
-      const confRes = await fetch('/api/whmp/config');
+      const confRes = await authFetch('/api/whmp/config');
       if (confRes.ok) {
         const confData = await confRes.json();
         if (confData.likelihoodConfig) {
@@ -137,7 +139,7 @@ export const WhmpRiskDashboard: React.FC<WhmpRiskDashboardProps> = ({
       }
 
       // 2. Species Catalog
-      const spRes = await fetch('/api/whmp/species');
+      const spRes = await authFetch('/api/whmp/species');
       if (spRes.ok) {
         const spData = await spRes.json();
         if (Array.isArray(spData.species)) {
@@ -146,23 +148,25 @@ export const WhmpRiskDashboard: React.FC<WhmpRiskDashboardProps> = ({
       }
 
       // 3. Proposed Species
-      const propRes = await fetch('/api/whmp/proposed-species');
+      const propRes = await authFetch('/api/whmp/proposed-species');
       if (propRes.ok) {
         const propData = await propRes.json();
         if (Array.isArray(propData.proposedSpecies)) {
           setProposedSpeciesList(propData.proposedSpecies);
         }
       }
-    } catch (err) {
+    } catch (err: any) {
       console.warn('API error, using cached WHMP dataset:', err);
+      if (err?.message) showToast(err.message);
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
+    if (!user) return;
     fetchWhmpData();
-  }, []);
+  }, [user?.id]);
 
   // Compute "WHMP vs Actual" comparisons across the entire species catalog
   const speciesComparisons = useMemo<SpeciesActualComparison[]>(() => {
@@ -256,12 +260,9 @@ export const WhmpRiskDashboard: React.FC<WhmpRiskDashboardProps> = ({
   // Handlers
   const handleApproveThresholds = async () => {
     try {
-      const res = await fetch('/api/whmp/thresholds/approve', {
+      const res = await authFetch('/api/whmp/thresholds/approve', {
         method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${localStorage.getItem('whms_auth_token') || ''}`
-        },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ remarks: thresholdApprovalRemarks })
       });
       const data = await res.json();
@@ -275,6 +276,10 @@ export const WhmpRiskDashboard: React.FC<WhmpRiskDashboardProps> = ({
   };
 
   const handleOpenTaxonomyModal = (sp: WHMPSpecies) => {
+    if (!canEditRiskRules) {
+      showToast('Akses ditolak: Hanya Supervisor atau Administrator yang dapat memverifikasi taksonomi.');
+      return;
+    }
     setSelectedSpeciesForTaxonomy(sp);
     setTaxonomyCorrectedName(sp.latin_name_corrected);
     setTaxonomyNotes(sp.taxonomic_notes || '');
@@ -285,12 +290,9 @@ export const WhmpRiskDashboard: React.FC<WhmpRiskDashboardProps> = ({
   const handleSaveTaxonomy = async () => {
     if (!selectedSpeciesForTaxonomy) return;
     try {
-      const res = await fetch(`/api/whmp/species/${selectedSpeciesForTaxonomy.id}/taxonomy`, {
+      const res = await authFetch(`/api/whmp/species/${selectedSpeciesForTaxonomy.id}/taxonomy`, {
         method: 'PATCH',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${localStorage.getItem('whms_auth_token') || ''}`
-        },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           status: taxonomyStatusChoice,
           correctedName: taxonomyCorrectedName,
@@ -311,12 +313,9 @@ export const WhmpRiskDashboard: React.FC<WhmpRiskDashboardProps> = ({
   const handleCreateProposedSpecies = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      const res = await fetch('/api/whmp/proposed-species', {
+      const res = await authFetch('/api/whmp/proposed-species', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${localStorage.getItem('whms_auth_token') || ''}`
-        },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           common_name_id: newCommonId,
           common_name_en: newCommonEn,
@@ -348,12 +347,9 @@ export const WhmpRiskDashboard: React.FC<WhmpRiskDashboardProps> = ({
 
   const handleReviewProposedSpecies = async (id: string, action: 'APPROVE' | 'REJECT' | 'UNDER_REVIEW') => {
     try {
-      const res = await fetch(`/api/whmp/proposed-species/${id}/review`, {
+      const res = await authFetch(`/api/whmp/proposed-species/${id}/review`, {
         method: 'PATCH',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${localStorage.getItem('whms_auth_token') || ''}`
-        },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           action,
           review_notes: action === 'APPROVE' ? 'Disetujui dan dimasukkan ke katalog resmi WHMP.' : 'Ditolak / Perlu data konfirmasi tambahan.'
@@ -827,14 +823,18 @@ export const WhmpRiskDashboard: React.FC<WhmpRiskDashboardProps> = ({
 
                         {/* Action Column */}
                         <td className="p-3 text-center">
-                          <button
-                            type="button"
-                            onClick={() => handleOpenTaxonomyModal(sp)}
-                            className="px-2 py-1 text-[11px] font-medium text-sky-600 dark:text-sky-400 hover:bg-sky-50 dark:hover:bg-sky-950/40 rounded border border-sky-200 dark:border-sky-800 transition cursor-pointer"
-                            title="Tinjau nama taksonomi dan verifikasi"
-                          >
-                            Review
-                          </button>
+                          {canEditRiskRules ? (
+                            <button
+                              type="button"
+                              onClick={() => handleOpenTaxonomyModal(sp)}
+                              className="px-2 py-1 text-[11px] font-medium text-sky-600 dark:text-sky-400 hover:bg-sky-50 dark:hover:bg-sky-950/40 rounded border border-sky-200 dark:border-sky-800 transition cursor-pointer"
+                              title="Tinjau nama taksonomi dan verifikasi"
+                            >
+                              Review
+                            </button>
+                          ) : (
+                            <span className="text-[11px] text-slate-400">Hanya Baca</span>
+                          )}
                         </td>
                       </tr>
                     );

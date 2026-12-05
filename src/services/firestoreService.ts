@@ -5,9 +5,14 @@ import {
   deleteDoc,
   onSnapshot, 
   getDocs,
-  getDoc
+  getDoc,
+  query,
+  where,
+  orderBy,
+  limit
 } from 'firebase/firestore';
 import { db, handleFirestoreError, isFirestoreQuotaError, OperationType, testConnection } from '../lib/firebase';
+import type { AllowlistUserEntry, AuditLogEntry } from '../types/security';
 import { RosterPersonnel, OFFICIAL_ROSTER_PERSONNEL } from '../utils/dutyRosterService';
 import { 
   PatrolReport, 
@@ -47,6 +52,8 @@ const MANUAL_WSR_COLLECTION = 'monthly_wsr_manual';
 const WHMS_SETTINGS_COLLECTION = 'whms_settings';
 const ZONE_CONFIG_COLLECTION = 'zone_config';
 const ZONE_CONFIG_DOC_ID = 'active';
+const ALLOWLIST_COLLECTION = 'user_allowlist';
+const AUDIT_LOGS_COLLECTION = 'audit_logs';
 
 /**
  * Remove legacy sample reports from Firestore if they exist
@@ -92,20 +99,51 @@ export async function cleanSampleReportsFromFirestore() {
 
 const FIRESTORE_INIT_CACHE_KEY = 'whms_firestore_initialized_v1';
 
-function readCollectionCache<T>(key: string): T | null {
+function buildCacheKey(key: string, scopeUid?: string): string {
+  return scopeUid ? `whms_cache_${scopeUid}_${key}` : `whms_cache_${key}`;
+}
+
+function readCollectionCache<T>(key: string, scopeUid?: string): T | null {
   try {
-    const raw = localStorage.getItem(`whms_cache_${key}`);
+    const raw = localStorage.getItem(buildCacheKey(key, scopeUid));
     return raw ? (JSON.parse(raw) as T) : null;
   } catch {
     return null;
   }
 }
 
-function writeCollectionCache<T>(key: string, data: T): void {
+function writeCollectionCache<T>(key: string, data: T, scopeUid?: string): void {
   try {
-    localStorage.setItem(`whms_cache_${key}`, JSON.stringify(data));
+    localStorage.setItem(buildCacheKey(key, scopeUid), JSON.stringify(data));
   } catch {
     // ignore storage quota errors
+  }
+}
+
+/**
+ * Wipe all operational caches and legacy admin tokens on logout or account switch
+ * while preserving user-scoped offline draft/sync queues.
+ */
+export function clearOperationalLocalCache(): void {
+  try {
+    const keysToRemove: string[] = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (!k) continue;
+      if (
+        k.startsWith('whms_cache_') ||
+        k.startsWith('whms_manual_wsr_') ||
+        k === 'whms_auth_token' ||
+        k === 'whu_admin_mode' ||
+        k === 'whu_admin_pin' ||
+        k === FIRESTORE_INIT_CACHE_KEY
+      ) {
+        keysToRemove.push(k);
+      }
+    }
+    keysToRemove.forEach((k) => localStorage.removeItem(k));
+  } catch {
+    // ignore storage errors
   }
 }
 
@@ -129,9 +167,13 @@ function handleListenerError(
 }
 
 /**
- * Initialize Firestore connection and ensure recipients are synced (rate-limited via localStorage flag to conserve daily read quota)
+ * Initialize Firestore baseline settings/cleanup (strictly restricted to active Administrators).
  */
-export async function initializeFirestoreDatabase(): Promise<boolean> {
+export async function initializeFirestoreDatabase(isAdmin = false): Promise<boolean> {
+  if (!isAdmin) {
+    return testConnection();
+  }
+
   try {
     const alreadySeeded = localStorage.getItem(FIRESTORE_INIT_CACHE_KEY) === 'true';
     if (alreadySeeded) {
@@ -147,15 +189,12 @@ export async function initializeFirestoreDatabase(): Promise<boolean> {
   }
 
   try {
-    // Clean up sample reports once
     await cleanSampleReportsFromFirestore();
 
-    // Ensure management recipients in Firestore use official roles
     for (const r of initialManagementRecipients) {
       await setDoc(doc(db, RECIPIENTS_COLLECTION, r.id), r, { merge: true });
     }
 
-    // Ensure baseline official monthly archive documents are present in Firestore
     try {
       const snap = await getDocs(collection(db, MONTHLY_DOCS_COLLECTION));
       if (snap.empty) {
@@ -169,7 +208,6 @@ export async function initializeFirestoreDatabase(): Promise<boolean> {
       console.warn('Notice seeding monthly documents to Firestore:', err);
     }
 
-    // Ensure active roster personnel in Firestore is seeded with verified October 2026 personnel
     try {
       const persDocRef = doc(db, ROSTER_CONFIG_COLLECTION, 'active_roster_personnel');
       const persSnap = await getDoc(persDocRef);
@@ -209,28 +247,29 @@ export async function initializeFirestoreDatabase(): Promise<boolean> {
 }
 
 /**
- * Real-time listener for Patrol Reports
+ * Real-time listener for Patrol Reports (UID-scoped for Petugas / WildlifeOfficer)
  */
 export function subscribeToPatrolReports(
   onUpdate: (reports: PatrolReport[]) => void,
-  onError?: (error: Error) => void
+  onError?: (error: Error) => void,
+  scopeUid?: string
 ) {
-  const cached = readCollectionCache<PatrolReport[]>(PATROL_COLLECTION);
+  const cached = readCollectionCache<PatrolReport[]>(PATROL_COLLECTION, scopeUid);
   if (cached && cached.length > 0) {
     onUpdate(cached);
   }
 
   const colRef = collection(db, PATROL_COLLECTION);
+  const qRef = scopeUid ? query(colRef, where('createdByUid', '==', scopeUid)) : colRef;
   return onSnapshot(
-    colRef,
+    qRef,
     (snapshot) => {
       const reports: PatrolReport[] = [];
       snapshot.forEach((docSnap) => {
         reports.push(docSnap.data() as PatrolReport);
       });
-      // Sort newest first
       reports.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
-      writeCollectionCache(PATROL_COLLECTION, reports);
+      writeCollectionCache(PATROL_COLLECTION, reports, scopeUid);
       onUpdate(reports);
     },
     (error) => handleListenerError(error, PATROL_COLLECTION, onError)
@@ -238,27 +277,29 @@ export function subscribeToPatrolReports(
 }
 
 /**
- * Real-time listener for Occurrence Reports
+ * Real-time listener for Occurrence Reports (UID-scoped for Petugas / WildlifeOfficer)
  */
 export function subscribeToOccurrenceReports(
   onUpdate: (reports: OccurrenceReport[]) => void,
-  onError?: (error: Error) => void
+  onError?: (error: Error) => void,
+  scopeUid?: string
 ) {
-  const cached = readCollectionCache<OccurrenceReport[]>(OCCURRENCE_COLLECTION);
+  const cached = readCollectionCache<OccurrenceReport[]>(OCCURRENCE_COLLECTION, scopeUid);
   if (cached && cached.length > 0) {
     onUpdate(cached);
   }
 
   const colRef = collection(db, OCCURRENCE_COLLECTION);
+  const qRef = scopeUid ? query(colRef, where('createdByUid', '==', scopeUid)) : colRef;
   return onSnapshot(
-    colRef,
+    qRef,
     (snapshot) => {
       const reports: OccurrenceReport[] = [];
       snapshot.forEach((docSnap) => {
         reports.push(docSnap.data() as OccurrenceReport);
       });
       reports.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
-      writeCollectionCache(OCCURRENCE_COLLECTION, reports);
+      writeCollectionCache(OCCURRENCE_COLLECTION, reports, scopeUid);
       onUpdate(reports);
     },
     (error) => handleListenerError(error, OCCURRENCE_COLLECTION, onError)
@@ -266,27 +307,29 @@ export function subscribeToOccurrenceReports(
 }
 
 /**
- * Real-time listener for Strike Reports
+ * Real-time listener for Strike Reports (UID-scoped for Petugas / WildlifeOfficer)
  */
 export function subscribeToStrikeReports(
   onUpdate: (reports: WildlifeStrikeReport[]) => void,
-  onError?: (error: Error) => void
+  onError?: (error: Error) => void,
+  scopeUid?: string
 ) {
-  const cached = readCollectionCache<WildlifeStrikeReport[]>(STRIKE_COLLECTION);
+  const cached = readCollectionCache<WildlifeStrikeReport[]>(STRIKE_COLLECTION, scopeUid);
   if (cached && cached.length > 0) {
     onUpdate(cached);
   }
 
   const colRef = collection(db, STRIKE_COLLECTION);
+  const qRef = scopeUid ? query(colRef, where('createdByUid', '==', scopeUid)) : colRef;
   return onSnapshot(
-    colRef,
+    qRef,
     (snapshot) => {
       const reports: WildlifeStrikeReport[] = [];
       snapshot.forEach((docSnap) => {
         reports.push(docSnap.data() as WildlifeStrikeReport);
       });
       reports.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
-      writeCollectionCache(STRIKE_COLLECTION, reports);
+      writeCollectionCache(STRIKE_COLLECTION, reports, scopeUid);
       onUpdate(reports);
     },
     (error) => handleListenerError(error, STRIKE_COLLECTION, onError)
@@ -294,27 +337,29 @@ export function subscribeToStrikeReports(
 }
 
 /**
- * Real-time listener for Vehicle Inspection Reports (Serah Terima Tugas Dinas Pagi & Malam)
+ * Real-time listener for Vehicle Inspection Reports (UID-scoped for Petugas / WildlifeOfficer)
  */
 export function subscribeToVehicleReports(
   onUpdate: (reports: VehicleCheckReport[]) => void,
-  onError?: (error: Error) => void
+  onError?: (error: Error) => void,
+  scopeUid?: string
 ) {
-  const cached = readCollectionCache<VehicleCheckReport[]>(VEHICLE_COLLECTION);
+  const cached = readCollectionCache<VehicleCheckReport[]>(VEHICLE_COLLECTION, scopeUid);
   if (cached && cached.length > 0) {
     onUpdate(cached);
   }
 
   const colRef = collection(db, VEHICLE_COLLECTION);
+  const qRef = scopeUid ? query(colRef, where('createdByUid', '==', scopeUid)) : colRef;
   return onSnapshot(
-    colRef,
+    qRef,
     (snapshot) => {
       const reports: VehicleCheckReport[] = [];
       snapshot.forEach((docSnap) => {
         reports.push(docSnap.data() as VehicleCheckReport);
       });
       reports.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
-      writeCollectionCache(VEHICLE_COLLECTION, reports);
+      writeCollectionCache(VEHICLE_COLLECTION, reports, scopeUid);
       onUpdate(reports);
     },
     (error) => handleListenerError(error, VEHICLE_COLLECTION, onError)
@@ -355,27 +400,29 @@ export function subscribeToManagementRecipients(
 }
 
 /**
- * Real-time listener for Notification Logs
+ * Real-time listener for Notification Logs (UID-scoped for Petugas / WildlifeOfficer)
  */
 export function subscribeToNotificationLogs(
   onUpdate: (logs: NotificationLog[]) => void,
-  onError?: (error: Error) => void
+  onError?: (error: Error) => void,
+  scopeUid?: string
 ) {
-  const cached = readCollectionCache<NotificationLog[]>(NOTIFICATION_LOGS_COLLECTION);
+  const cached = readCollectionCache<NotificationLog[]>(NOTIFICATION_LOGS_COLLECTION, scopeUid);
   if (cached && cached.length > 0) {
     onUpdate(cached);
   }
 
   const colRef = collection(db, NOTIFICATION_LOGS_COLLECTION);
+  const qRef = scopeUid ? query(colRef, where('createdByUid', '==', scopeUid)) : colRef;
   return onSnapshot(
-    colRef,
+    qRef,
     (snapshot) => {
       const logs: NotificationLog[] = [];
       snapshot.forEach((docSnap) => {
         logs.push(docSnap.data() as NotificationLog);
       });
       logs.sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
-      writeCollectionCache(NOTIFICATION_LOGS_COLLECTION, logs);
+      writeCollectionCache(NOTIFICATION_LOGS_COLLECTION, logs, scopeUid);
       onUpdate(logs);
     },
     (error) => handleListenerError(error, NOTIFICATION_LOGS_COLLECTION, onError)
@@ -853,7 +900,8 @@ export function saveLocalZoneConfig(config: ZoneConfigDocument): void {
  */
 export function subscribeToZoneConfig(
   onUpdate: (config: ZoneConfigDocument) => void,
-  onError?: (error: Error) => void
+  onError?: (error: Error) => void,
+  isAdmin = false
 ): () => void {
   const localInitial = getLocalZoneConfig();
   onUpdate(localInitial);
@@ -869,15 +917,16 @@ export function subscribeToZoneConfig(
           onUpdate(data);
         }
       } else {
-        // Seed initial default config into Firestore on first read
         const seeded = cloneDefaultZoneConfig();
         saveLocalZoneConfig(seeded);
         onUpdate(seeded);
-        try {
-          await setDoc(docRef, sanitizeForFirestore(seeded));
-        } catch (seedErr) {
-          if (!isFirestoreQuotaError(seedErr)) {
-            console.warn('Notice seeding initial zone_config:', seedErr);
+        if (isAdmin) {
+          try {
+            await setDoc(docRef, sanitizeForFirestore(seeded));
+          } catch (seedErr) {
+            if (!isFirestoreQuotaError(seedErr)) {
+              console.warn('Notice seeding initial zone_config:', seedErr);
+            }
           }
         }
       }
@@ -923,6 +972,107 @@ export async function saveZoneConfigToFirestore(
   }
 
   return nextDoc;
+}
+
+// ============================================================================
+// USER ALLOWLIST & AUDIT LOGS (FIREBASE ZERO-TRUST RBAC)
+// ============================================================================
+
+export async function getAllowlistProfileByEmail(email: string): Promise<AllowlistUserEntry | null> {
+  const normalized = email.trim().toLowerCase();
+  if (!normalized) return null;
+  const snap = await getDoc(doc(db, ALLOWLIST_COLLECTION, normalized));
+  if (!snap.exists()) return null;
+  return snap.data() as AllowlistUserEntry;
+}
+
+export function subscribeToAllowlistUsers(
+  onUpdate: (users: AllowlistUserEntry[]) => void,
+  onError?: (error: Error) => void
+): () => void {
+  const colRef = collection(db, ALLOWLIST_COLLECTION);
+  return onSnapshot(
+    colRef,
+    (snapshot) => {
+      const list: AllowlistUserEntry[] = [];
+      snapshot.forEach((docSnap) => {
+        const d = docSnap.data() as AllowlistUserEntry;
+        if (d && d.email) list.push(d);
+      });
+      list.sort((a, b) => a.email.localeCompare(b.email));
+      onUpdate(list);
+    },
+    (error) => handleListenerError(error, ALLOWLIST_COLLECTION, onError)
+  );
+}
+
+export async function saveAllowlistUserToFirestore(entry: AllowlistUserEntry): Promise<void> {
+  const normalizedEmail = entry.email.trim().toLowerCase();
+  const payload = sanitizeForFirestore({
+    email: normalizedEmail,
+    fullName: entry.fullName.trim(),
+    role: entry.role,
+    nip: entry.nip ? entry.nip.trim() : null,
+    jabatan: entry.jabatan ? entry.jabatan.trim() : null,
+    pleton: entry.pleton ? entry.pleton.trim() : null,
+    assignedAirports: entry.assignedAirports && entry.assignedAirports.length > 0 ? entry.assignedAirports : ['WIII'],
+    isActive: Boolean(entry.isActive),
+    isTestAccount: Boolean(entry.isTestAccount),
+    createdAt: entry.createdAt || new Date().toISOString(),
+    createdBy: entry.createdBy || 'Administrator',
+    updatedAt: entry.updatedAt || new Date().toISOString(),
+    updatedBy: entry.updatedBy || 'Administrator'
+  });
+
+  await setDoc(doc(db, ALLOWLIST_COLLECTION, normalizedEmail), payload);
+}
+
+export async function deleteAllowlistUserFromFirestore(email: string): Promise<void> {
+  const normalized = email.trim().toLowerCase();
+  await deleteDoc(doc(db, ALLOWLIST_COLLECTION, normalized));
+}
+
+export function subscribeToFirestoreAuditLogs(
+  onUpdate: (entries: AuditLogEntry[]) => void,
+  onError?: (error: Error) => void
+): () => void {
+  const qRef = query(
+    collection(db, AUDIT_LOGS_COLLECTION),
+    orderBy('timestamp', 'desc'),
+    limit(150)
+  );
+  return onSnapshot(
+    qRef,
+    (snapshot) => {
+      const items: AuditLogEntry[] = [];
+      snapshot.forEach((docSnap) => {
+        const raw = docSnap.data() as any;
+        items.push({
+          id: String(raw.id || docSnap.id),
+          timestamp: String(raw.timestamp || new Date().toISOString()),
+          actorUserId: String(raw.actorUid || '-'),
+          actorEmail: String(raw.actorEmail || '-'),
+          actorRole: String(raw.actorRole || '-'),
+          actorIp: 'Client',
+          userAgent: typeof navigator !== 'undefined' ? navigator.userAgent : 'Browser',
+          action: String(raw.action || 'UNKNOWN'),
+          entityType: String(raw.entityType || 'SYSTEM'),
+          entityId: String(raw.entityId || '-'),
+          airportId: 'WIII',
+          beforeValues: null,
+          afterValues: null,
+          details: raw.details ? String(raw.details) : undefined,
+          result: raw.result === 'DENIED' || raw.result === 'FAILED' ? raw.result : 'SUCCESS',
+          correlationId: String(raw.id || docSnap.id),
+          previousHash: 'firestore-immutable',
+          rowHash: 'firestore-verified',
+          source: 'FIRESTORE'
+        });
+      });
+      onUpdate(items);
+    },
+    (error) => handleListenerError(error, AUDIT_LOGS_COLLECTION, onError)
+  );
 }
 
 

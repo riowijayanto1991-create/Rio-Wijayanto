@@ -1,6 +1,30 @@
 import { PatrolReport, OccurrenceReport, WildlifeStrikeReport, GeminiTrendAnalysis } from '../types';
+import { authFetch, ApiRequestError } from './apiClient';
 
 const STORAGE_KEY = 'whu_gemini_latest_trend_analysis';
+
+export interface GeminiQuotaStatus {
+  usedHourly: number;
+  hourlyLimit: number;
+  remainingHourly: number;
+  usedDaily: number;
+  dailyLimit: number;
+  remainingDaily: number;
+  hourlyResetAt: string;
+  dailyResetAt: string;
+}
+
+export async function fetchGeminiQuota(): Promise<GeminiQuotaStatus> {
+  const res = await authFetch('/api/gemini/quota');
+  if (!res.ok) {
+    const errJson = await res.json().catch(() => ({}));
+    throw new ApiRequestError(
+      errJson.message || errJson.error || `Gagal mengambil kuota AI (HTTP ${res.status})`,
+      res.status
+    );
+  }
+  return res.json();
+}
 
 export async function fetchGeminiTrendAnalysis(params: {
   patrols: PatrolReport[];
@@ -11,41 +35,42 @@ export async function fetchGeminiTrendAnalysis(params: {
 }): Promise<GeminiTrendAnalysis> {
   const { patrols, occurrences, strikes, customFocusQuery, airportCode = 'CGK' } = params;
 
-  try {
-    const res = await fetch('/api/gemini/analyze-trends', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        patrols,
-        occurrences,
-        strikes,
-        customFocusQuery,
-        airportCode,
-      }),
-    });
-
-    if (!res.ok) {
-      const errJson = await res.json().catch(() => ({}));
-      throw new Error(errJson.message || `Server error HTTP ${res.status}`);
-    }
-
-    const data: GeminiTrendAnalysis = await res.json();
-    saveCachedAnalysis(data);
-    return data;
-  } catch (error) {
-    console.error('Failed to call /api/gemini/analyze-trends, using local fallback:', error);
-    // If network or server fails, return local calculation
-    const fallback = generateLocalFallbackAnalysis({
+  const res = await authFetch('/api/gemini/analyze-trends', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
       patrols,
       occurrences,
       strikes,
       customFocusQuery,
-    });
-    saveCachedAnalysis(fallback);
-    return fallback;
+      airportCode,
+    }),
+  });
+
+  if (!res.ok) {
+    const errJson = await res.json().catch(() => ({}));
+    throw new ApiRequestError(
+      errJson.message || errJson.error || `Gagal menjalankan analisis AI (HTTP ${res.status})`,
+      res.status
+    );
   }
+
+  const data: GeminiTrendAnalysis = await res.json();
+  saveCachedAnalysis(data);
+  return data;
+}
+
+export function generateLocalAnalysisPreview(params: {
+  patrols: PatrolReport[];
+  occurrences: OccurrenceReport[];
+  strikes: WildlifeStrikeReport[];
+  customFocusQuery?: string;
+}): GeminiTrendAnalysis {
+  const fallback = generateLocalFallbackAnalysis(params);
+  saveCachedAnalysis(fallback);
+  return fallback;
 }
 
 export function getCachedAnalysis(): GeminiTrendAnalysis | null {

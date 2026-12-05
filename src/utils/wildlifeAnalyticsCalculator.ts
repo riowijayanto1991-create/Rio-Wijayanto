@@ -4,6 +4,7 @@ import {
   MonthlyWildlifeMetric, 
   BirdSpeciesStats, 
   MONTH_NAMES_INFO, 
+  BASELINE_2025_START_MONTH_INDEX,
   BASELINE_2025_DATA, 
   BASELINE_2026_DATA, 
   BASELINE_2027_DATA, 
@@ -191,9 +192,15 @@ export function compileMultiYearWildlifeMetrics(
     }
 
     // 3. Fallback for single-month document declarations
+    // Skip static 2025 seed archive stubs if they do not contain uploaded breakdown/population data
+    // so stale seeded stubs never override the official July-December 2025 baseline.
+    const isStatic2025SeedStub =
+      doc.id === 'monthly-2025-10-003' ||
+      doc.id === 'monthly-2025-11-002' ||
+      doc.id === 'monthly-2025-12-001';
     const year = Number(doc.periodeTahun) || 2026;
     const monthIdx = getNormalizedMonthIndex(doc.periodeBulan);
-    if (monthIdx >= 0 && monthIdx < 12) {
+    if (!isStatic2025SeedStub && monthIdx >= 0 && monthIdx < 12) {
       const bucket = getBucket(year, monthIdx);
       if (doc.totalStrikeBulanIni !== undefined && doc.totalStrikeBulanIni > bucket.strikes) {
         bucket.strikes = doc.totalStrikeBulanIni;
@@ -218,14 +225,24 @@ export function compileMultiYearWildlifeMetrics(
     return MONTH_NAMES_INFO.map((mInfo, idx) => {
       const base = baseline[idx];
       const live = liveMap.get(`${year}-${String(idx + 1).padStart(2, '0')}`);
+      const hasLive = Boolean(live && (live.strikes > 0 || live.occurrences > 0 || live.birdPop > 0 || live.patrols > 0));
+      const isPreBaseline2025 = year === 2025 && idx < BASELINE_2025_START_MONTH_INDEX;
 
       const strikes = live && live.strikes > 0 ? live.strikes : base.strikes;
       const strikesWithDamage = live && live.damage > 0 ? live.damage : base.damage;
       const occurrences = live && live.occurrences > 0 ? live.occurrences : base.occurrences;
       const totalBirdPopulation = live && live.birdPop > 0 ? live.birdPop : base.birds;
-      const patrolCount = live && live.patrols > 0 ? live.patrols : 88 + (idx % 4) * 2;
-      const aircraftMovements = base.movements;
-      const strikeRate = Number(((strikes / aircraftMovements) * 10000).toFixed(2));
+      const patrolCount =
+        live && live.patrols > 0
+          ? live.patrols
+          : isPreBaseline2025
+          ? 0
+          : 88 + (idx % 4) * 2;
+      const aircraftMovements = base.movements > 0 ? base.movements : hasLive ? 30000 : 0;
+      const strikeRate =
+        aircraftMovements > 0
+          ? Number(((strikes / aircraftMovements) * 10000).toFixed(2))
+          : 0;
 
       return {
         year,
@@ -242,17 +259,20 @@ export function compileMultiYearWildlifeMetrics(
         patrolCount,
         aircraftMovements,
         strikeRatePer10kMovements: strikeRate,
-        dominantSpecies: base.dominant,
+        dominantSpecies: isPreBaseline2025 && !hasLive ? '-' : base.dominant,
         season: mInfo.season,
         seasonLabel: mInfo.seasonLabel,
         weatherRisk: mInfo.weather,
-        recommendedMitigation: idx <= 1 || idx >= 10
-          ? 'Tingkatkan patroli dispersal subuh/senja & pyrotechnics di holding pond (Musim Migrasi EAAF).'
-          : idx >= 2 && idx <= 4
-          ? 'Pemotongan rumput 15-20 cm & mitigasi serangga airside (Musim Pancaroba).'
-          : idx >= 5 && idx <= 7
-          ? 'Inspeksi jaring kolam retensi & water cannon deterrent (Musim Kemarau).'
-          : 'Pembersihan sedimentasi parit drainase & pengawasan approach (Pancaroba Akhir).',
+        recommendedMitigation:
+          isPreBaseline2025 && !hasLive
+            ? 'Periode pra-pencatatan (baseline 2025 dimulai Juli 2025).'
+            : idx <= 1 || idx >= 10
+            ? 'Tingkatkan patroli dispersal subuh/senja & pyrotechnics di holding pond (Musim Migrasi EAAF).'
+            : idx >= 2 && idx <= 4
+            ? 'Pemotongan rumput 15-20 cm & mitigasi serangga airside (Musim Pancaroba).'
+            : idx >= 5 && idx <= 7
+            ? 'Inspeksi jaring kolam retensi & water cannon deterrent (Musim Kemarau).'
+            : 'Pembersihan sedimentasi parit drainase & pengawasan approach (Pancaroba Akhir).',
         isRealData: Boolean(live && (live.strikes > 0 || live.occurrences > 0 || live.birdPop > 0))
       };
     });
@@ -406,42 +426,42 @@ export function exportWildlifeAnalyticsToExcel(analytics: MultiYearAnalyticsResu
   const summarySheetData = [
     {
       Parameter: 'Total Wildlife Strike',
-      'Tahun 2025': analytics.yearlyTotals.year2025.strikes,
+      'Tahun 2025 (Mulai Jul 2025)': analytics.yearlyTotals.year2025.strikes,
       'Tahun 2026': analytics.yearlyTotals.year2026.strikes,
       'Tahun 2027 (Target)': analytics.yearlyTotals.year2027.strikes,
-      'Keterangan & Evaluasi': 'Penurunan kejadian strike berkat pengoperasian laser & sweeping patroli.'
+      'Keterangan & Evaluasi': 'Baseline 2025 dimulai Juli–Desember 2025; tren 2026–2027 dipantau untuk penurunan strike.'
     },
     {
       Parameter: 'Strike Berdampak Kerusakan (Substantial)',
-      'Tahun 2025': analytics.yearlyTotals.year2025.damage,
+      'Tahun 2025 (Mulai Jul 2025)': analytics.yearlyTotals.year2025.damage,
       'Tahun 2026': analytics.yearlyTotals.year2026.damage,
       'Tahun 2027 (Target)': analytics.yearlyTotals.year2027.damage,
       'Keterangan & Evaluasi': 'Penekanan kerusakan struktural & engine ingestion.'
     },
     {
       Parameter: 'Total Occurrence Satwa',
-      'Tahun 2025': analytics.yearlyTotals.year2025.occurrences,
+      'Tahun 2025 (Mulai Jul 2025)': analytics.yearlyTotals.year2025.occurrences,
       'Tahun 2026': analytics.yearlyTotals.year2026.occurrences,
       'Tahun 2027 (Target)': analytics.yearlyTotals.year2027.occurrences,
-      'Keterangan & Evaluasi': 'Laporan deteksi dini dan pengusiran di airside.'
+      'Keterangan & Evaluasi': 'Laporan deteksi dini dan pengusiran di airside (baseline 2025: Jul–Des).'
     },
     {
       Parameter: 'Total Populasi Burung Teramati (Ekor)',
-      'Tahun 2025': analytics.yearlyTotals.year2025.birds,
+      'Tahun 2025 (Mulai Jul 2025)': analytics.yearlyTotals.year2025.birds,
       'Tahun 2026': analytics.yearlyTotals.year2026.birds,
       'Tahun 2027 (Target)': analytics.yearlyTotals.year2027.birds,
-      'Keterangan & Evaluasi': 'Pengendalian vegetasi menekan kawanan burung pakan.'
+      'Keterangan & Evaluasi': 'Pengendalian vegetasi menekan kawanan burung pakan (baseline 2025: Jul–Des).'
     },
     {
       Parameter: 'Pergerakan Pesawat Udara (Trafik)',
-      'Tahun 2025': analytics.yearlyTotals.year2025.movements,
+      'Tahun 2025 (Mulai Jul 2025)': analytics.yearlyTotals.year2025.movements,
       'Tahun 2026': analytics.yearlyTotals.year2026.movements,
       'Tahun 2027 (Target)': analytics.yearlyTotals.year2027.movements,
-      'Keterangan & Evaluasi': 'Pertumbuhan volume penerbangan komersial.'
+      'Keterangan & Evaluasi': 'Pertumbuhan volume penerbangan komersial (2025 dihitung sejak Juli 2025).'
     },
     {
       Parameter: 'Strike Rate per 10.000 Pergerakan',
-      'Tahun 2025': analytics.yearlyTotals.year2025.strikeRate,
+      'Tahun 2025 (Mulai Jul 2025)': analytics.yearlyTotals.year2025.strikeRate,
       'Tahun 2026': analytics.yearlyTotals.year2026.strikeRate,
       'Tahun 2027 (Target)': analytics.yearlyTotals.year2027.strikeRate,
       'Keterangan & Evaluasi': 'Indikator Kinerja Keselamatan ICAO Doc 9137.'

@@ -1,5 +1,44 @@
 [
   {
+    "id": "ing-1796300058609-757aea",
+    "timestampUtc": "2026-12-03T12:14:18.609Z",
+    "timestampWib": "03 Des 2026 19:14:18 WIB",
+    "source": "ALL",
+    "trigger": "SCHEDULED",
+    "status": "SUCCESS",
+    "insertedCount": 1,
+    "dedupedCount": 49,
+    "attempts": 1,
+    "durationMs": 1716,
+    "message": "Sinkronisasi berhasil: 1 observasi baru disimpan, 49 duplikat dilewati."
+  },
+  {
+    "id": "ing-1796299466267-8c706c",
+    "timestampUtc": "2026-12-03T12:04:26.267Z",
+    "timestampWib": "03 Des 2026 19:04:26 WIB",
+    "source": "ALL",
+    "trigger": "SCHEDULED",
+    "status": "SUCCESS",
+    "insertedCount": 1,
+    "dedupedCount": 48,
+    "attempts": 1,
+    "durationMs": 9374,
+    "message": "Sinkronisasi berhasil: 1 observasi baru disimpan, 48 duplikat dilewati."
+  },
+  {
+    "id": "ing-1796298862717-86871d",
+    "timestampUtc": "2026-12-03T11:54:22.717Z",
+    "timestampWib": "03 Des 2026 18:54:22 WIB",
+    "source": "ALL",
+    "trigger": "STARTUP",
+    "status": "SUCCESS",
+    "insertedCount": 50,
+    "dedupedCount": 0,
+    "attempts": 1,
+    "durationMs": 3824,
+    "message": "Sinkronisasi berhasil: 50 observasi baru disimpan, 0 duplikat dilewati."
+  },
+  {
     "id": "ing-1796213050923-dfebe6",
     "timestampUtc": "2026-12-02T12:04:10.923Z",
     "timestampWib": "02 Des 2026 19:04:10 WIB",

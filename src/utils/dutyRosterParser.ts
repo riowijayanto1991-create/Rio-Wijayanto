@@ -3,6 +3,7 @@ import { DutyRosterPersonnel, DutyRosterDayEntry, Pleton } from '../types';
 import { OFFICIAL_ROSTER_PERSONNEL, RosterPersonnel } from './dutyRosterService';
 import { extractTextFromPdf, detectMonthAndYear } from './pdfParser';
 import { ID_MONTHS, getNormalizedMonthIndex, parseMonthYearFromFilename } from './dateUtils';
+import { authFetch } from './apiClient';
 
 export interface ParsedRosterScheduleResult {
   bulan?: string;
@@ -681,7 +682,7 @@ export async function parseDutyRosterWithAi(params: {
   if (!text || text.trim().length < 20) return null;
 
   try {
-    const res = await fetch('/api/gemini/parse-duty-roster', {
+    const res = await authFetch('/api/gemini/parse-duty-roster', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ text, filename })

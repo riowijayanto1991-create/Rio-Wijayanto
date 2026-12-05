@@ -1,0 +1,188 @@
+[
+  {
+    "id": "ews-1796376616813-189817",
+    "dedupeKey": "FORECAST::EWS_07_FORECAST_HIGH_RAIN_PROB::2026-12-04T13:00:00.000Z",
+    "ruleId": "EWS_07_FORECAST_HIGH_RAIN_PROB",
+    "code": "EWS-07",
+    "title": "Prakiraan Potensi Hujan Lebat (Horizon 1–12 Jam)",
+    "severity": "MODERATE",
+    "scope": "FORECAST",
+    "alertLevel": "WASPADA",
+    "dataSourceLabel": "Open-Meteo NWP Hourly Forecast (WIII ARP) [PRAKIRAAN]",
+    "triggeredAtUtc": "2026-12-04T09:30:16.788Z",
+    "triggeredAtWib": "04 Des 2026 16:30:16 WIB",
+    "lastSeenAtUtc": "2026-12-04T09:51:54.692Z",
+    "lastSeenAtWib": "04 Des 2026 16:51:54 WIB",
+    "targetZones": [
+      1,
+      2,
+      3
+    ],
+    "targetRunways": [
+      "07R/25L",
+      "07L/25R",
+      "06/24"
+    ],
+    "matchedReason": "Peluang Hujan (Prakiraan): 76% (≥ 65%)",
+    "status": "ACTIVE",
+    "acknowledgedAtUtc": null,
+    "acknowledgedAtWib": null,
+    "acknowledgedBy": null,
+    "actionNote": null
+  },
+  {
+    "id": "ews-1796376616813-23dfc6",
+    "dedupeKey": "FORECAST::EWS_07_FORECAST_HIGH_RAIN_PROB::2026-12-04T12:00:00.000Z",
+    "ruleId": "EWS_07_FORECAST_HIGH_RAIN_PROB",
+    "code": "EWS-07",
+    "title": "Prakiraan Potensi Hujan Lebat (Horizon 1–12 Jam)",
+    "severity": "MODERATE",
+    "scope": "FORECAST",
+    "alertLevel": "WASPADA",
+    "dataSourceLabel": "Open-Meteo NWP Hourly Forecast (WIII ARP) [PRAKIRAAN]",
+    "triggeredAtUtc": "2026-12-04T09:30:16.788Z",
+    "triggeredAtWib": "04 Des 2026 16:30:16 WIB",
+    "lastSeenAtUtc": "2026-12-04T09:51:54.692Z",
+    "lastSeenAtWib": "04 Des 2026 16:51:54 WIB",
+    "targetZones": [
+      1,
+      2,
+      3
+    ],
+    "targetRunways": [
+      "07R/25L",
+      "07L/25R",
+      "06/24"
+    ],
+    "matchedReason": "Peluang Hujan (Prakiraan): 92% (≥ 65%)",
+    "status": "ACTIVE",
+    "acknowledgedAtUtc": null,
+    "acknowledgedAtWib": null,
+    "acknowledgedBy": null,
+    "actionNote": null
+  },
+  {
+    "id": "ews-1796376616813-d573c7",
+    "dedupeKey": "FORECAST::EWS_07_FORECAST_HIGH_RAIN_PROB::2026-12-04T11:00:00.000Z",
+    "ruleId": "EWS_07_FORECAST_HIGH_RAIN_PROB",
+    "code": "EWS-07",
+    "title": "Prakiraan Potensi Hujan Lebat (Horizon 1–12 Jam)",
+    "severity": "MODERATE",
+    "scope": "FORECAST",
+    "alertLevel": "WASPADA",
+    "dataSourceLabel": "Open-Meteo NWP Hourly Forecast (WIII ARP) [PRAKIRAAN]",
+    "triggeredAtUtc": "2026-12-04T09:30:16.788Z",
+    "triggeredAtWib": "04 Des 2026 16:30:16 WIB",
+    "lastSeenAtUtc": "2026-12-04T09:51:54.692Z",
+    "lastSeenAtWib": "04 Des 2026 16:51:54 WIB",
+    "targetZones": [
+      1,
+      2,
+      3
+    ],
+    "targetRunways": [
+      "07R/25L",
+      "07L/25R",
+      "06/24"
+    ],
+    "matchedReason": "Peluang Hujan (Prakiraan): 97% (≥ 65%)",
+    "status": "ACTIVE",
+    "acknowledgedAtUtc": null,
+    "acknowledgedAtWib": null,
+    "acknowledgedBy": null,
+    "actionNote": null
+  },
+  {
+    "id": "ews-1796376616813-c5a722",
+    "dedupeKey": "FORECAST::EWS_07_FORECAST_HIGH_RAIN_PROB::2026-12-04T10:00:00.000Z",
+    "ruleId": "EWS_07_FORECAST_HIGH_RAIN_PROB",
+    "code": "EWS-07",
+    "title": "Prakiraan Potensi Hujan Lebat (Horizon 1–12 Jam)",
+    "severity": "MODERATE",
+    "scope": "FORECAST",
+    "alertLevel": "WASPADA",
+    "dataSourceLabel": "Open-Meteo NWP Hourly Forecast (WIII ARP) [PRAKIRAAN]",
+    "triggeredAtUtc": "2026-12-04T09:30:16.788Z",
+    "triggeredAtWib": "04 Des 2026 16:30:16 WIB",
+    "lastSeenAtUtc": "2026-12-04T09:51:54.692Z",
+    "lastSeenAtWib": "04 Des 2026 16:51:54 WIB",
+    "targetZones": [
+      1,
+      2,
+      3
+    ],
+    "targetRunways": [
+      "07R/25L",
+      "07L/25R",
+      "06/24"
+    ],
+    "matchedReason": "Peluang Hujan (Prakiraan): 95% (≥ 65%)",
+    "status": "ACTIVE",
+    "acknowledgedAtUtc": null,
+    "acknowledgedAtWib": null,
+    "acknowledgedBy": null,
+    "actionNote": null
+  },
+  {
+    "id": "ews-1796376616813-c00d8d",
+    "dedupeKey": "FORECAST::EWS_07_FORECAST_HIGH_RAIN_PROB::2026-12-04T09:00:00.000Z",
+    "ruleId": "EWS_07_FORECAST_HIGH_RAIN_PROB",
+    "code": "EWS-07",
+    "title": "Prakiraan Potensi Hujan Lebat (Horizon 1–12 Jam)",
+    "severity": "MODERATE",
+    "scope": "FORECAST",
+    "alertLevel": "WASPADA",
+    "dataSourceLabel": "Open-Meteo NWP Hourly Forecast (WIII ARP) [PRAKIRAAN]",
+    "triggeredAtUtc": "2026-12-04T09:30:16.788Z",
+    "triggeredAtWib": "04 Des 2026 16:30:16 WIB",
+    "lastSeenAtUtc": "2026-12-04T09:51:54.692Z",
+    "lastSeenAtWib": "04 Des 2026 16:51:54 WIB",
+    "targetZones": [
+      1,
+      2,
+      3
+    ],
+    "targetRunways": [
+      "07R/25L",
+      "07L/25R",
+      "06/24"
+    ],
+    "matchedReason": "Peluang Hujan (Prakiraan): 92% (≥ 65%)",
+    "status": "ACTIVE",
+    "acknowledgedAtUtc": null,
+    "acknowledgedAtWib": null,
+    "acknowledgedBy": null,
+    "actionNote": null
+  },
+  {
+    "id": "ews-1796376616813-7ee1fc",
+    "dedupeKey": "ACTUAL::EWS_04_THERMAL_SOARING",
+    "ruleId": "EWS_04_THERMAL_SOARING",
+    "code": "EWS-04",
+    "title": "Kolom Termal Tinggi & Angin Ringan (Soaring Raptor)",
+    "severity": "MODERATE",
+    "scope": "ACTUAL",
+    "alertLevel": "WASPADA",
+    "dataSourceLabel": "AviationWeather.gov / ICAO Official METAR (WIII)",
+    "triggeredAtUtc": "2026-12-04T09:30:16.788Z",
+    "triggeredAtWib": "04 Des 2026 16:30:16 WIB",
+    "lastSeenAtUtc": "2026-12-04T09:51:54.692Z",
+    "lastSeenAtWib": "04 Des 2026 16:51:54 WIB",
+    "targetZones": [
+      3,
+      4,
+      5
+    ],
+    "targetRunways": [
+      "07R/25L",
+      "07L/25R",
+      "06/24"
+    ],
+    "matchedReason": "Kecepatan Angin Permukaan: 7 kt (≤ 9 kt) · Thermal / Mixing Height: 875 m (≥ 750 m)",
+    "status": "ACTIVE",
+    "acknowledgedAtUtc": null,
+    "acknowledgedAtWib": null,
+    "acknowledgedBy": null,
+    "actionNote": null
+  }
+]

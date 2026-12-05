@@ -24,8 +24,9 @@ import {
   Wind,
   History,
   Activity,
-  BellRing
+  LogOut
 } from 'lucide-react';
+import { useAuth } from '../context/AuthContext';
 
 export type AppTab = 
   | 'dashboard' 
@@ -37,7 +38,6 @@ export type AppTab =
   | 'weather-wind'
   | 'weather-history'
   | 'weather-correlation'
-  | 'weather-early-warning'
   | 'weather-analytics'
   | 'patrol' 
   | 'occurrence' 
@@ -94,6 +94,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onToggleCollapse,
   counts
 }) => {
+  const { user, isAdmin, isSupervisor, logout } = useAuth();
   const [isAlatOpen, setIsAlatOpen] = useState<boolean>(true);
   const [isWeatherOpen, setIsWeatherOpen] = useState<boolean>(true);
 
@@ -103,7 +104,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   };
 
   const navItemClass = (isActive: boolean) => 
-    `w-full flex items-center ${isCollapsed ? 'justify-center px-2' : 'justify-between px-2.5'} h-9 rounded-lg text-[13px] font-medium transition cursor-pointer ${
+    `w-full flex items-center ${isCollapsed ? 'justify-center px-2' : 'justify-between px-2.5'} min-h-[44px] lg:min-h-[36px] lg:h-9 rounded-lg text-[13px] font-medium transition cursor-pointer ${
       isActive
         ? 'bg-sky-50 dark:bg-sky-950/40 text-sky-700 dark:text-sky-300 font-semibold border border-sky-200/80 dark:border-sky-800/40 shadow-2xs'
         : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800/80'
@@ -241,7 +242,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 { tab: 'weather-wind', label: 'Wind Monitoring', icon: Wind },
                 { tab: 'weather-history', label: 'Weather History', icon: History },
                 { tab: 'weather-correlation', label: 'Weather & Wildlife Correlation', icon: Activity },
-                { tab: 'weather-early-warning', label: 'Wildlife Hazard Early Warning', icon: BellRing },
                 { tab: 'weather-analytics', label: 'Weather Analytics', icon: BarChart3 }
               ] as const).map((item) => {
                 const Icon = item.icon;
@@ -429,7 +429,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 </button>
               )}
 
-              {onOpenSecurityAdmin && (
+              {isAdmin && onOpenSecurityAdmin && (
                 <button
                   type="button"
                   onClick={() => {
@@ -446,7 +446,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 </button>
               )}
 
-              {onOpenZoneConfig && (
+              {isAdmin && onOpenZoneConfig && (
                 <button
                   type="button"
                   onClick={() => {
@@ -463,7 +463,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 </button>
               )}
 
-              {onOpenKkopAdmin && (
+              {isAdmin && onOpenKkopAdmin && (
                 <button
                   type="button"
                   onClick={() => {
@@ -497,7 +497,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 </button>
               )}
 
-              {onOpenUploadRoster && (
+              {(isAdmin || isSupervisor) && onOpenUploadRoster && (
                 <button
                   type="button"
                   onClick={() => {
@@ -514,24 +514,54 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 </button>
               )}
 
-              <button
-                type="button"
-                onClick={() => {
-                  onExportAllExcel();
-                  onCloseMobile();
-                }}
-                className={navItemClass(false)}
-                title="Unduh Rekapitulasi Excel"
-              >
-                <div className="flex items-center space-x-2 min-w-0">
-                  <FileSpreadsheet className="w-4 h-4 text-emerald-600 shrink-0" />
-                  {!collapsedMode && <span className="truncate">Export Excel</span>}
-                </div>
-              </button>
+              {(isAdmin || isSupervisor) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onExportAllExcel();
+                    onCloseMobile();
+                  }}
+                  className={navItemClass(false)}
+                  title="Unduh Rekapitulasi Excel"
+                >
+                  <div className="flex items-center space-x-2 min-w-0">
+                    <FileSpreadsheet className="w-4 h-4 text-emerald-600 shrink-0" />
+                    {!collapsedMode && <span className="truncate">Export Excel</span>}
+                  </div>
+                </button>
+              )}
             </div>
           )}
         </div>
       </div>
+
+      {/* Footer Info & Keluar Sesi */}
+      {!collapsedMode && user && (
+        <div className="p-2.5 border-t border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/80 space-y-2 shrink-0">
+          <div className="px-1">
+            <div className="flex items-center justify-between gap-1">
+              <p className="text-xs font-bold text-slate-800 dark:text-white truncate">{user.fullName}</p>
+              {user.isTestAccount && (
+                <span className="px-1.5 py-0.5 rounded bg-amber-400 text-slate-950 text-[9px] font-black shrink-0">
+                  AKUN UJI
+                </span>
+              )}
+            </div>
+            <p className="text-[10px] text-slate-500 dark:text-slate-400 truncate">{user.email}</p>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              onCloseMobile();
+              logout();
+            }}
+            className="w-full min-h-[44px] lg:min-h-[36px] flex items-center justify-center gap-2 rounded-lg text-xs font-bold text-rose-700 dark:text-rose-300 bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/40 dark:hover:bg-rose-950/70 border border-rose-200 dark:border-rose-800 transition cursor-pointer"
+          >
+            <LogOut className="w-4 h-4" />
+            <span>Keluar Sesi</span>
+          </button>
+        </div>
+      )}
     </div>
   );
 

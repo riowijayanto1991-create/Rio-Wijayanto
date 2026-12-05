@@ -1,11 +1,25 @@
-import { initializeApp } from 'firebase/app';
+import { initializeApp, getApps, getApp, FirebaseApp } from 'firebase/app';
 import { getAuth } from 'firebase/auth';
 import { getFirestore, doc, getDocFromServer } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 
-const app = initializeApp(firebaseConfig);
+export const BOOTSTRAP_ADMIN_EMAIL = 'riowijayanto1991@gmail.com';
+export const DEFAULT_AIRPORT_ID = 'WIII';
+
+const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
-export const auth = getAuth();
+export const auth = getAuth(app);
+
+/**
+ * Secondary Firebase App instance used solely by SuperAdmin/AirportAdmin
+ * to create Email/Password credentials in Firebase Auth without logging out
+ * the active Administrator session.
+ */
+export function getSecondaryProvisionerApp(): FirebaseApp {
+  const existing = getApps().find((a) => a.name === 'whu-admin-provisioner');
+  if (existing) return existing;
+  return initializeApp(firebaseConfig, 'whu-admin-provisioner');
+}
 
 export enum OperationType {
   CREATE = 'create',

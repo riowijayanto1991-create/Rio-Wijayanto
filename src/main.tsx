@@ -27,7 +27,14 @@ if (import.meta.env.DEV) {
   const updateSW = registerSW({
     immediate: true,
     onNeedRefresh() {
-      updateSW(true);
+      try {
+        if (sessionStorage.getItem('whu_sw_refreshed') !== '1') {
+          sessionStorage.setItem('whu_sw_refreshed', '1');
+          void updateSW(true);
+        }
+      } catch {
+        // ignore storage errors
+      }
     },
     onRegisteredSW(_swUrl, registration) {
       if (registration) {

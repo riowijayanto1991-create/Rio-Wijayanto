@@ -29,6 +29,9 @@ import { WHMP_ZONES } from '../config/whmpRiskConfig';
 import { getCachedKkopConfig, getCachedKkopSurfaces } from '../services/kkopService';
 import { matchReportWithKkop } from '../utils/kkopGeoUtils';
 import { Layers } from 'lucide-react';
+import { LiveMetarFormSyncBar } from './wbwhi/LiveMetarFormSyncBar';
+import { useAuth } from '../context/AuthContext';
+import { getUserDraftStorageKey } from '../utils/offlineSyncQueue';
 
 interface OccurrenceFormProps {
   onSaveReport: (report: OccurrenceReport) => void;
@@ -51,6 +54,8 @@ export const OccurrenceForm: React.FC<OccurrenceFormProps> = ({
   onOpenDutyRoster,
   existingReports = []
 }) => {
+  const { user } = useAuth();
+  const draftStorageKey = useMemo(() => getUserDraftStorageKey(user?.id, 'occurrence'), [user?.id]);
   const [createdAt] = useState<string>(() => initialData?.createdAt || new Date().toISOString());
   const [reportNumber, setReportNumber] = useState<string>(() => {
     if (initialData?.reportNumber) return initialData.reportNumber;
@@ -249,11 +254,11 @@ export const OccurrenceForm: React.FC<OccurrenceFormProps> = ({
   const [hasAutoDraft, setHasAutoDraft] = useState<boolean>(false);
   const [autoDraftTimestamp, setAutoDraftTimestamp] = useState<string>('');
 
-  // Check for auto-saved draft in localStorage on mount
+  // Check for auto-saved draft in localStorage on mount (scoped per user UID)
   useEffect(() => {
     if (!initialData) {
       try {
-        const raw = localStorage.getItem('whu_draft_occ_auto');
+        const raw = localStorage.getItem(draftStorageKey);
         if (raw) {
           const parsed = JSON.parse(raw);
           if (parsed && (parsed.hariTanggal || parsed.kronologi || parsed.jenisSatwa || (parsed.pod && parsed.pod.trim() !== ''))) {
@@ -263,11 +268,11 @@ export const OccurrenceForm: React.FC<OccurrenceFormProps> = ({
         }
       } catch {}
     }
-  }, [initialData]);
+  }, [initialData, draftStorageKey]);
 
   const loadAutoDraft = () => {
     try {
-      const raw = localStorage.getItem('whu_draft_occ_auto');
+      const raw = localStorage.getItem(draftStorageKey);
       if (raw) {
         const d = JSON.parse(raw);
         if (d.hariTanggal) setHariTanggal(d.hariTanggal);
@@ -312,7 +317,7 @@ export const OccurrenceForm: React.FC<OccurrenceFormProps> = ({
 
   const discardAutoDraft = () => {
     try {
-      localStorage.removeItem('whu_draft_occ_auto');
+      localStorage.removeItem(draftStorageKey);
     } catch {}
     setHasAutoDraft(false);
   };
@@ -359,7 +364,7 @@ export const OccurrenceForm: React.FC<OccurrenceFormProps> = ({
               fotos,
               _savedAt: new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })
             };
-            localStorage.setItem('whu_draft_occ_auto', JSON.stringify(draftData));
+            localStorage.setItem(draftStorageKey, JSON.stringify(draftData));
           }
         } catch {}
       }, 1500);
@@ -368,6 +373,7 @@ export const OccurrenceForm: React.FC<OccurrenceFormProps> = ({
   }, [
     initialData,
     savedSuccess,
+    draftStorageKey,
     hariTanggal,
     waktuKejadian,
     pleton,
@@ -420,7 +426,7 @@ export const OccurrenceForm: React.FC<OccurrenceFormProps> = ({
     setIsLastSavedDraft(asDraft);
     setSavedSuccess(true);
     try {
-      localStorage.removeItem('whu_draft_occ_auto');
+      localStorage.removeItem(draftStorageKey);
     } catch {}
   };
 
@@ -434,7 +440,7 @@ export const OccurrenceForm: React.FC<OccurrenceFormProps> = ({
   };
 
   return (
-    <form onSubmit={handleSave} className="max-w-4xl mx-auto bg-white rounded-xl border border-slate-200 shadow-sm p-6 sm:p-8 text-slate-800 space-y-8">
+    <form onSubmit={handleSave} className="max-w-4xl mx-auto bg-white rounded-xl border border-slate-200 shadow-sm p-4 sm:p-8 text-slate-800 space-y-6 sm:space-y-8">
       {/* Official Header */}
       <div className="border-b border-amber-300 pb-5">
         <div className="flex flex-col sm:flex-row items-center justify-between gap-3 text-center sm:text-left">
@@ -1014,6 +1020,21 @@ export const OccurrenceForm: React.FC<OccurrenceFormProps> = ({
         <div className="bg-amber-50 px-3 py-1.5 rounded text-sm font-bold text-amber-900 border-l-4 border-amber-600">
           IV. KONDISI OPERASIONAL
         </div>
+
+        <LiveMetarFormSyncBar
+          accentTone="amber"
+          isEditMode={isEditMode}
+          onApplyWeather={(s) => {
+            setCuaca(s.cuaca);
+            if (s.suhu) setSuhu(s.suhu);
+            if (s.visibilityText && (!isEditMode || !visibility.trim())) {
+              setVisibility(s.visibilityText);
+            }
+            if (s.runwayConditionHint && (!isEditMode || !kondisiRunwayTaxiway.trim())) {
+              setKondisiRunwayTaxiway(s.runwayConditionHint);
+            }
+          }}
+        />
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
           <div>

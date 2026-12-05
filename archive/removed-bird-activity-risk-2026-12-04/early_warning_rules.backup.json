@@ -1,0 +1,211 @@
+[
+  {
+    "id": "EWS_01_THUNDERSTORM",
+    "code": "EWS-01",
+    "title": "Badai Petir & Konvektif Aktif di Perimeter WIII",
+    "description": "Aktivitas konvektif / badai petir (TS/CB) memicu perpindahan mendadak kawanan burung air dan layang-layang terbang rendah menuju infield runway yang lebih terbuka.",
+    "severity": "CRITICAL",
+    "enabled": true,
+    "evaluateForecast": true,
+    "thresholdStatus": "OPERATIONAL_PLACEHOLDER",
+    "targetZones": [
+      1,
+      2,
+      3
+    ],
+    "targetRunways": [
+      "07R/25L",
+      "07L/25R",
+      "06/24"
+    ],
+    "recommendedActions": [
+      "Siagakan tim patroli WHU untuk inspeksi cepat strip runway begitu sel badai melintas.",
+      "Koordinasi dengan ATC Tower untuk pembaruan potensi pergerakan burung air di approach 07R/07L/06.",
+      "Lakukan penyisiran genangan air & cacing tanah pasca hujan reda di Zona 1 dan Zona 2."
+    ],
+    "conditions": {
+      "requireThunderstorm": true
+    },
+    "updatedAtUtc": "2026-12-01T00:00:00.000Z",
+    "updatedBy": "SYSTEM_BASELINE_WHMP"
+  },
+  {
+    "id": "EWS_02_CREPUSCULAR_LOW_VIS",
+    "code": "EWS-02",
+    "title": "Jam Puncak Kerepuskular + Visibilitas Terbatas",
+    "description": "Kombinasi jam transit massal burung fajar (05:30–07:30 WIB) / senja (17:30–18:45 WIB) dengan jarak pandang terbatas meningkatkan risiko tabrakan akibat keterlambatan reaksi penghindaran.",
+    "severity": "HIGH",
+    "enabled": true,
+    "evaluateForecast": true,
+    "thresholdStatus": "OPERATIONAL_PLACEHOLDER",
+    "targetZones": [
+      1,
+      3,
+      4
+    ],
+    "targetRunways": [
+      "07R/25L",
+      "07L/25R",
+      "06/24"
+    ],
+    "recommendedActions": [
+      "Aktifkan patroli pengawasan intensif di titik approach & departure end (Zona 1 & Zona 3).",
+      "Siapkan perangkat dispersi akustik / piroteknik sesuai SOP WHU tanpa mengganggu lalu lintas instrumen.",
+      "Laporkan setiap perlintasan kawanan burung air antara rawa utara dan sisi selatan."
+    ],
+    "conditions": {
+      "crepuscularOnly": true,
+      "maxVisibilityM": 4000
+    },
+    "updatedAtUtc": "2026-12-01T00:00:00.000Z",
+    "updatedBy": "SYSTEM_BASELINE_WHMP"
+  },
+  {
+    "id": "EWS_03_POST_RAIN_FORAGING",
+    "code": "EWS-03",
+    "title": "Curah Hujan Signifikan & Kelembapan Tinggi (Atraktan Pakan)",
+    "description": "Curah hujan ≥ 2,0 mm disertai kelembapan tinggi (≥ 85%) mendorong cacing dan serangga muncul di rumput strip runway, menarik kuntul, blekok, dan burung pemakan serangga.",
+    "severity": "HIGH",
+    "enabled": true,
+    "evaluateForecast": true,
+    "thresholdStatus": "OPERATIONAL_PLACEHOLDER",
+    "targetZones": [
+      1,
+      2,
+      3
+    ],
+    "targetRunways": [
+      "07R/25L",
+      "07L/25R",
+      "06/24"
+    ],
+    "recommendedActions": [
+      "Periksa titik genangan di drainase terbuka & bahu runway Zona 1–2.",
+      "Lakukan dispersi dini sebelum kawanan burung air mendarat di rumput basah.",
+      "Catat titik genangan berulang pada laporan WHR/WOR untuk perbaikan drainase airside."
+    ],
+    "conditions": {
+      "minRainfallMm": 2,
+      "minHumidityPct": 85
+    },
+    "updatedAtUtc": "2026-12-01T00:00:00.000Z",
+    "updatedBy": "SYSTEM_BASELINE_WHMP"
+  },
+  {
+    "id": "EWS_04_THERMAL_SOARING",
+    "code": "EWS-04",
+    "title": "Kolom Termal Tinggi & Angin Ringan (Soaring Raptor)",
+    "description": "Thermal height ≥ 750 m dengan angin permukaan tenang/ringan (≤ 9 kt) mendukung burung pemangsa (elang) dan layang-layang melayang pada jalur approach instrumen.",
+    "severity": "MODERATE",
+    "enabled": true,
+    "evaluateForecast": false,
+    "thresholdStatus": "OPERATIONAL_PLACEHOLDER",
+    "targetZones": [
+      3,
+      4,
+      5
+    ],
+    "targetRunways": [
+      "07R/25L",
+      "07L/25R",
+      "06/24"
+    ],
+    "recommendedActions": [
+      "Pantau sektor vertikal approach 07R/25L dan 07L/25R dengan teropong pada ketinggian 300–1.500 ft.",
+      "Catat spesies pemangsa (Elang Bondol/Tikus) serta arah lintasan terbang pada WOR."
+    ],
+    "conditions": {
+      "minThermalHeightM": 750,
+      "maxWindSpeedKt": 9
+    },
+    "updatedAtUtc": "2026-12-01T00:00:00.000Z",
+    "updatedBy": "SYSTEM_BASELINE_WHMP"
+  },
+  {
+    "id": "EWS_05_STRONG_SURFACE_WIND",
+    "code": "EWS-05",
+    "title": "Angin Permukaan Kencang (Risiko Kongregasi Satwa di Landasan)",
+    "description": "Kecepatan angin ≥ 18 kt atau gust ≥ 25 kt membuat burung menghindari terbang jauh dan cenderung berkumpul rendah di permukaan aspal/shoulder runway yang terlindung.",
+    "severity": "MODERATE",
+    "enabled": true,
+    "evaluateForecast": true,
+    "thresholdStatus": "OPERATIONAL_PLACEHOLDER",
+    "targetZones": [
+      1,
+      2
+    ],
+    "targetRunways": [
+      "07R/25L",
+      "07L/25R",
+      "06/24"
+    ],
+    "recommendedActions": [
+      "Periksa shoulder runway dan intersection taxiway yang sering menjadi titik berlindung burung dari angin.",
+      "Tingkatkan kewaspadaan terhadap efek crosswind terhadap kemampuan menghindar burung saat pesawat lepas landas."
+    ],
+    "conditions": {
+      "minWindSpeedKt": 18
+    },
+    "updatedAtUtc": "2026-12-01T00:00:00.000Z",
+    "updatedBy": "SYSTEM_BASELINE_WHMP"
+  },
+  {
+    "id": "EWS_06_WILDLIFE_SURGE_24H",
+    "code": "EWS-06",
+    "title": "Lonjakan Aktivitas Satwa 24 Jam Terakhir (WOR / WHR / WSR)",
+    "description": "Tercatat peningkatan kejadian satwa operasional dalam 24 jam terakhir (≥ 3 kejadian atau ≥ 25 individu) yang memerlukan eskalasi pengawasan meteorologis & lapangan.",
+    "severity": "HIGH",
+    "enabled": true,
+    "evaluateForecast": false,
+    "thresholdStatus": "OPERATIONAL_PLACEHOLDER",
+    "targetZones": [
+      1,
+      2,
+      3,
+      4
+    ],
+    "targetRunways": [
+      "07R/25L",
+      "07L/25R",
+      "06/24"
+    ],
+    "recommendedActions": [
+      "Evaluasi zona dengan frekuensi kemunculan tertinggi dalam 24 jam terakhir dan arahkan patroli fokus.",
+      "Verifikasi apakah terdapat atraktan aktif (genangan, sampah, rumput tinggi) pada laporan WHR."
+    ],
+    "conditions": {
+      "minRecentEvents24h": 3
+    },
+    "updatedAtUtc": "2026-12-01T00:00:00.000Z",
+    "updatedBy": "SYSTEM_BASELINE_WHMP"
+  },
+  {
+    "id": "EWS_07_FORECAST_HIGH_RAIN_PROB",
+    "code": "EWS-07",
+    "title": "Prakiraan Potensi Hujan Lebat (Horizon 1–12 Jam)",
+    "description": "Model prakiraan atau BMKG memproyeksikan peluang hujan tinggi (≥ 65%) yang berpotensi memicu pergerakan kawanan sebelum dan sesudah hujan di area runway.",
+    "severity": "MODERATE",
+    "enabled": true,
+    "evaluateForecast": true,
+    "thresholdStatus": "OPERATIONAL_PLACEHOLDER",
+    "targetZones": [
+      1,
+      2,
+      3
+    ],
+    "targetRunways": [
+      "07R/25L",
+      "07L/25R",
+      "06/24"
+    ],
+    "recommendedActions": [
+      "Jadwalkan patroli preventif 30–60 menit sebelum jendela hujan diprakirakan tiba.",
+      "Pastikan peralatan dispersi lapangan dan kendaraan patroli dalam kondisi siap operasi."
+    ],
+    "conditions": {
+      "minPrecipProbabilityPct": 65
+    },
+    "updatedAtUtc": "2026-12-01T00:00:00.000Z",
+    "updatedBy": "SYSTEM_BASELINE_WHMP"
+  }
+]

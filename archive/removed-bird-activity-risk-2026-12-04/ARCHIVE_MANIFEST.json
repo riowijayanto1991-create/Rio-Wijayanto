@@ -1,0 +1,57 @@
+{
+  "archiveId": "removed-bird-activity-risk-2026-12-04",
+  "archivedAtUtc": "2026-12-04T10:05:00.000Z",
+  "archivedAtWib": "2026-12-04 17:05:00 WIB",
+  "reason": "Penghapusan fitur Evaluasi Risiko Satwa (birdActivityRules.json - PENDING_WILDLIFE_HAZARD_TEAM_APPROVAL) beserta turunan Phase 6 Early Warning System (early_warning_rules.json - OPERATIONAL_PLACEHOLDER) sesuai keputusan pengguna 1b dan 2a.",
+  "decisionsApplied": {
+    "decision_1b": "Pertahankan WeatherBirdActivityWidget sebagai widget meteorologi murni (cuaca aktual, METAR WIII, Thermal Height, Forecast 12 jam) tanpa komponen Evaluasi Risiko Satwa dan modal Tabel Aturan.",
+    "decision_2a": "Nonaktifkan dan hapus WBWHI Phase 6 Early Warning System beserta status WASPADA/SIAGA/AWAS."
+  },
+  "archivedFiles": [
+    {
+      "backupFile": "archive/removed-bird-activity-risk-2026-12-04/birdActivityRules.backup.json",
+      "originalPath": "config/birdActivityRules.json",
+      "originalStatus": "DELETED_AFTER_ARCHIVE",
+      "description": "Tabel aturan Evaluasi Risiko Satwa (7 aturan placeholder PENDING_WILDLIFE_HAZARD_TEAM_APPROVAL)."
+    },
+    {
+      "backupFile": "archive/removed-bird-activity-risk-2026-12-04/early_warning_rules.backup.json",
+      "originalPath": "data/wbwhi/early_warning_rules.json",
+      "originalStatus": "DELETED_AFTER_ARCHIVE",
+      "description": "Konfigurasi aturan Phase 6 Early Warning System (EWS-01..EWS-07, status OPERATIONAL_PLACEHOLDER)."
+    },
+    {
+      "backupFile": "archive/removed-bird-activity-risk-2026-12-04/early_warning_alerts.backup.json",
+      "originalPath": "data/wbwhi/early_warning_alerts.json",
+      "originalStatus": "PRESERVED_ON_DISK_UNTIL_CONFIRMED",
+      "description": "Riwayat/log hasil evaluasi aturan Phase 6 Early Warning yang pernah tercatat (6 record alert). File asli tetap dipertahankan di disk dan tidak dihapus otomatis tanpa konfirmasi pengguna."
+    }
+  ],
+  "deletedCodeComponents": [
+    "config/birdActivityRules.json",
+    "data/wbwhi/early_warning_rules.json",
+    "src/utils/birdActivityEvaluator.ts",
+    "src/utils/wbwhiEarlyWarningEngine.ts",
+    "server/services/wbwhi/earlyWarningStore.ts",
+    "src/components/wbwhi/CommandCenterEwsBanner.tsx",
+    "src/components/wbwhi/EarlyWarningSystemPanel.tsx",
+    "src/config/featureFlags.ts",
+    "tests/wbwhiEarlyWarningPhase6.test.ts"
+  ],
+  "preservedOperationalData": [
+    "WOR, WHR, WSR, dan Pengecekan Kendaraan (localStorage / Firestore)",
+    "data/wbwhi/observations.json",
+    "data/wbwhi/forecasts.json",
+    "data/wbwhi/logs.json",
+    "data/wbwhi/sources.json",
+    "data/wbwhi/wildlife_events.json",
+    "data/wbwhi/early_warning_alerts.json (diarsipkan & dipertahankan sampai dikonfirmasi)",
+    "data/whmpRiskStore.json & Model Risiko WHMP",
+    "data/securityStore.json",
+    "WBWHI Correlation Engine, Weather Analytics & GIS, Shift Operational Briefing, Corporate PDF, Excel, dan WhatsApp Broadcast"
+  ],
+  "recoveryNotes": {
+    "gitAvailable": false,
+    "instructions": "Workspace tidak menggunakan repositori Git. Untuk memulihkan ambang aturan atau meninjau riwayat evaluasi terdahulu, salin kembali file JSON dari folder archive/removed-bird-activity-risk-2026-12-04/ setelah Tim WHM mengesahkan ambang batas operasional resmi."
+  }
+}

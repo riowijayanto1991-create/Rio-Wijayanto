@@ -29,18 +29,6 @@ export interface AirportConfig {
   };
 }
 
-export type BirdRiskLevel = 'LOW' | 'MODERATE' | 'HIGH';
-
-export interface BirdActivityRisk {
-  level: BirdRiskLevel;
-  ruleId: string;
-  ruleTitle: string;
-  description: string;
-  thresholdsNote: string;
-  timeOfDayCategory: 'DAWN' | 'DAY' | 'DUSK' | 'NIGHT';
-  contributingFactors: string[];
-}
-
 export interface MetarData {
   raw: string;
   station: string;
@@ -92,7 +80,6 @@ export interface HourlyForecastItem {
   conditionText: string;
   windSpeed_kt: number;
   windDirection_compass: string;
-  estimatedBirdRisk: BirdRiskLevel;
 }
 
 export interface WeatherMetadata {
@@ -110,7 +97,6 @@ export interface AirportWeatherResponse {
   airport: AirportConfig;
   current: CurrentWeatherData;
   metar: MetarData | null;
-  birdActivityRisk: BirdActivityRisk;
   forecast12h: HourlyForecastItem[];
   meta: WeatherMetadata;
 }

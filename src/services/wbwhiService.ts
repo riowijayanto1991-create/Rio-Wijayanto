@@ -12,20 +12,11 @@ import {
   WildlifeSourceReportType,
   WildlifeSpeciesCategory,
   WildlifeTimeOfDayBucket,
-  WbwhiCorrelationAnalysisResponse
+  WbwhiCorrelationAnalysisResponse,
+  WbwhiAnalyticsSummaryResponse,
+  WbwhiOperationalBriefingResponse
 } from '../types/wbwhi';
-
-function getAuthHeaders(): HeadersInit {
-  const token = typeof window !== 'undefined' ? localStorage.getItem('whms_auth_token') : null;
-  const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
-    'X-Airport-Id': 'WIII'
-  };
-  if (token) {
-    headers['Authorization'] = `Bearer ${token}`;
-  }
-  return headers;
-}
+import { authFetch } from '../utils/apiClient';
 
 async function parseApiJson<T>(res: Response): Promise<T> {
   const data = await res.json().catch(() => ({}));
@@ -36,9 +27,7 @@ async function parseApiJson<T>(res: Response): Promise<T> {
 }
 
 export async function fetchWbwhiWeatherSummary(): Promise<WbwhiWeatherSummaryResponse> {
-  const res = await fetch('/api/wbwhi/weather/summary', {
-    headers: getAuthHeaders()
-  });
+  const res = await authFetch('/api/wbwhi/weather/summary');
   return parseApiJson<WbwhiWeatherSummaryResponse>(res);
 }
 
@@ -59,9 +48,7 @@ export async function fetchWbwhiObservationHistory(params?: {
   if (params?.limit !== undefined) qs.set('limit', String(params.limit));
 
   const query = qs.toString();
-  const res = await fetch(`/api/wbwhi/weather/observations${query ? `?${query}` : ''}`, {
-    headers: getAuthHeaders()
-  });
+  const res = await authFetch(`/api/wbwhi/weather/observations${query ? `?${query}` : ''}`);
   return parseApiJson(res);
 }
 
@@ -76,9 +63,7 @@ export async function fetchWbwhiForecasts(params?: {
   if (params?.activeOnly === false) qs.set('activeOnly', 'false');
 
   const query = qs.toString();
-  const res = await fetch(`/api/wbwhi/weather/forecasts${query ? `?${query}` : ''}`, {
-    headers: getAuthHeaders()
-  });
+  const res = await authFetch(`/api/wbwhi/weather/forecasts${query ? `?${query}` : ''}`);
   return parseApiJson(res);
 }
 
@@ -87,9 +72,7 @@ export async function fetchWbwhiSourcesAndLogs(limit: number = 40): Promise<{
   sources: WeatherDataSourceStatus[];
   logs: WeatherIngestionLog[];
 }> {
-  const res = await fetch(`/api/wbwhi/weather/sources?limit=${limit}`, {
-    headers: getAuthHeaders()
-  });
+  const res = await authFetch(`/api/wbwhi/weather/sources?limit=${limit}`);
   return parseApiJson(res);
 }
 
@@ -99,9 +82,9 @@ export async function triggerManualWbwhiRefresh(): Promise<{
   dedupedCount: number;
   summary: WbwhiWeatherSummaryResponse;
 }> {
-  const res = await fetch('/api/wbwhi/weather/refresh', {
+  const res = await authFetch('/api/wbwhi/weather/refresh', {
     method: 'POST',
-    headers: getAuthHeaders()
+    headers: { 'Content-Type': 'application/json' }
   });
   return parseApiJson(res);
 }
@@ -112,9 +95,9 @@ export async function updateWbwhiWeatherConfig(payload: {
   bmkgLocationLabel?: string;
   staleThresholdMinutes?: number;
 }): Promise<{ message: string; config: WbwhiWeatherConfig }> {
-  const res = await fetch('/api/wbwhi/weather/config', {
+  const res = await authFetch('/api/wbwhi/weather/config', {
     method: 'PUT',
-    headers: getAuthHeaders(),
+    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload)
   });
   return parseApiJson(res);
@@ -128,9 +111,9 @@ export async function syncWbwhiWildlifeEvents(events: WildlifeEventRecord[]): Pr
   summary: WildlifeIntegrationSummary;
   events: WildlifeEventRecord[];
 }> {
-  const res = await fetch('/api/wbwhi/wildlife/sync', {
+  const res = await authFetch('/api/wbwhi/wildlife/sync', {
     method: 'POST',
-    headers: getAuthHeaders(),
+    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ events })
   });
   return parseApiJson(res);
@@ -159,9 +142,7 @@ export async function fetchWbwhiWildlifeEvents(params?: {
   if (params?.limit !== undefined) qs.set('limit', String(params.limit));
 
   const query = qs.toString();
-  const res = await fetch(`/api/wbwhi/wildlife/events${query ? `?${query}` : ''}`, {
-    headers: getAuthHeaders()
-  });
+  const res = await authFetch(`/api/wbwhi/wildlife/events${query ? `?${query}` : ''}`);
   return parseApiJson(res);
 }
 
@@ -169,9 +150,7 @@ export async function fetchWbwhiWildlifeSummary(): Promise<{
   airportIcao: string;
   summary: WildlifeIntegrationSummary;
 }> {
-  const res = await fetch('/api/wbwhi/wildlife/summary', {
-    headers: getAuthHeaders()
-  });
+  const res = await authFetch('/api/wbwhi/wildlife/summary');
   return parseApiJson(res);
 }
 
@@ -192,10 +171,37 @@ export async function fetchWbwhiCorrelationAnalysis(params?: {
   if (params?.days !== null && params?.days !== undefined) qs.set('days', String(params.days));
 
   const query = qs.toString();
-  const res = await fetch(`/api/wbwhi/correlation/analyze${query ? `?${query}` : ''}`, {
-    headers: getAuthHeaders()
-  });
+  const res = await authFetch(`/api/wbwhi/correlation/analyze${query ? `?${query}` : ''}`);
   return parseApiJson<WbwhiCorrelationAnalysisResponse>(res);
 }
+
+// Phase 7 — GIS & Executive Analytical Reporting API Client
+
+export async function fetchWbwhiAnalyticsSummary(params?: {
+  days?: number | null;
+  sourceType?: WildlifeSourceReportType | 'ALL';
+  zoneId?: number | null;
+}): Promise<WbwhiAnalyticsSummaryResponse> {
+  const qs = new URLSearchParams();
+  if (params?.days !== null && params?.days !== undefined) qs.set('days', String(params.days));
+  if (params?.sourceType && params.sourceType !== 'ALL') qs.set('sourceType', params.sourceType);
+  if (params?.zoneId !== null && params?.zoneId !== undefined) qs.set('zoneId', String(params.zoneId));
+
+  const query = qs.toString();
+  const res = await authFetch(`/api/wbwhi/analytics/summary${query ? `?${query}` : ''}`);
+  return parseApiJson<WbwhiAnalyticsSummaryResponse>(res);
+}
+
+// Phase 8 — Operational Shift Decision Briefing API Client
+
+export async function fetchWbwhiShiftBriefing(dutyLabel?: string): Promise<WbwhiOperationalBriefingResponse> {
+  const qs = new URLSearchParams();
+  if (dutyLabel) qs.set('dutyLabel', dutyLabel);
+  const query = qs.toString();
+  const res = await authFetch(`/api/wbwhi/briefing/shift${query ? `?${query}` : ''}`);
+  return parseApiJson<WbwhiOperationalBriefingResponse>(res);
+}
+
+
 
 

@@ -21,6 +21,8 @@ import {
 import { wbwhiWeatherStore } from '../services/wbwhi/weatherStore';
 import { wbwhiWildlifeStore } from '../services/wbwhi/wildlifeStore';
 import { computeWbwhiCorrelationAnalysis } from '../../src/utils/wbwhiCorrelationEngine';
+import { computeWbwhiAnalyticsSummary } from '../../src/utils/wbwhiAnalyticsEngine';
+import { computeWbwhiOperationalBriefing } from '../../src/utils/wbwhiOperationalBriefingEngine';
 
 export const wbwhiRouter = Router();
 
@@ -470,5 +472,94 @@ wbwhiRouter.get(
     }
   }
 );
+
+// ============================================================================
+// PHASE 7 — GIS & EXECUTIVE ANALYTICAL REPORTING ENDPOINT
+// ============================================================================
+
+/**
+ * GET /api/wbwhi/analytics/summary
+ * Aggregates WIII meteorological trends, runway crosswind exposure, Zona 1-6 matrices,
+ * Early Warning posture, correlation highlights, and GPS-validated GIS incident points.
+ */
+wbwhiRouter.get(
+  '/analytics/summary',
+  requireAuth,
+  requireAirportScope(),
+  (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const rawType = typeof req.query.sourceType === 'string' ? req.query.sourceType.trim().toUpperCase() : 'ALL';
+      const sourceType: WildlifeSourceReportType | 'ALL' = VALID_WILDLIFE_TYPES.includes(
+        rawType as WildlifeSourceReportType
+      )
+        ? (rawType as WildlifeSourceReportType)
+        : 'ALL';
+
+      const rawZone = typeof req.query.zoneId === 'string' ? parseInt(req.query.zoneId, 10) : NaN;
+      const zoneId = Number.isInteger(rawZone) && rawZone >= 1 && rawZone <= 6 ? rawZone : null;
+
+      const rawDays = typeof req.query.days === 'string' ? parseInt(req.query.days, 10) : NaN;
+      const days = Number.isInteger(rawDays) && rawDays >= 1 && rawDays <= 3650 ? rawDays : null;
+
+      const observations = wbwhiWeatherStore.queryObservations({ limit: 3000 });
+      const events = wbwhiWildlifeStore.queryEvents({ limit: 3000 });
+      const weatherSummary = getWbwhiWeatherSummary();
+
+      const analytics = computeWbwhiAnalyticsSummary({
+        observations,
+        events,
+        days,
+        sourceType,
+        zoneId,
+        isStale: weatherSummary.isStale,
+        staleReason: weatherSummary.staleReason
+      });
+
+      res.json(analytics);
+    } catch (err: any) {
+      console.error('Error in GET /api/wbwhi/analytics/summary:', err);
+      res.status(500).json({ error: 'Gagal menyusun analitik terpadu WBWHI' });
+    }
+  }
+);
+
+// ============================================================================
+// PHASE 8 — OPERATIONAL SHIFT DECISION BRIEFING ENDPOINT
+// ============================================================================
+
+/**
+ * GET /api/wbwhi/briefing/shift
+ * Synthesizes actual METAR WIII, 12h TAF/BMKG forecast outlook, Phase 6 EWS triggers,
+ * runway crosswinds, and evidence-based Zona 1-6 patrol priorities for shift briefing.
+ */
+wbwhiRouter.get(
+  '/briefing/shift',
+  requireAuth,
+  requireAirportScope(),
+  (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const dutyLabel = typeof req.query.dutyLabel === 'string' ? req.query.dutyLabel.trim().slice(0, 140) : undefined;
+      const weatherSummary = getWbwhiWeatherSummary();
+      const observations = wbwhiWeatherStore.queryObservations({ days: 7, limit: 1500 });
+      const forecasts = wbwhiWeatherStore.queryForecasts({ activeOnly: false });
+      const events = wbwhiWildlifeStore.queryEvents({ days: 7, limit: 1500 });
+
+      const briefing = computeWbwhiOperationalBriefing({
+        weatherSummary,
+        observations,
+        forecasts,
+        events,
+        dutyLabel
+      });
+
+      res.json(briefing);
+    } catch (err: any) {
+      console.error('Error in GET /api/wbwhi/briefing/shift:', err);
+      res.status(500).json({ error: 'Gagal menyusun briefing operasional shift WBWHI' });
+    }
+  }
+);
+
+
 
 

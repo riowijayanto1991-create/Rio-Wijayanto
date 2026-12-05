@@ -101,6 +101,7 @@ export const DocumentationUpload: React.FC<DocumentationUploadProps> = ({
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [previewModalIndex, setPreviewModalIndex] = useState<number | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const cameraInputRef = useRef<HTMLInputElement>(null);
 
   const remainingSlots = Math.max(0, maxPhotos - photos.length);
 
@@ -176,11 +177,17 @@ export const DocumentationUpload: React.FC<DocumentationUploadProps> = ({
         onPhotosChange([...photos, ...processedDataUrls]);
       }
     } catch (err: any) {
-      setErrorMessage(err.message || 'Terjadi kesalahan saat memproses berkas gambar.');
+      setErrorMessage(
+        err?.message ||
+          'Gagal mengakses atau memproses foto. Pastikan izin Kamera & Penyimpanan diaktifkan pada pengaturan browser.'
+      );
     } finally {
       setIsProcessing(false);
       if (fileInputRef.current) {
         fileInputRef.current.value = '';
+      }
+      if (cameraInputRef.current) {
+        cameraInputRef.current.value = '';
       }
     }
   };
@@ -342,26 +349,64 @@ export const DocumentationUpload: React.FC<DocumentationUploadProps> = ({
               }
             }}
           />
+          <input
+            ref={cameraInputRef}
+            type="file"
+            accept="image/*"
+            capture="environment"
+            className="hidden"
+            onChange={(e) => {
+              if (e.target.files && e.target.files.length > 0) {
+                handleFiles(e.target.files);
+              }
+            }}
+          />
 
           <div className="p-3 bg-white rounded-full shadow-xs border border-slate-200 text-slate-600">
             {isProcessing ? (
               <div className="w-6 h-6 border-2 border-sky-600 border-t-transparent rounded-full animate-spin" />
             ) : (
-              <Upload className="w-6 h-6 text-slate-600" />
+              <Camera className="w-6 h-6 text-slate-600" />
             )}
           </div>
 
-          <div>
+          <div className="space-y-2">
             <p className="text-xs font-bold text-slate-800">
-              {isProcessing 
-                ? 'Mengompres & memproses foto...' 
-                : 'Klik untuk memilih foto atau seret berkas ke sini'}
+              {isProcessing
+                ? 'Mengompres & memproses foto...'
+                : 'Ambil foto langsung dari kamera HP atau pilih dari galeri'}
             </p>
-            <p className="text-[11px] text-slate-500 mt-0.5">
-              Format: JPG, PNG, atau WebP (Maksimal 5 foto • Tersisa {remainingSlots} slot).
+            <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  cameraInputRef.current?.click();
+                }}
+                disabled={isProcessing}
+                className={`px-4 py-2 min-h-[44px] rounded-lg text-xs font-bold flex items-center gap-1.5 shadow-xs transition cursor-pointer ${themeClasses.buttonBg}`}
+              >
+                <Camera className="w-4 h-4" />
+                <span>Ambil Foto (Kamera)</span>
+              </button>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  fileInputRef.current?.click();
+                }}
+                disabled={isProcessing}
+                className="px-4 py-2 min-h-[44px] rounded-lg text-xs font-bold bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 flex items-center gap-1.5 shadow-2xs transition cursor-pointer"
+              >
+                <Upload className="w-4 h-4" />
+                <span>Pilih dari Galeri</span>
+              </button>
+            </div>
+            <p className="text-[11px] text-slate-500">
+              Format: JPG, PNG, atau WebP (Maksimal {maxPhotos} foto • Tersisa {remainingSlots} slot).
             </p>
-            <p className="text-[10px] text-slate-400 mt-1">
-              Foto otomatis dikompres secara optimal untuk ketajaman cetak PDF &amp; efisiensi memori.
+            <p className="text-[10px] text-slate-400">
+              Foto otomatis dikompresi sebelum disimpan/diunggah untuk menghemat kuota seluler &amp; menjaga ketajaman PDF.
             </p>
           </div>
         </div>

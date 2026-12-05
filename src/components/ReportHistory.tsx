@@ -33,11 +33,12 @@ import {
 import { PatrolReport, OccurrenceReport, WildlifeStrikeReport, VehicleCheckReport, MonthlyReportDocument } from '../types';
 import { exportPatrolPDF, exportOccurrencePDF, exportStrikePDF, exportVehiclePDF } from '../utils/pdfExport';
 import { exportSinglePatrolToExcel, exportAllToExcel } from '../utils/excelExport';
-import { AdminAuthModal } from './AdminAuthModal';
 import { MonthlyReportArchive } from './MonthlyReportArchive';
 import { getChronologicalDocNumber, formatReportCreationTime } from '../utils/reportNumberGenerator';
 import { parseIndonesianDateToYYYYMMDD, getTodayDateString } from '../utils/dateUtils';
 import { isLegacyPatrolReport } from '../utils/patrolZoneCalculator';
+import { useAuth } from '../context/AuthContext';
+import { getPendingQueuedReportIds } from '../utils/offlineSyncQueue';
 
 interface ReportHistoryProps {
   patrols: PatrolReport[];
@@ -54,8 +55,6 @@ interface ReportHistoryProps {
   onOpenMonthlyDraft?: () => void;
   onOpenDutyRoster?: () => void;
   onOpenUploadRoster?: () => void;
-  isAdmin: boolean;
-  setIsAdmin: (val: boolean) => void;
 }
 
 export const ReportHistory: React.FC<ReportHistoryProps> = ({
@@ -71,11 +70,12 @@ export const ReportHistory: React.FC<ReportHistoryProps> = ({
   onOpenUploadMonthlyModal,
   onDeleteMonthlyDocument,
   onOpenMonthlyDraft,
-  onOpenDutyRoster,
-  onOpenUploadRoster,
-  isAdmin,
-  setIsAdmin
+  onOpenUploadRoster
 }) => {
+  const { user, isAdmin, isSupervisor } = useAuth();
+  const canBulkManage = isAdmin || isSupervisor;
+  const pendingOfflineIds = new Set(getPendingQueuedReportIds(user?.id));
+  const [showTestData, setShowTestData] = useState<boolean>(() => Boolean(user?.isTestAccount));
   const [historySection, setHistorySection] = useState<'daily' | 'monthly'>('daily');
   const [filterType, setFilterType] = useState<'all' | 'draft' | 'patrol' | 'occurrence' | 'strike' | 'vehicle'>('all');
   const [statusFilter, setStatusFilter] = useState<'all' | 'official' | 'draft'>('all');
@@ -151,8 +151,6 @@ export const ReportHistory: React.FC<ReportHistoryProps> = ({
   };
 
   // Admin deletion modal states
-  const [isAdminAuthModalOpen, setIsAdminAuthModalOpen] = useState<boolean>(false);
-  const [pendingDeleteTarget, setPendingDeleteTarget] = useState<UnifiedItem | null>(null);
   const [itemToDelete, setItemToDelete] = useState<UnifiedItem | null>(null);
   const [deleteReason, setDeleteReason] = useState<string>('');
   const [isDeleting, setIsDeleting] = useState<boolean>(false);
@@ -261,11 +259,14 @@ export const ReportHistory: React.FC<ReportHistoryProps> = ({
     })
   ];
 
-  // Count total drafts across all categories
-  const totalDrafts = unifiedList.filter(item => item.raw.isDraft).length;
+  // Count total drafts across visible categories
+  const totalDrafts = unifiedList.filter(item => (showTestData || !item.raw.isTestData) && item.raw.isDraft).length;
+  const hiddenTestItemsCount = unifiedList.filter(item => item.raw.isTestData).length;
 
   // Filtering
   const filtered = unifiedList.filter(item => {
+    if (!showTestData && item.raw.isTestData) return false;
+
     if (filterType === 'draft') {
       if (!item.raw.isDraft) return false;
     } else if (filterType !== 'all') {
@@ -420,12 +421,13 @@ export const ReportHistory: React.FC<ReportHistoryProps> = ({
   const handleDownloadExcel = (item: UnifiedItem) => {
     if (item.type === 'patrol') {
       exportSinglePatrolToExcel(item.raw as PatrolReport);
-    } else {
+    } else if (canBulkManage) {
       exportAllToExcel(patrols, occurrences, strikes, vehicles);
     }
   };
 
   const handleExportFilteredExcel = () => {
+    if (!canBulkManage) return;
     const filteredPatrols = filtered.filter(f => f.type === 'patrol').map(f => f.raw as PatrolReport);
     const filteredOccurrences = filtered.filter(f => f.type === 'occurrence').map(f => f.raw as OccurrenceReport);
     const filteredStrikes = filtered.filter(f => f.type === 'strike').map(f => f.raw as WildlifeStrikeReport);
@@ -443,18 +445,36 @@ export const ReportHistory: React.FC<ReportHistoryProps> = ({
             Arsip &amp; Rekapitulasi Laporan Wildlife Hazard
           </h2>
           <p className="text-xs text-slate-500 mt-0.5">
-            Daftar lengkap seluruh laporan patroli, occurrence, strike, dan kendaraan dengan filter rentang tanggal serta ekspor PDF &amp; Excel.
+            {canBulkManage
+              ? 'Daftar lengkap laporan patroli, occurrence, strike, dan kendaraan beserta filter tanggal & ekspor.'
+              : 'Daftar laporan operasional yang Anda buat (Petugas WHU), termasuk draft lokal dan status sinkronisasi.'}
           </p>
         </div>
 
-        <div className="flex items-center gap-2.5">
-          <button
-            onClick={() => exportAllToExcel(patrols, occurrences, strikes, vehicles)}
-            className="px-4 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-semibold flex items-center gap-2 shadow transition cursor-pointer"
-          >
-            <FileSpreadsheet className="w-4 h-4" />
-            <span>Export Seluruh Database (Excel XLSX)</span>
-          </button>
+        <div className="flex flex-wrap items-center gap-2.5">
+          {(hiddenTestItemsCount > 0 || user?.isTestAccount) && (
+            <button
+              type="button"
+              onClick={() => setShowTestData((v) => !v)}
+              className={`px-3 py-2 rounded-lg text-xs font-bold border transition cursor-pointer ${
+                showTestData
+                  ? 'bg-amber-500 text-slate-950 border-amber-600'
+                  : 'bg-slate-100 text-slate-700 border-slate-300 hover:bg-slate-200'
+              }`}
+            >
+              {showTestData ? 'Menampilkan Data Uji' : `Sembunyikan Data Uji (${hiddenTestItemsCount})`}
+            </button>
+          )}
+          {canBulkManage && (
+            <button
+              type="button"
+              onClick={() => exportAllToExcel(patrols, occurrences, strikes, vehicles)}
+              className="px-4 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-semibold flex items-center gap-2 shadow transition cursor-pointer"
+            >
+              <FileSpreadsheet className="w-4 h-4" />
+              <span>Export Seluruh Database (Excel XLSX)</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -462,6 +482,7 @@ export const ReportHistory: React.FC<ReportHistoryProps> = ({
       <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 bg-slate-100 p-1.5 rounded-2xl border border-slate-200">
         <div className="flex items-center gap-1.5 flex-1">
           <button
+            type="button"
             onClick={() => setHistorySection('daily')}
             className={`flex-1 sm:flex-initial px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold transition flex items-center justify-center gap-2 cursor-pointer ${
               historySection === 'daily'
@@ -472,129 +493,119 @@ export const ReportHistory: React.FC<ReportHistoryProps> = ({
             <FileText className="w-4 h-4 text-sky-600" />
             <span>Laporan Harian &amp; Shift</span>
             <span className="ml-1 text-[11px] font-mono px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200">
-              {unifiedList.length}
+              {filtered.length}
             </span>
           </button>
 
-          <button
-            onClick={() => setHistorySection('monthly')}
-            className={`flex-1 sm:flex-initial px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold transition flex items-center justify-center gap-2 cursor-pointer ${
-              historySection === 'monthly'
-                ? 'bg-white text-slate-900 shadow-sm border border-slate-200/80'
-                : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
-            }`}
-          >
-            <FolderArchive className="w-4 h-4 text-indigo-600" />
-            <span>Arsip Laporan Bulanan (PDF / Word)</span>
-            <span className="ml-1 text-[11px] font-mono px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200">
-              {monthlyDocuments.length}
-            </span>
-          </button>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
-          {onOpenMonthlyDraft && (
+          {canBulkManage && (
             <button
               type="button"
-              onClick={onOpenMonthlyDraft}
-              className="px-3.5 py-2 rounded-xl bg-gradient-to-r from-amber-600 to-amber-700 hover:from-amber-500 hover:to-amber-600 text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow-xs transition cursor-pointer"
-              title="Otomatisasi pembuatan draft dokumen laporan bulanan dalam format JSON (siap integrasi template Word/PDF)"
+              onClick={() => setHistorySection('monthly')}
+              className={`flex-1 sm:flex-initial px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold transition flex items-center justify-center gap-2 cursor-pointer ${
+                historySection === 'monthly'
+                  ? 'bg-white text-slate-900 shadow-sm border border-slate-200/80'
+                  : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
+              }`}
             >
-              <FileCode className="w-3.5 h-3.5 text-amber-200" />
-              <span>Draft JSON Bulanan</span>
-            </button>
-          )}
-
-          {onOpenUploadRoster && (
-            <button
-              type="button"
-              onClick={onOpenUploadRoster}
-              className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center justify-center gap-2 shadow-xs transition cursor-pointer"
-              title="Unggah Dokumen Roster Dinas (Excel / PDF)"
-            >
-              <Upload className="w-3.5 h-3.5" />
-              <span>Upload Roster Dinas</span>
-            </button>
-          )}
-
-          {onOpenUploadMonthlyModal && (
-            <button
-              type="button"
-              onClick={onOpenUploadMonthlyModal}
-              className="px-3.5 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold flex items-center justify-center gap-2 shadow-xs transition cursor-pointer"
-            >
-              <Upload className="w-3.5 h-3.5" />
-              <span>Unggah Berkas Bulanan</span>
+              <FolderArchive className="w-4 h-4 text-indigo-600" />
+              <span>Arsip Laporan Bulanan (PDF / Word)</span>
+              <span className="ml-1 text-[11px] font-mono px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200">
+                {monthlyDocuments.length}
+              </span>
             </button>
           )}
         </div>
+
+        {canBulkManage && (
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {onOpenMonthlyDraft && (
+              <button
+                type="button"
+                onClick={onOpenMonthlyDraft}
+                className="px-3.5 py-2 rounded-xl bg-gradient-to-r from-amber-600 to-amber-700 hover:from-amber-500 hover:to-amber-600 text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow-xs transition cursor-pointer"
+                title="Otomatisasi pembuatan draft dokumen laporan bulanan dalam format JSON (siap integrasi template Word/PDF)"
+              >
+                <FileCode className="w-3.5 h-3.5 text-amber-200" />
+                <span>Draft JSON Bulanan</span>
+              </button>
+            )}
+
+            {onOpenUploadRoster && (
+              <button
+                type="button"
+                onClick={onOpenUploadRoster}
+                className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center justify-center gap-2 shadow-xs transition cursor-pointer"
+                title="Unggah Dokumen Roster Dinas (Excel / PDF)"
+              >
+                <Upload className="w-3.5 h-3.5" />
+                <span>Upload Roster Dinas</span>
+              </button>
+            )}
+
+            {onOpenUploadMonthlyModal && (
+              <button
+                type="button"
+                onClick={onOpenUploadMonthlyModal}
+                className="px-3.5 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold flex items-center justify-center gap-2 shadow-xs transition cursor-pointer"
+              >
+                <Upload className="w-3.5 h-3.5" />
+                <span>Unggah Berkas Bulanan</span>
+              </button>
+            )}
+          </div>
+        )}
       </div>
 
-      {historySection === 'monthly' ? (
+      {historySection === 'monthly' && canBulkManage ? (
         <MonthlyReportArchive
           documents={monthlyDocuments}
           onOpenUploadModal={onOpenUploadMonthlyModal || (() => {})}
           onDeleteDocument={onDeleteMonthlyDocument || (() => {})}
           onOpenMonthlyDraft={onOpenMonthlyDraft}
-          isAdmin={isAdmin}
-          setIsAdmin={setIsAdmin}
         />
       ) : (
         <>
-          {/* Admin Status & Security Policy Bar */}
+          {/* RBAC Security Policy Status Bar */}
           <div className={`p-4 rounded-xl border transition flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs ${
-        isAdmin 
-          ? 'bg-amber-500/10 border-amber-500/30' 
+        isAdmin
+          ? 'bg-amber-500/10 border-amber-500/30'
+          : isSupervisor
+          ? 'bg-sky-50 border-sky-200'
           : 'bg-slate-50 border-slate-200'
       }`}>
         <div className="flex items-start sm:items-center gap-3">
           <div className={`p-2 rounded-lg shrink-0 ${
-            isAdmin ? 'bg-amber-500/20 text-amber-700' : 'bg-slate-200 text-slate-700'
+            isAdmin ? 'bg-amber-500/20 text-amber-700' : isSupervisor ? 'bg-sky-100 text-sky-700' : 'bg-slate-200 text-slate-700'
           }`}>
             {isAdmin ? <Shield className="w-5 h-5 text-amber-600" /> : <Lock className="w-5 h-5 text-slate-600" />}
           </div>
           <div>
             <div className="flex items-center gap-2 flex-wrap">
               <span className="font-bold text-slate-900 text-sm">
-                {isAdmin ? 'Mode Administrator Aktif (Wildlife Hazard Department Head)' : 'Akses Operasional: Petugas Pelaksana (POD Unit WHU)'}
+                {isAdmin
+                  ? 'Hak Akses: Administrator WHU'
+                  : isSupervisor
+                  ? 'Hak Akses: Supervisor / Pleton Commander'
+                  : 'Hak Akses: Petugas Lapangan WHU'}
               </span>
               <span className={`px-2 py-0.5 rounded-full text-[10px] font-mono font-bold border ${
-                isAdmin 
-                  ? 'bg-amber-100 text-amber-900 border-amber-300' 
+                isAdmin
+                  ? 'bg-amber-100 text-amber-900 border-amber-300'
+                  : isSupervisor
+                  ? 'bg-sky-100 text-sky-900 border-sky-300'
                   : 'bg-slate-200 text-slate-700 border-slate-300'
               }`}>
-                {isAdmin ? 'HAK HAPUS ARSIP TERBUKA' : 'HAPUS ARSIP HANYA ADMIN'}
+                {isAdmin ? 'PENUH (ADMIN)' : isSupervisor ? 'PENGESAHAN UNIT' : 'LAPORAN MILIK SENDIRI'}
               </span>
             </div>
             <p className="text-[11px] text-slate-600 mt-0.5">
-              {isAdmin 
-                ? 'Anda berwenang mengelola, mengekspor, serta menghapus data laporan jika terjadi duplikasi atau kesalahan entri.' 
-                : 'Sesuai regulasi audit keselamatan, arsip dan rekapitulasi laporan dilindungi dan hanya dapat dihapus oleh Administrator.'}
+              {isAdmin
+                ? 'Anda berwenang mengelola seluruh laporan unit, ekspor penuh, serta menghapus dokumen arsip.'
+                : isSupervisor
+                ? 'Anda dapat memantau laporan seluruh unit, mengesahkan dokumen (tandatangan Supervisor), dan mengekspor rekap.'
+                : 'Anda dapat melihat, mengedit, dan mencetak laporan milik Anda sendiri. Penghapusan arsip hanya diizinkan untuk Administrator.'}
             </p>
           </div>
-        </div>
-
-        <div>
-          {isAdmin ? (
-            <button
-              onClick={() => {
-                localStorage.removeItem('whu_admin_mode');
-                setIsAdmin(false);
-              }}
-              className="px-3.5 py-1.5 bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 font-semibold rounded-lg text-xs transition flex items-center gap-1.5 shadow-xs shrink-0 cursor-pointer"
-            >
-              <Lock className="w-3.5 h-3.5 text-slate-500" />
-              <span>Kunci Akses Admin</span>
-            </button>
-          ) : (
-            <button
-              onClick={() => setIsAdminAuthModalOpen(true)}
-              className="px-3.5 py-1.5 bg-slate-900 hover:bg-slate-800 text-white font-semibold rounded-lg text-xs transition flex items-center gap-1.5 shadow-xs shrink-0 cursor-pointer"
-            >
-              <Shield className="w-3.5 h-3.5 text-amber-400" />
-              <span>Buka Akses Admin</span>
-            </button>
-          )}
         </div>
       </div>
 
@@ -855,7 +866,7 @@ export const ReportHistory: React.FC<ReportHistoryProps> = ({
             Semua
           </button>
 
-          {(startDate || endDate || searchQuery || filterType !== 'all' || statusFilter !== 'all' || selectedPleton !== 'all' || selectedMonth !== 'all' || selectedYear !== 'all') && (
+          {canBulkManage && filtered.length > 0 && (startDate || endDate || searchQuery || filterType !== 'all' || statusFilter !== 'all' || selectedPleton !== 'all' || selectedMonth !== 'all' || selectedYear !== 'all') && (
             <button
               type="button"
               onClick={handleExportFilteredExcel}
@@ -983,6 +994,16 @@ export const ReportHistory: React.FC<ReportHistoryProps> = ({
                             DRAFT
                           </span>
                         )}
+                        {item.raw.isTestData && (
+                          <span className="inline-flex items-center px-1.5 py-0.5 rounded font-extrabold text-[10px] bg-amber-100 text-amber-900 border border-amber-300 uppercase">
+                            DATA UJI
+                          </span>
+                        )}
+                        {pendingOfflineIds.has(item.id) && (
+                          <span className="inline-flex items-center px-1.5 py-0.5 rounded font-bold text-[10px] bg-sky-100 text-sky-900 border border-sky-300">
+                            Tersimpan di perangkat (Menunggu Sinyal)
+                          </span>
+                        )}
                         {item.grid && (
                           <span className="font-mono text-[10px] font-bold text-sky-800 bg-sky-50 px-1.5 py-0.5 rounded border border-sky-200">
                             {item.grid}
@@ -1064,13 +1085,15 @@ export const ReportHistory: React.FC<ReportHistoryProps> = ({
                           <Download className="w-3.5 h-3.5" />
                         </button>
 
-                        <button
-                          onClick={() => handleDownloadExcel(item)}
-                          className="p-1.5 text-slate-700 hover:text-emerald-600 bg-slate-100 hover:bg-emerald-50 rounded transition cursor-pointer"
-                          title="Unduh Excel"
-                        >
-                          <FileSpreadsheet className="w-3.5 h-3.5" />
-                        </button>
+                        {(item.type === 'patrol' || canBulkManage) && (
+                          <button
+                            onClick={() => handleDownloadExcel(item)}
+                            className="p-1.5 text-slate-700 hover:text-emerald-600 bg-slate-100 hover:bg-emerald-50 rounded transition cursor-pointer"
+                            title="Unduh Excel"
+                          >
+                            <FileSpreadsheet className="w-3.5 h-3.5" />
+                          </button>
+                        )}
 
                         <button
                           onClick={() => onOpenBroadcast(item.type.toUpperCase() as any, item.raw)}
@@ -1080,26 +1103,16 @@ export const ReportHistory: React.FC<ReportHistoryProps> = ({
                           <Share2 className="w-3.5 h-3.5" />
                         </button>
 
-                        {/* Admin Delete Report Button */}
-                        <button
-                          onClick={() => {
-                            if (!isAdmin) {
-                              setPendingDeleteTarget(item);
-                              setIsAdminAuthModalOpen(true);
-                            } else {
-                              setItemToDelete(item);
-                            }
-                          }}
-                          className={`p-1.5 rounded transition cursor-pointer flex items-center gap-1 ${
-                            isAdmin
-                              ? 'text-rose-600 hover:text-white hover:bg-rose-600 bg-rose-50 border border-rose-200'
-                              : 'text-slate-400 hover:text-rose-600 hover:bg-slate-100 bg-slate-50 border border-slate-200'
-                          }`}
-                          title={isAdmin ? 'Hapus Laporan (Admin)' : 'Hapus Laporan (Memerlukan Otorisasi Admin)'}
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                          {!isAdmin && <Lock className="w-2.5 h-2.5 -ml-0.5 text-slate-400" />}
-                        </button>
+                        {/* Admin Delete Report Button — hanya untuk Administrator */}
+                        {isAdmin && (
+                          <button
+                            onClick={() => setItemToDelete(item)}
+                            className="p-1.5 rounded transition cursor-pointer flex items-center gap-1 text-rose-600 hover:text-white hover:bg-rose-600 bg-rose-50 border border-rose-200"
+                            title="Hapus Laporan (Administrator)"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
                       </div>
                     </td>
                   </tr>
@@ -1109,24 +1122,6 @@ export const ReportHistory: React.FC<ReportHistoryProps> = ({
           </table>
         </div>
       </div>
-
-      {/* Admin Verification Modal */}
-      <AdminAuthModal
-        isOpen={isAdminAuthModalOpen}
-        onClose={() => {
-          setIsAdminAuthModalOpen(false);
-          setPendingDeleteTarget(null);
-        }}
-        onSuccess={() => {
-          setIsAdmin(true);
-          if (pendingDeleteTarget) {
-            setItemToDelete(pendingDeleteTarget);
-            setPendingDeleteTarget(null);
-          }
-        }}
-        title="Otorisasi Admin Diperlukan"
-        description="Penghapusan arsip dan rekapitulasi laporan resmi WHU hanya diizinkan untuk Administrator / Wildlife Hazard Department Head. Masukkan PIN / Sandi Admin untuk melanjutkan."
-      />
 
       {/* Admin Delete Confirmation Modal */}
       {itemToDelete && (

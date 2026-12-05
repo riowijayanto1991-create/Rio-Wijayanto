@@ -88,13 +88,15 @@ export const CoordinateChecker: React.FC<CoordinateCheckerProps> = ({
         setIsGpsLoading(false);
         switch (err.code) {
           case err.PERMISSION_DENIED:
-            setGpsError('Izin akses lokasi GPS ditolak oleh browser/pengguna.');
+            setGpsError(
+              'Izin lokasi (GPS) ditolak. Ketuk ikon gembok di bilah alamat browser atau buka Pengaturan Perangkat → Lokasi, lalu izinkan akses lokasi untuk situs ini.'
+            );
             break;
           case err.POSITION_UNAVAILABLE:
-            setGpsError('Sinyal GPS lokasi tidak terdeteksi saat ini.');
+            setGpsError('Sinyal GPS lokasi tidak terdeteksi saat ini. Pastikan GPS perangkat aktif di area terbuka.');
             break;
           case err.TIMEOUT:
-            setGpsError('Permintaan sinyal GPS habis waktu (timeout).');
+            setGpsError('Permintaan sinyal GPS habis waktu (timeout). Silakan coba tekan tombol GPS lagi.');
             break;
           default:
             setGpsError(`Gagal mendapatkan lokasi GPS: ${err.message}`);
@@ -305,7 +307,7 @@ export const CoordinateChecker: React.FC<CoordinateCheckerProps> = ({
               type="button"
               onClick={handleGetLiveGPS}
               disabled={isGpsLoading}
-              className="px-3 py-1.5 bg-sky-700 hover:bg-sky-600 disabled:bg-sky-400 text-white rounded text-xs font-bold flex items-center gap-1.5 shadow-2xs transition cursor-pointer"
+              className="px-3 py-2 min-h-[44px] bg-sky-700 hover:bg-sky-600 disabled:bg-sky-400 text-white rounded text-xs font-bold flex items-center gap-1.5 shadow-2xs transition cursor-pointer"
               title="Ambil titik koordinat dari sensor GPS perangkat saat ini"
             >
               {isGpsLoading ? (
@@ -496,7 +498,7 @@ export const CoordinateChecker: React.FC<CoordinateCheckerProps> = ({
             <button
               type="button"
               onClick={handleResetToInfield}
-              className="px-3 py-1.5 bg-white hover:bg-slate-50 border border-slate-300 text-slate-700 rounded text-xs font-bold flex items-center justify-center gap-1.5 shadow-2xs transition cursor-pointer"
+              className="px-3 py-2 min-h-[44px] bg-white hover:bg-slate-50 border border-slate-300 text-slate-700 rounded text-xs font-bold flex items-center justify-center gap-1.5 shadow-2xs transition cursor-pointer"
             >
               <RotateCcw className="w-3.5 h-3.5 text-slate-600" />
               <span>Reset ke Koordinat Runway 1 Infield (Grid E7)</span>
@@ -505,7 +507,7 @@ export const CoordinateChecker: React.FC<CoordinateCheckerProps> = ({
             <button
               type="button"
               onClick={handleGetLiveGPS}
-              className="px-3 py-1.5 bg-rose-700 hover:bg-rose-600 text-white rounded text-xs font-bold flex items-center justify-center gap-1.5 shadow-2xs transition cursor-pointer"
+              className="px-3 py-2 min-h-[44px] bg-rose-700 hover:bg-rose-600 text-white rounded text-xs font-bold flex items-center justify-center gap-1.5 shadow-2xs transition cursor-pointer"
             >
               <Crosshair className="w-3.5 h-3.5" />
               <span>Deteksi Ulang GPS Lapangan</span>

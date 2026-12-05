@@ -22,6 +22,11 @@ import {
   clearManualMonthlyWSRFromFirestore 
 } from '../services/firestoreService';
 import { getNormalizedMonthIndex } from '../utils/dateUtils';
+import {
+  BASELINE_2025_DATA,
+  BASELINE_2025_START_MONTH_INDEX
+} from '../data/wildlifePopulationAnalyticsData';
+import { useAuth } from '../context/AuthContext';
 
 interface ManualMonthlyWSRModalProps {
   isOpen: boolean;
@@ -50,8 +55,6 @@ const MONTH_METADATA = [
   { index: 11, name: 'Desember', short: 'Des', season: 'Curah Hujan Maksimum & High Density Traffic', icon: '⚡' },
 ];
 
-const HISTORICAL_BASELINE = [6, 7, 4, 3, 2, 1, 2, 2, 3, 5, 7, 8];
-
 export const ManualMonthlyWSRModal: React.FC<ManualMonthlyWSRModalProps> = ({
   isOpen,
   onClose,
@@ -63,12 +66,15 @@ export const ManualMonthlyWSRModal: React.FC<ManualMonthlyWSRModalProps> = ({
   initialFocusMonth,
   onSaveSuccess
 }) => {
+  const { user, isAdmin, isSupervisor } = useAuth();
+  const canModifyManualCloud = isAdmin || isSupervisor;
   // Local editable form state for 12 months
   const [formData, setFormData] = useState<Record<number, ManualMonthlyWSREntry>>({});
   const [expandedMonth, setExpandedMonth] = useState<number | null>(null);
   const [isSaving, setIsSaving] = useState<boolean>(false);
   const [successToast, setSuccessToast] = useState<string | null>(null);
-  const [officerName, setOfficerName] = useState<string>('Petugas Unit WHU');
+  const [errorToast, setErrorToast] = useState<string | null>(null);
+  const [officerName, setOfficerName] = useState<string>(user?.fullName || 'Petugas Unit WHU');
 
   // Initialize or re-sync form data whenever modal opens or year / manualEntries change
   useEffect(() => {
@@ -215,7 +221,7 @@ export const ManualMonthlyWSRModal: React.FC<ManualMonthlyWSRModalProps> = ({
     setTimeout(() => setSuccessToast(null), 4000);
   };
 
-  // Quick Action 2: Fill from Historical Baseline standard
+  // Quick Action 2: Fill from Historical Baseline standard (2025 starts July 2025)
   const handleAutofillBaseline = () => {
     setFormData(prev => {
       const next = { ...prev };
@@ -226,22 +232,35 @@ export const ManualMonthlyWSRModal: React.FC<ManualMonthlyWSRModalProps> = ({
           year: Number(year),
           totalStrike: 0,
           strikeWithDamage: 0,
-          strikeNoDamage: 0
+          strikeNoDamage: 0,
+          totalOccurrence: 0,
+          totalPatroli: 0,
+          totalSatwa: 0
         };
-        const baselineVal = HISTORICAL_BASELINE[m.index] || 0;
-        const damageVal = m.index % 4 === 0 ? 1 : 0;
+        const base = BASELINE_2025_DATA[m.index];
+        const isPreBaseline = m.index < BASELINE_2025_START_MONTH_INDEX;
+        const baselineVal = isPreBaseline ? 0 : (base?.strikes || 0);
+        const damageVal = isPreBaseline ? 0 : (base?.damage || 0);
+        const occVal = isPreBaseline ? 0 : (base?.occurrences || 0);
+        const satwaVal = isPreBaseline ? 0 : (base?.birds || 0);
         next[m.index] = {
           ...curr,
           totalStrike: baselineVal,
           strikeWithDamage: damageVal,
           strikeNoDamage: Math.max(0, baselineVal - damageVal),
-          notes: curr.notes || 'Standar baseline evaluasi historis aerodrome'
+          totalOccurrence: occVal,
+          totalSatwa: satwaVal,
+          notes:
+            curr.notes ||
+            (isPreBaseline
+              ? 'Pra-baseline (pencatatan dimulai Juli 2025)'
+              : 'Baseline historis 2025 aerodrome (Jul–Des 2025)')
         };
       });
       return next;
     });
 
-    setSuccessToast(`Baseline historis berhasil diterapkan ke seluruh bulan.`);
+    setSuccessToast('Baseline historis 2025 (mulai Juli – Desember 2025) berhasil diterapkan.');
     setTimeout(() => setSuccessToast(null), 4000);
   };
 
@@ -271,8 +290,8 @@ export const ManualMonthlyWSRModal: React.FC<ManualMonthlyWSRModalProps> = ({
 
   // Permanent Delete / Clear from Firestore
   const handleDeleteFromFirestore = async () => {
-    if (!window.confirm(`PERINGATAN: Hapus permanen seluruh data manual WSR tahun ${year} dari database cloud? Data grafik akan kembali mengacu ke laporan harian.`)) return;
-
+    if (!isAdmin) return;
+    setErrorToast(null);
     setIsSaving(true);
     try {
       await clearManualMonthlyWSRFromFirestore(year);
@@ -283,7 +302,7 @@ export const ManualMonthlyWSRModal: React.FC<ManualMonthlyWSRModalProps> = ({
       }, 1000);
     } catch (err) {
       console.error(err);
-      alert('Gagal menghapus data dari Firestore.');
+      setErrorToast('Gagal menghapus data dari cloud. Pastikan Anda memiliki izin Administrator dan koneksi stabil.');
     } finally {
       setIsSaving(false);
     }
@@ -291,6 +310,8 @@ export const ManualMonthlyWSRModal: React.FC<ManualMonthlyWSRModalProps> = ({
 
   // Save to Firestore
   const handleSave = async () => {
+    if (!canModifyManualCloud) return;
+    setErrorToast(null);
     setIsSaving(true);
     try {
       // Clean data with timestamp
@@ -327,7 +348,7 @@ export const ManualMonthlyWSRModal: React.FC<ManualMonthlyWSRModalProps> = ({
       }, 1200);
     } catch (err) {
       console.error(err);
-      alert('Terjadi kesalahan saat menyimpan data ke Firestore.');
+      setErrorToast('Gagal menyimpan data ke cloud database. Periksa koneksi jaringan atau hak akses Anda.');
     } finally {
       setIsSaving(false);
     }
@@ -464,7 +485,21 @@ export const ManualMonthlyWSRModal: React.FC<ManualMonthlyWSRModalProps> = ({
           </div>
         </div>
 
-        {/* Success Toast */}
+        {/* Success & Error Toasts */}
+        {errorToast && (
+          <div className="mx-6 mt-3 p-3 rounded-xl bg-rose-50 border border-rose-300 text-rose-800 text-xs flex items-center justify-between animate-in fade-in shrink-0">
+            <div className="flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+              <span className="font-medium">{errorToast}</span>
+            </div>
+            <button
+              onClick={() => setErrorToast(null)}
+              className="text-rose-700 hover:text-rose-950 text-xs underline cursor-pointer"
+            >
+              Tutup
+            </button>
+          </div>
+        )}
         {successToast && (
           <div className="mx-6 mt-3 p-3 rounded-xl bg-emerald-50 border border-emerald-300 text-emerald-800 text-xs flex items-center justify-between animate-in fade-in shrink-0">
             <div className="flex items-center gap-2">
@@ -696,16 +731,18 @@ export const ManualMonthlyWSRModal: React.FC<ManualMonthlyWSRModalProps> = ({
           </div>
 
           <div className="flex items-center space-x-2 w-full sm:w-auto justify-end">
-            <button
-              type="button"
-              onClick={handleDeleteFromFirestore}
-              disabled={isSaving}
-              className="px-3 py-2 text-rose-600 hover:text-rose-800 hover:bg-rose-50 border border-transparent hover:border-rose-200 rounded-xl text-xs font-semibold transition cursor-pointer flex items-center gap-1.5"
-              title="Hapus data manual tahun ini"
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-              <span>Hapus Data</span>
-            </button>
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={handleDeleteFromFirestore}
+                disabled={isSaving}
+                className="px-3 py-2 text-rose-600 hover:text-rose-800 hover:bg-rose-50 border border-transparent hover:border-rose-200 rounded-xl text-xs font-semibold transition cursor-pointer flex items-center gap-1.5"
+                title="Hapus data manual tahun ini"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>Hapus Data</span>
+              </button>
+            )}
 
             <button
               type="button"
@@ -716,24 +753,26 @@ export const ManualMonthlyWSRModal: React.FC<ManualMonthlyWSRModalProps> = ({
               Batal
             </button>
 
-            <button
-              type="button"
-              onClick={handleSave}
-              disabled={isSaving}
-              className="px-5 py-2 bg-gradient-to-r from-amber-600 to-amber-700 hover:from-amber-700 hover:to-amber-800 text-white rounded-xl text-xs font-bold shadow-md shadow-amber-600/20 transition cursor-pointer flex items-center gap-2"
-            >
-              {isSaving ? (
-                <>
-                  <div className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                  <span>Menyimpan...</span>
-                </>
-              ) : (
-                <>
-                  <Save className="w-4 h-4" />
-                  <span>Simpan &amp; Publikasikan Grafik</span>
-                </>
-              )}
-            </button>
+            {canModifyManualCloud && (
+              <button
+                type="button"
+                onClick={handleSave}
+                disabled={isSaving}
+                className="px-5 py-2 bg-gradient-to-r from-amber-600 to-amber-700 hover:from-amber-700 hover:to-amber-800 text-white rounded-xl text-xs font-bold shadow-md shadow-amber-600/20 transition cursor-pointer flex items-center gap-2"
+              >
+                {isSaving ? (
+                  <>
+                    <div className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                    <span>Menyimpan...</span>
+                  </>
+                ) : (
+                  <>
+                    <Save className="w-4 h-4" />
+                    <span>Simpan &amp; Publikasikan Grafik</span>
+                  </>
+                )}
+              </button>
+            )}
           </div>
         </div>
       </div>

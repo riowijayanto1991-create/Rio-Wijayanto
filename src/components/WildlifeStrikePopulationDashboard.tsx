@@ -5,6 +5,7 @@ import {
   Bird,
   Calendar,
   CheckCircle2,
+  Download,
   DownloadCloud,
   Edit3,
   Eye,
@@ -47,12 +48,24 @@ import {
 } from '../utils/wildlifeAnalyticsCalculator';
 import { getNormalizedMonthIndex } from '../utils/dateUtils';
 import { toNumber } from '../utils/monthlyExcelParser';
+import { exportWildlifeOperationalCorporatePDF } from '../utils/corporatePdfReport';
 import { printChartSection } from '../utils/printChart';
+import { classifyMonthRowData, formatMonthlyCellForReport } from '../utils/monthlyReportStatus';
+import {
+  PrintStaticBarChart,
+  PrintStaticComparisonChart,
+  PrintStaticSpeciesChart
+} from './PrintStaticBarChart';
 import {
   subscribeToManualMonthlyWSR,
   saveManualMonthlyWSRToFirestore,
   clearManualMonthlyWSRFromFirestore
 } from '../services/firestoreService';
+import {
+  BASELINE_2025_DATA,
+  BASELINE_2025_START_MONTH_INDEX
+} from '../data/wildlifePopulationAnalyticsData';
+import { useAuth } from '../context/AuthContext';
 
 interface WildlifeStrikePopulationDashboardProps {
   patrols: PatrolReport[];
@@ -104,6 +117,8 @@ export const WildlifeStrikePopulationDashboard: React.FC<WildlifeStrikePopulatio
   monthlyDocuments = [],
   onOpenUploadMonthly
 }) => {
+  const { user, isAdmin, isSupervisor } = useAuth();
+  const canModifyManualCloud = isAdmin || isSupervisor;
   const [activeTab, setActiveTab] = useState<'manual' | 'species' | 'summary'>('manual');
   const [selectedYear, setSelectedYear] = useState<'2025' | '2026' | '2027'>('2026');
   const [selectedSpeciesRisk, setSelectedSpeciesRisk] = useState<string>('all');
@@ -112,7 +127,7 @@ export const WildlifeStrikePopulationDashboard: React.FC<WildlifeStrikePopulatio
   const [formData, setFormData] = useState<Record<number, ManualMonthlyWSREntry>>(() =>
     createEmptyManualMap(2026)
   );
-  const [officerName, setOfficerName] = useState<string>('Petugas Unit WHU');
+  const [officerName, setOfficerName] = useState<string>(user?.fullName || 'Petugas Unit WHU');
   const [isSaving, setIsSaving] = useState<boolean>(false);
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState<boolean>(false);
   const [feedbackMsg, setFeedbackMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
@@ -309,6 +324,39 @@ export const WildlifeStrikePopulationDashboard: React.FC<WildlifeStrikePopulatio
     setTimeout(() => setFeedbackMsg(null), 4000);
   };
 
+  const handleAutofillBaseline2025 = () => {
+    setFormData(() => {
+      const next: Record<number, ManualMonthlyWSREntry> = {};
+      MONTHS_INFO.forEach((m) => {
+        const base = BASELINE_2025_DATA[m.index];
+        const isPreBaseline = m.index < BASELINE_2025_START_MONTH_INDEX;
+        const totS = isPreBaseline ? 0 : base?.strikes || 0;
+        const totD = isPreBaseline ? 0 : base?.damage || 0;
+        next[m.index] = {
+          monthIndex: m.index,
+          monthName: m.name,
+          year: 2025,
+          totalStrike: totS,
+          strikeWithDamage: totD,
+          strikeNoDamage: Math.max(0, totS - totD),
+          totalOccurrence: isPreBaseline ? 0 : base?.occurrences || 0,
+          totalPatroli: isPreBaseline ? 0 : 88 + (m.index % 4) * 2,
+          totalSatwa: isPreBaseline ? 0 : base?.birds || 0,
+          notes: isPreBaseline
+            ? 'Pra-baseline (pencatatan dimulai Juli 2025)'
+            : 'Baseline historis 2025 (Jul–Des 2025)'
+        };
+      });
+      return next;
+    });
+    setHasUnsavedChanges(true);
+    setFeedbackMsg({
+      type: 'success',
+      text: 'Baseline tahun 2025 (Populasi, Strike & Occurrence mulai Juli 2025) berhasil dimuat. Tekan "Simpan Data Manual" untuk menyimpan.'
+    });
+    setTimeout(() => setFeedbackMsg(null), 5000);
+  };
+
   const handleSave = async () => {
     setIsSaving(true);
     setFeedbackMsg(null);
@@ -500,7 +548,9 @@ export const WildlifeStrikePopulationDashboard: React.FC<WildlifeStrikePopulatio
             </span>
             <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-amber-500/20 text-amber-300 border border-amber-500/30 flex items-center gap-1">
               <Edit3 className="w-3.5 h-3.5" />
-              Periode Tahun {selectedYear} (Januari – Desember)
+              {selectedYear === '2025'
+                ? 'Periode Tahun 2025 (Baseline Mulai Juli – Desember 2025)'
+                : `Periode Tahun ${selectedYear} (Januari – Desember)`}
             </span>
             <span className="text-xs text-slate-400">ICAO Doc 9137 Part 3 &amp; KP 326</span>
           </div>
@@ -513,7 +563,7 @@ export const WildlifeStrikePopulationDashboard: React.FC<WildlifeStrikePopulatio
         </div>
 
         <div className="flex items-center flex-wrap gap-2.5 shrink-0 w-full lg:w-auto">
-          {onOpenUploadMonthly && (
+          {canModifyManualCloud && onOpenUploadMonthly && (
             <button
               type="button"
               onClick={onOpenUploadMonthly}
@@ -524,29 +574,62 @@ export const WildlifeStrikePopulationDashboard: React.FC<WildlifeStrikePopulatio
             </button>
           )}
 
+          {canModifyManualCloud && (
+            <button
+              type="button"
+              onClick={() => exportWildlifeAnalyticsToExcel(analytics)}
+              className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs transition flex items-center gap-1.5 shadow-md cursor-pointer"
+            >
+              <FileSpreadsheet className="w-4 h-4" />
+              <span>Export Excel (.xlsx)</span>
+            </button>
+          )}
+
           <button
             type="button"
-            onClick={() => exportWildlifeAnalyticsToExcel(analytics)}
-            className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs transition flex items-center gap-1.5 shadow-md cursor-pointer"
+            onClick={() => {
+              void printChartSection('wildlife-manual-input-workspace');
+            }}
+            className="px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold transition flex items-center gap-1.5 shadow-md cursor-pointer"
+            title="Cetak laporan & grafik batang SVG statis (Ctrl+P / Save as PDF Chrome)"
           >
-            <FileSpreadsheet className="w-4 h-4" />
-            <span>Export Excel (.xlsx)</span>
+            <Printer className="w-4 h-4" />
+            <span>Cetak Grafik (Print PDF)</span>
           </button>
 
           <button
             type="button"
             onClick={() => {
-              if (activeTab === 'manual' && !showManualBarChart) {
-                setShowManualBarChart(true);
-                window.setTimeout(() => printChartSection('wildlife-manual-input-workspace'), 150);
-              } else {
-                printChartSection('wildlife-manual-input-workspace');
-              }
+              const fileName = exportWildlifeOperationalCorporatePDF({
+                selectedYear,
+                officerName,
+                metricFocus: manualBarMetric,
+                rows: manualChartData.map((r, idx) => ({
+                  monthIndex: idx,
+                  monthName: r.monthName,
+                  shortMonth: r.shortMonth,
+                  totalStrike: r.totalStrike,
+                  strikeWithDamage: r.strikeWithDamage,
+                  strikeNoDamage: r.strikeNoDamage,
+                  totalOccurrence: r.totalOccurrence,
+                  totalPatroli: r.totalPatroli,
+                  totalSatwa: r.totalSatwa,
+                  notes: r.notes
+                })),
+                analytics,
+                includeMultiYearAndSpecies: true
+              });
+              setFeedbackMsg({
+                type: 'success',
+                text: `Laporan korporat PDF (${fileName}) berhasil dibuat dan diunduh.`
+              });
+              setTimeout(() => setFeedbackMsg(null), 5000);
             }}
-            className="px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold transition flex items-center gap-1.5 shadow-md cursor-pointer"
+            className="px-3.5 py-2 rounded-xl bg-rose-700 hover:bg-rose-600 text-white text-xs font-bold transition flex items-center gap-1.5 shadow-md cursor-pointer"
+            title="Unduh file PDF korporat PT Angkasa Pura Indonesia"
           >
-            <Printer className="w-4 h-4" />
-            <span>Cetak Laporan &amp; Grafik</span>
+            <Download className="w-4 h-4" />
+            <span>Unduh PDF Resmi</span>
           </button>
         </div>
       </div>
@@ -620,12 +703,14 @@ export const WildlifeStrikePopulationDashboard: React.FC<WildlifeStrikePopulatio
             </span>
             <span className="text-xs text-slate-500">Ekor</span>
           </div>
-          <p className="text-[11px] text-slate-500 mt-1.5">Total akumulasi 12 bulan</p>
+          <p className="text-[11px] text-slate-500 mt-1.5">
+            {selectedYear === '2025' ? 'Total akumulasi Jul–Des 2025' : 'Total akumulasi 12 bulan'}
+          </p>
         </div>
       </div>
 
       {/* Main Content Container */}
-      <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden print:border-0 print:shadow-none print:rounded-none">
+      <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden print:overflow-visible print:border-0 print:shadow-none print:rounded-none">
         {/* Tabs & Year Selector (Screen Only) */}
         <div className="no-print p-4 sm:p-5 border-b border-slate-200 bg-slate-50/50 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div className="flex items-center gap-1.5 bg-slate-200/80 p-1 rounded-xl text-xs flex-wrap">
@@ -732,23 +817,38 @@ export const WildlifeStrikePopulationDashboard: React.FC<WildlifeStrikePopulatio
               {/* Quick Actions Toolbar (Screen Only) */}
               <div className="no-print flex flex-wrap items-center justify-between gap-3 bg-slate-50 p-3 rounded-xl border border-slate-200 text-xs">
                 <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={handleAutofillFromReports}
-                    className="px-3 py-1.5 bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 rounded-lg font-medium transition cursor-pointer flex items-center gap-1.5"
-                  >
-                    <DownloadCloud className="w-3.5 h-3.5 text-sky-600" />
-                    <span>Salin Data Live &amp; Arsip</span>
-                  </button>
+                  {canModifyManualCloud && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={handleAutofillFromReports}
+                        className="px-3 py-1.5 bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 rounded-lg font-medium transition cursor-pointer flex items-center gap-1.5"
+                      >
+                        <DownloadCloud className="w-3.5 h-3.5 text-sky-600" />
+                        <span>Salin Data Live &amp; Arsip</span>
+                      </button>
 
-                  <button
-                    type="button"
-                    onClick={handleReset}
-                    className="px-3 py-1.5 bg-white hover:bg-rose-50 text-slate-700 hover:text-rose-700 border border-slate-300 rounded-lg font-medium transition cursor-pointer flex items-center gap-1.5"
-                  >
-                    <RotateCcw className="w-3.5 h-3.5" />
-                    <span>Reset ke 0</span>
-                  </button>
+                      {selectedYear === '2025' && (
+                        <button
+                          type="button"
+                          onClick={handleAutofillBaseline2025}
+                          className="px-3 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 rounded-lg font-semibold transition cursor-pointer flex items-center gap-1.5"
+                        >
+                          <FileSpreadsheet className="w-3.5 h-3.5 text-indigo-600" />
+                          <span>Muat Baseline 2025 (Jul–Des)</span>
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={handleReset}
+                        className="px-3 py-1.5 bg-white hover:bg-rose-50 text-slate-700 hover:text-rose-700 border border-slate-300 rounded-lg font-medium transition cursor-pointer flex items-center gap-1.5"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" />
+                        <span>Reset ke 0</span>
+                      </button>
+                    </>
+                  )}
 
                   <button
                     type="button"
@@ -763,36 +863,42 @@ export const WildlifeStrikePopulationDashboard: React.FC<WildlifeStrikePopulatio
                     <span>{showManualBarChart ? 'Sembunyikan Grafik' : 'Tampilkan Grafik'}</span>
                   </button>
 
-                  {hasUnsavedChanges && (
+                  {hasUnsavedChanges && canModifyManualCloud && (
                     <span className="px-2 py-0.5 rounded-full bg-rose-100 text-rose-700 font-bold text-[10px]">
                       Ada perubahan belum disimpan
                     </span>
                   )}
                 </div>
 
-                <div className="flex items-center gap-2">
-                  <span className="text-slate-500">Petugas:</span>
-                  <input
-                    type="text"
-                    value={officerName}
-                    onChange={(e) => setOfficerName(e.target.value)}
-                    className="px-2.5 py-1 border border-slate-300 rounded-lg bg-white text-slate-800 font-medium w-44 focus:outline-hidden focus:border-sky-500"
-                  />
-                  <button
-                    type="button"
-                    onClick={handleSave}
-                    disabled={isSaving}
-                    className="px-4 py-1.5 bg-gradient-to-r from-amber-600 to-amber-700 hover:from-amber-700 hover:to-amber-800 text-white rounded-lg font-bold transition cursor-pointer flex items-center gap-1.5 disabled:opacity-60"
-                  >
-                    <Save className="w-3.5 h-3.5" />
-                    <span>{isSaving ? 'Menyimpan...' : 'Simpan Data Manual'}</span>
-                  </button>
-                </div>
+                {canModifyManualCloud ? (
+                  <div className="flex items-center gap-2">
+                    <span className="text-slate-500">Petugas:</span>
+                    <input
+                      type="text"
+                      value={officerName}
+                      onChange={(e) => setOfficerName(e.target.value)}
+                      className="px-2.5 py-1 border border-slate-300 rounded-lg bg-white text-slate-800 font-medium w-44 focus:outline-hidden focus:border-sky-500"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleSave}
+                      disabled={isSaving}
+                      className="px-4 py-1.5 bg-gradient-to-r from-amber-600 to-amber-700 hover:from-amber-700 hover:to-amber-800 text-white rounded-lg font-bold transition cursor-pointer flex items-center gap-1.5 disabled:opacity-60"
+                    >
+                      <Save className="w-3.5 h-3.5" />
+                      <span>{isSaving ? 'Menyimpan...' : 'Simpan Data Manual'}</span>
+                    </button>
+                  </div>
+                ) : (
+                  <span className="text-[11px] font-semibold text-slate-600">
+                    Mode Baca Saja — Pengubahan rekap manual hanya oleh Supervisor / Administrator.
+                  </span>
+                )}
               </div>
 
-              {/* Grafik Batang Live dari Input Manual */}
+              {/* Grafik Batang Live dari Input Manual (Screen Interactive) */}
               {showManualBarChart && (
-                <div className="print-avoid-break rounded-2xl border border-slate-200 print:border-slate-300 bg-white p-4 print:p-3 space-y-3 shadow-2xs print:shadow-none">
+                <div className="no-print rounded-2xl border border-slate-200 bg-white p-4 space-y-3 shadow-2xs">
                   <div className="flex flex-col md:flex-row md:items-center justify-between gap-2.5">
                     <div>
                       <h4 className="text-sm font-bold text-slate-900 flex items-center gap-2">
@@ -841,9 +947,9 @@ export const WildlifeStrikePopulationDashboard: React.FC<WildlifeStrikePopulatio
                     </div>
                   </div>
 
-                  <div className="h-72 w-full print-chart-box">
+                  <div className="h-80 w-full pb-2 print-chart-screen-only">
                     <ResponsiveContainer width="100%" height="100%" minWidth={300}>
-                      <BarChart data={manualChartData} margin={{ top: 22, right: 14, left: -10, bottom: 4 }}>
+                      <BarChart data={manualChartData} margin={{ top: 24, right: 14, left: -10, bottom: 18 }}>
                         <CartesianGrid strokeDasharray="3 3" stroke="#cbd5e1" vertical={false} />
                         <XAxis
                           dataKey="shortMonth"
@@ -896,7 +1002,7 @@ export const WildlifeStrikePopulationDashboard: React.FC<WildlifeStrikePopulatio
                             );
                           }}
                         />
-                        <Legend wrapperStyle={{ fontSize: '11px', paddingTop: '6px', fontWeight: 600 }} />
+                        <Legend wrapperStyle={{ fontSize: '11px', paddingTop: '10px', bottom: 0, fontWeight: 600 }} />
 
                         {manualBarMetric === 'strikes' && (
                           <>
@@ -1013,35 +1119,88 @@ export const WildlifeStrikePopulationDashboard: React.FC<WildlifeStrikePopulatio
                 </div>
               )}
 
+              {/* Grafik Batang SVG Statis Khusus Cetak (Selalu dirender untuk Ctrl+P / Chrome Skia/PDF) */}
+              <div className="print-chart-static-only print-avoid-break">
+                <PrintStaticBarChart
+                  title={`Grafik Batang Input Manual Tahun ${selectedYear} - ${
+                    manualBarMetric === 'strikes'
+                      ? 'Wildlife Strike (WSR)'
+                      : manualBarMetric === 'occurrences'
+                      ? 'Occurrence (WHR)'
+                      : manualBarMetric === 'patrols'
+                      ? 'Patroli (WOR)'
+                      : manualBarMetric === 'satwa'
+                      ? 'Populasi Satwa (Ekor)'
+                      : 'Perbandingan Multi-Indikator'
+                  }`}
+                  yearLabel={selectedYear}
+                  metric={manualBarMetric}
+                  rows={manualChartData.map((r, idx) => ({ monthIndex: idx, ...r }))}
+                />
+              </div>
+
               {/* Print-Only Executive 12-Month Summary Matrix Table */}
-              <div className="print-only pt-2">
-                <table className="w-full text-left text-[10px] border-collapse border border-slate-400">
+              <div className="print-only print-table-wrapper pt-2">
+                <table className="w-full text-left text-[9.5px] border-collapse border border-slate-400">
                   <thead>
                     <tr className="bg-slate-200 text-slate-900 font-bold border-b border-slate-400">
-                      <th className="py-1.5 px-2 border border-slate-300">Bulan ({selectedYear})</th>
-                      <th className="py-1.5 px-2 text-center border border-slate-300">Total Strike</th>
-                      <th className="py-1.5 px-2 text-center border border-slate-300">Ada Kerusakan</th>
-                      <th className="py-1.5 px-2 text-center border border-slate-300">Tanpa Rusak</th>
-                      <th className="py-1.5 px-2 text-center border border-slate-300">WHR (Occ)</th>
-                      <th className="py-1.5 px-2 text-center border border-slate-300">Patroli (WOR)</th>
-                      <th className="py-1.5 px-2 text-center border border-slate-300">Satwa (Ekor)</th>
-                      <th className="py-1.5 px-2 border border-slate-300">Catatan Operasional</th>
+                      <th className="py-1 px-2 border border-slate-300">Bulan ({selectedYear})</th>
+                      <th className="py-1 px-2 text-center border border-slate-300">Total Strike</th>
+                      <th className="py-1 px-2 text-center border border-slate-300">Ada Kerusakan</th>
+                      <th className="py-1 px-2 text-center border border-slate-300">Tanpa Rusak</th>
+                      <th className="py-1 px-2 text-center border border-slate-300">WHR (Occ)</th>
+                      <th className="py-1 px-2 text-center border border-slate-300">Patroli (WOR)</th>
+                      <th className="py-1 px-2 text-center border border-slate-300">Satwa (Ekor)</th>
+                      <th className="py-1 px-2 border border-slate-300">Catatan Operasional</th>
                     </tr>
                   </thead>
                   <tbody>
                     {MONTHS_INFO.map((m) => {
-                      const row = formData[m.index] || createEmptyManualMap(Number(selectedYear) || 2026)[m.index];
+                      const yearNum = Number(selectedYear) || 2026;
+                      const row = formData[m.index] || createEmptyManualMap(yearNum)[m.index];
                       const noDmg = Math.max(0, toNumber(row.totalStrike) - toNumber(row.strikeWithDamage));
+                      const meta = classifyMonthRowData(
+                        {
+                          monthIndex: m.index,
+                          totalStrike: toNumber(row.totalStrike),
+                          strikeWithDamage: toNumber(row.strikeWithDamage),
+                          totalOccurrence: toNumber(row.totalOccurrence),
+                          totalPatroli: toNumber(row.totalPatroli),
+                          totalSatwa: toNumber(row.totalSatwa),
+                          notes: row.notes
+                        },
+                        yearNum
+                      );
+                      const emptyTextClass = meta.isCurrentMonth
+                        ? 'text-sky-700 italic font-sans font-semibold text-[8.5px]'
+                        : 'text-slate-400 italic font-sans font-normal text-[8.5px]';
+
                       return (
                         <tr key={`print-${m.index}`} className="border-b border-slate-300">
-                          <td className="py-1 px-2 font-bold border border-slate-300">{m.name}</td>
-                          <td className="py-1 px-2 text-center font-mono font-bold border border-slate-300">{toNumber(row.totalStrike)}</td>
-                          <td className="py-1 px-2 text-center font-mono text-rose-700 font-bold border border-slate-300">{toNumber(row.strikeWithDamage)}</td>
-                          <td className="py-1 px-2 text-center font-mono border border-slate-300">{noDmg}</td>
-                          <td className="py-1 px-2 text-center font-mono border border-slate-300">{toNumber(row.totalOccurrence)}</td>
-                          <td className="py-1 px-2 text-center font-mono border border-slate-300">{toNumber(row.totalPatroli)}</td>
-                          <td className="py-1 px-2 text-center font-mono border border-slate-300">{toNumber(row.totalSatwa).toLocaleString('id-ID')}</td>
-                          <td className="py-1 px-2 border border-slate-300 text-slate-700">{row.notes || '-'}</td>
+                          <td className="py-1 px-2 font-bold border border-slate-300 whitespace-nowrap">
+                            {m.name}
+                          </td>
+                          <td className={`py-1 px-2 text-center border border-slate-300 ${meta.hasData ? 'font-mono font-bold' : emptyTextClass}`}>
+                            {formatMonthlyCellForReport(toNumber(row.totalStrike), meta)}
+                          </td>
+                          <td className={`py-1 px-2 text-center border border-slate-300 ${meta.hasData ? 'font-mono text-rose-700 font-bold' : emptyTextClass}`}>
+                            {formatMonthlyCellForReport(toNumber(row.strikeWithDamage), meta)}
+                          </td>
+                          <td className={`py-1 px-2 text-center border border-slate-300 ${meta.hasData ? 'font-mono' : emptyTextClass}`}>
+                            {formatMonthlyCellForReport(noDmg, meta)}
+                          </td>
+                          <td className={`py-1 px-2 text-center border border-slate-300 ${meta.hasData ? 'font-mono' : emptyTextClass}`}>
+                            {formatMonthlyCellForReport(toNumber(row.totalOccurrence), meta)}
+                          </td>
+                          <td className={`py-1 px-2 text-center border border-slate-300 ${meta.hasData ? 'font-mono' : emptyTextClass}`}>
+                            {formatMonthlyCellForReport(toNumber(row.totalPatroli), meta)}
+                          </td>
+                          <td className={`py-1 px-2 text-center border border-slate-300 ${meta.hasData ? 'font-mono' : emptyTextClass}`}>
+                            {formatMonthlyCellForReport(toNumber(row.totalSatwa), meta)}
+                          </td>
+                          <td className="py-1 px-2 border border-slate-300 text-slate-700">
+                            {row.notes && row.notes.trim().length > 0 ? row.notes : meta.noteFallback}
+                          </td>
                         </tr>
                       );
                     })}
@@ -1064,21 +1223,34 @@ export const WildlifeStrikePopulationDashboard: React.FC<WildlifeStrikePopulatio
                 {MONTHS_INFO.map((m) => {
                   const row = formData[m.index] || createEmptyManualMap(Number(selectedYear) || 2026)[m.index];
                   const noDamage = Math.max(0, toNumber(row.totalStrike) - toNumber(row.strikeWithDamage));
+                  const isPreBaseline2025 = selectedYear === '2025' && m.index < BASELINE_2025_START_MONTH_INDEX;
 
                   return (
                     <div
                       key={m.index}
-                      className="rounded-2xl border border-slate-200 bg-slate-50/50 hover:bg-white hover:border-sky-300 transition p-4 space-y-3"
+                      className={`rounded-2xl border transition p-4 space-y-3 ${
+                        isPreBaseline2025
+                          ? 'border-slate-200/80 bg-slate-100/60 hover:bg-white'
+                          : 'border-slate-200 bg-slate-50/50 hover:bg-white hover:border-sky-300'
+                      }`}
                     >
                       <div className="flex items-center justify-between border-b border-slate-200/80 pb-2">
                         <div>
                           <h4 className="font-bold text-slate-900 text-sm">
                             {m.name} {selectedYear}
                           </h4>
-                          <p className="text-[10px] text-slate-500">{m.season}</p>
+                          <p className="text-[10px] text-slate-500">
+                            {isPreBaseline2025 ? 'Pra-pencatatan (Baseline mulai Jul 2025)' : m.season}
+                          </p>
                         </div>
-                        <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded bg-slate-200/70 text-slate-700">
-                          Bulan {m.index + 1}
+                        <span
+                          className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded ${
+                            isPreBaseline2025
+                              ? 'bg-slate-200 text-slate-600'
+                              : 'bg-slate-200/70 text-slate-700'
+                          }`}
+                        >
+                          {isPreBaseline2025 ? 'Pra-Jul' : `Bulan ${m.index + 1}`}
                         </span>
                       </div>
 
@@ -1180,7 +1352,7 @@ export const WildlifeStrikePopulationDashboard: React.FC<WildlifeStrikePopulatio
                 <div className="flex items-center gap-2 text-xs text-slate-500">
                   <Info className="w-4 h-4 text-slate-400 shrink-0" />
                   <span>Semua angka input manual disimpan per tahun ke Firestore.</span>
-                  {hasSavedCloudData && !confirmDelete && (
+                  {isAdmin && hasSavedCloudData && !confirmDelete && (
                     <button
                       type="button"
                       onClick={() => setConfirmDelete(true)}
@@ -1190,7 +1362,7 @@ export const WildlifeStrikePopulationDashboard: React.FC<WildlifeStrikePopulatio
                       <span>Hapus Data Cloud</span>
                     </button>
                   )}
-                  {confirmDelete && (
+                  {isAdmin && confirmDelete && (
                     <span className="inline-flex items-center gap-1.5 ml-2 bg-rose-50 px-2.5 py-1 rounded-lg border border-rose-200">
                       <span className="text-rose-800 font-semibold">Konfirmasi hapus?</span>
                       <button
@@ -1211,15 +1383,17 @@ export const WildlifeStrikePopulationDashboard: React.FC<WildlifeStrikePopulatio
                   )}
                 </div>
 
-                <button
-                  type="button"
-                  onClick={handleSave}
-                  disabled={isSaving}
-                  className="w-full sm:w-auto px-5 py-2.5 bg-gradient-to-r from-amber-600 to-amber-700 hover:from-amber-700 hover:to-amber-800 text-white rounded-xl text-xs font-bold shadow-md transition cursor-pointer flex items-center justify-center gap-2 disabled:opacity-60"
-                >
-                  <Save className="w-4 h-4" />
-                  <span>{isSaving ? 'Menyimpan...' : `Simpan Input Manual Tahun ${selectedYear}`}</span>
-                </button>
+                {canModifyManualCloud && (
+                  <button
+                    type="button"
+                    onClick={handleSave}
+                    disabled={isSaving}
+                    className="w-full sm:w-auto px-5 py-2.5 bg-gradient-to-r from-amber-600 to-amber-700 hover:from-amber-700 hover:to-amber-800 text-white rounded-xl text-xs font-bold shadow-md transition cursor-pointer flex items-center justify-center gap-2 disabled:opacity-60"
+                  >
+                    <Save className="w-4 h-4" />
+                    <span>{isSaving ? 'Menyimpan...' : `Simpan Input Manual Tahun ${selectedYear}`}</span>
+                  </button>
+                )}
               </div>
             </div>
           )}
@@ -1234,7 +1408,7 @@ export const WildlifeStrikePopulationDashboard: React.FC<WildlifeStrikePopulatio
                     <span>Rekapitulasi &amp; Grafik Batang Tahunan: 2025 vs 2026 vs 2027</span>
                   </h3>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    Perbandingan data historis, sistem aktif, target SPI 2027, dan data input manual ({selectedYear}).
+                    Perbandingan baseline historis 2025 (mulai Juli 2025), sistem aktif 2026, target SPI 2027, dan data input manual ({selectedYear}).
                   </p>
                 </div>
 
@@ -1262,10 +1436,10 @@ export const WildlifeStrikePopulationDashboard: React.FC<WildlifeStrikePopulatio
                 </div>
               </div>
 
-              <div className="print-avoid-break rounded-2xl border border-slate-200 print:border-slate-300 bg-white p-4 shadow-2xs print:shadow-none">
-                <div className="h-72 w-full print-chart-box">
+              <div className="print-avoid-break rounded-2xl border border-slate-200 print:border-0 bg-white p-4 print:p-0 shadow-2xs print:shadow-none">
+                <div className="h-80 w-full pb-2 print-chart-screen-only">
                   <ResponsiveContainer width="100%" height="100%" minWidth={300}>
-                    <BarChart data={comparisonChartData} margin={{ top: 20, right: 14, left: -10, bottom: 4 }}>
+                    <BarChart data={comparisonChartData} margin={{ top: 20, right: 14, left: -10, bottom: 16 }}>
                       <CartesianGrid strokeDasharray="3 3" stroke="#cbd5e1" vertical={false} />
                       <XAxis
                         dataKey="monthShort"
@@ -1280,11 +1454,11 @@ export const WildlifeStrikePopulationDashboard: React.FC<WildlifeStrikePopulatio
                         tickLine={false}
                       />
                       <Tooltip cursor={{ fill: '#f1f5f9' }} />
-                      <Legend wrapperStyle={{ fontSize: '11px', paddingTop: '6px', fontWeight: 600 }} />
+                      <Legend wrapperStyle={{ fontSize: '11px', paddingTop: '10px', bottom: 0, fontWeight: 600 }} />
 
                       {summaryBarMetric === 'strikes' && (
                         <>
-                          <Bar dataKey="strikes2025" name="Strike 2025 (Historis)" fill="#94a3b8" radius={[4, 4, 0, 0]} maxBarSize={18} isAnimationActive={false}>
+                          <Bar dataKey="strikes2025" name="Strike 2025 (Jul–Des)" fill="#94a3b8" radius={[4, 4, 0, 0]} maxBarSize={18} isAnimationActive={false}>
                             <LabelList dataKey="strikes2025" position="top" fill="#475569" fontSize={8} fontWeight={700} formatter={(v: unknown) => (Number(v) > 0 ? String(v) : '')} />
                           </Bar>
                           <Bar dataKey="strikes2026" name="Strike 2026 (Sistem)" fill="#0284c7" radius={[4, 4, 0, 0]} maxBarSize={18} isAnimationActive={false}>
@@ -1301,7 +1475,7 @@ export const WildlifeStrikePopulationDashboard: React.FC<WildlifeStrikePopulatio
 
                       {summaryBarMetric === 'occurrences' && (
                         <>
-                          <Bar dataKey="occurrences2025" name="WHR 2025" fill="#94a3b8" radius={[4, 4, 0, 0]} maxBarSize={18} isAnimationActive={false}>
+                          <Bar dataKey="occurrences2025" name="WHR 2025 (Jul–Des)" fill="#94a3b8" radius={[4, 4, 0, 0]} maxBarSize={18} isAnimationActive={false}>
                             <LabelList dataKey="occurrences2025" position="top" fill="#475569" fontSize={8} fontWeight={700} formatter={(v: unknown) => (Number(v) > 0 ? String(v) : '')} />
                           </Bar>
                           <Bar dataKey="occurrences2026" name="WHR 2026 (Sistem)" fill="#0284c7" radius={[4, 4, 0, 0]} maxBarSize={18} isAnimationActive={false}>
@@ -1318,7 +1492,7 @@ export const WildlifeStrikePopulationDashboard: React.FC<WildlifeStrikePopulatio
 
                       {summaryBarMetric === 'birds' && (
                         <>
-                          <Bar dataKey="birds2025" name="Populasi 2025" fill="#94a3b8" radius={[4, 4, 0, 0]} maxBarSize={18} isAnimationActive={false} />
+                          <Bar dataKey="birds2025" name="Populasi 2025 (Jul–Des)" fill="#94a3b8" radius={[4, 4, 0, 0]} maxBarSize={18} isAnimationActive={false} />
                           <Bar dataKey="birds2026" name="Populasi 2026 (Sistem)" fill="#059669" radius={[4, 4, 0, 0]} maxBarSize={18} isAnimationActive={false} />
                           <Bar dataKey="manualSatwa" name={`Input Manual (${selectedYear})`} fill="#f59e0b" radius={[4, 4, 0, 0]} maxBarSize={18} isAnimationActive={false} />
                           <Bar dataKey="birds2027" name="Target 2027" fill="#7c3aed" radius={[4, 4, 0, 0]} maxBarSize={18} isAnimationActive={false} />
@@ -1327,15 +1501,26 @@ export const WildlifeStrikePopulationDashboard: React.FC<WildlifeStrikePopulatio
                     </BarChart>
                   </ResponsiveContainer>
                 </div>
+                <div className="print-chart-static-only">
+                  <PrintStaticComparisonChart
+                    title={`Perbandingan Tahunan 2025 vs 2026 vs 2027 (Manual ${selectedYear})`}
+                    selectedYear={selectedYear}
+                    metric={summaryBarMetric}
+                    rows={comparisonChartData}
+                  />
+                </div>
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                 <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/70">
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-bold text-slate-500 uppercase">Tahun 2025 (Historis)</span>
-                    <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-slate-200 text-slate-800">Baseline</span>
+                    <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-slate-200 text-slate-800">Baseline Jul–Des</span>
                   </div>
-                  <div className="mt-3 space-y-2 font-mono text-xs">
+                  <p className="text-[11px] text-slate-500 mt-1">
+                    Pencatatan Populasi, Strike &amp; Occurrence dimulai Juli 2025.
+                  </p>
+                  <div className="mt-2.5 space-y-2 font-mono text-xs">
                     <div className="flex justify-between py-1 border-b border-slate-200">
                       <span className="text-slate-600">Total Strike:</span>
                       <span className="font-bold text-rose-700">{tot25.strikes} Kejadian</span>
@@ -1425,6 +1610,8 @@ export const WildlifeStrikePopulationDashboard: React.FC<WildlifeStrikePopulatio
                     <tr className="bg-slate-100 border-b border-slate-200 text-slate-700 font-semibold">
                       <th className="py-2.5 px-3">Bulan</th>
                       <th className="py-2.5 px-3 text-center">Strike 2025</th>
+                      <th className="py-2.5 px-3 text-center">Occ 2025</th>
+                      <th className="py-2.5 px-3 text-center">Populasi 2025</th>
                       <th className="py-2.5 px-3 text-center">Strike 2026</th>
                       <th className="py-2.5 px-3 text-center">Occurrence 2026</th>
                       <th className="py-2.5 px-3 text-center">Populasi Burung 2026</th>
@@ -1432,20 +1619,39 @@ export const WildlifeStrikePopulationDashboard: React.FC<WildlifeStrikePopulatio
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 text-slate-700">
-                    {analytics.comparisonByMonth.map((m) => (
-                      <tr key={m.monthIndex} className="hover:bg-slate-50/80 transition">
-                        <td className="py-2 px-3 font-semibold text-slate-900">{m.monthName}</td>
-                        <td className="py-2 px-3 text-center font-mono">{m.strikes2025}</td>
-                        <td className="py-2 px-3 text-center font-mono font-bold text-sky-700">{m.strikes2026}</td>
-                        <td className="py-2 px-3 text-center font-mono text-amber-700">{m.occurrences2026}</td>
-                        <td className="py-2 px-3 text-center font-mono text-emerald-700">
-                          {m.birds2026.toLocaleString('id-ID')} ekor
-                        </td>
-                        <td className="py-2 px-3 text-center font-mono font-bold text-slate-900">
-                          {toNumber(formData[m.monthIndex]?.totalStrike)} strike
-                        </td>
-                      </tr>
-                    ))}
+                    {analytics.comparisonByMonth.map((m) => {
+                      const isPreBaseline2025 =
+                        m.monthIndex < BASELINE_2025_START_MONTH_INDEX &&
+                        m.strikes2025 === 0 &&
+                        m.occurrences2025 === 0 &&
+                        m.birds2025 === 0;
+                      return (
+                        <tr key={m.monthIndex} className="hover:bg-slate-50/80 transition">
+                          <td className="py-2 px-3 font-semibold text-slate-900">{m.monthName}</td>
+                          <td className="py-2 px-3 text-center font-mono text-slate-600">
+                            {isPreBaseline2025 ? <span className="text-slate-400">—</span> : m.strikes2025}
+                          </td>
+                          <td className="py-2 px-3 text-center font-mono text-slate-600">
+                            {isPreBaseline2025 ? <span className="text-slate-400">—</span> : m.occurrences2025}
+                          </td>
+                          <td className="py-2 px-3 text-center font-mono text-slate-600">
+                            {isPreBaseline2025 ? (
+                              <span className="text-slate-400">—</span>
+                            ) : (
+                              `${m.birds2025.toLocaleString('id-ID')} ekor`
+                            )}
+                          </td>
+                          <td className="py-2 px-3 text-center font-mono font-bold text-sky-700">{m.strikes2026}</td>
+                          <td className="py-2 px-3 text-center font-mono text-amber-700">{m.occurrences2026}</td>
+                          <td className="py-2 px-3 text-center font-mono text-emerald-700">
+                            {m.birds2026.toLocaleString('id-ID')} ekor
+                          </td>
+                          <td className="py-2 px-3 text-center font-mono font-bold text-slate-900">
+                            {toNumber(formData[m.monthIndex]?.totalStrike)} strike
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -1461,18 +1667,18 @@ export const WildlifeStrikePopulationDashboard: React.FC<WildlifeStrikePopulatio
                   <span>Grafik Batang &amp; Matriks Populasi per Spesies Burung Tahun 2026</span>
                 </h3>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Perbandingan populasi per spesies burung (2025, 2026, dan target 2027) beserta rincian bobot dan tindakan mitigasi.
+                  Perbandingan populasi per spesies burung (Baseline 2025 mulai Juli 2025, 2026, dan target 2027) beserta rincian bobot dan tindakan mitigasi.
                 </p>
               </div>
 
               {topSpeciesChartData.length > 0 && (
-                <div className="print-avoid-break rounded-2xl border border-slate-200 print:border-slate-300 bg-white p-4 shadow-2xs print:shadow-none">
-                  <div className="h-80 w-full print-chart-box-tall">
+                <div className="print-avoid-break rounded-2xl border border-slate-200 print:border-0 bg-white p-4 print:p-0 shadow-2xs print:shadow-none">
+                  <div className="h-80 w-full pb-2 print-chart-screen-only">
                     <ResponsiveContainer width="100%" height="100%" minWidth={300}>
                       <BarChart
                         data={topSpeciesChartData}
                         layout="vertical"
-                        margin={{ top: 6, right: 38, left: 24, bottom: 6 }}
+                        margin={{ top: 6, right: 38, left: 24, bottom: 16 }}
                       >
                         <CartesianGrid strokeDasharray="3 3" stroke="#cbd5e1" horizontal={false} />
                         <XAxis type="number" tick={{ fill: '#334155', fontSize: 11, fontWeight: 600 }} />
@@ -1483,7 +1689,7 @@ export const WildlifeStrikePopulationDashboard: React.FC<WildlifeStrikePopulatio
                           tick={{ fill: '#0f172a', fontSize: 11, fontWeight: 700 }}
                         />
                         <Tooltip cursor={{ fill: '#f1f5f9' }} />
-                        <Legend wrapperStyle={{ fontSize: '11px', paddingTop: '6px', fontWeight: 600 }} />
+                        <Legend wrapperStyle={{ fontSize: '11px', paddingTop: '8px', bottom: 0, fontWeight: 600 }} />
                         <Bar dataKey="populasi2025" name="Populasi 2025" fill="#94a3b8" radius={[0, 4, 4, 0]} maxBarSize={12} isAnimationActive={false} />
                         <Bar dataKey="populasi2026" name="Populasi 2026" fill="#059669" radius={[0, 4, 4, 0]} maxBarSize={12} isAnimationActive={false}>
                           <LabelList dataKey="populasi2026" position="right" fill="#065f46" fontSize={9} fontWeight={700} formatter={(v: unknown) => (Number(v) > 0 ? Number(v).toLocaleString('id-ID') : '')} />
@@ -1492,16 +1698,22 @@ export const WildlifeStrikePopulationDashboard: React.FC<WildlifeStrikePopulatio
                       </BarChart>
                     </ResponsiveContainer>
                   </div>
+                  <div className="print-chart-static-only">
+                    <PrintStaticSpeciesChart
+                      title="Populasi Top 10 Spesies Burung Airside (2025 Baseline vs 2026 Sistem)"
+                      species={topSpeciesChartData}
+                    />
+                  </div>
                 </div>
               )}
 
-              <div className="overflow-x-auto rounded-xl border border-slate-200 print:border-slate-400">
+              <div className="overflow-x-auto print:overflow-visible rounded-xl border border-slate-200 print:border-slate-400">
                 <table className="w-full text-left text-xs border-collapse">
                   <thead>
                     <tr className="bg-slate-100 border-b border-slate-200 text-slate-700 font-semibold">
                       <th className="py-2.5 px-3">Nama Spesies</th>
                       <th className="py-2.5 px-3 text-center">Risiko</th>
-                      <th className="py-2.5 px-3 text-center">Populasi 2025</th>
+                      <th className="py-2.5 px-3 text-center">Populasi 2025 (Jul–Des)</th>
                       <th className="py-2.5 px-3 text-center">Populasi 2026</th>
                       <th className="py-2.5 px-3 text-center">Riwayat Strike</th>
                       <th className="py-2.5 px-3">Tindakan Mitigasi</th>

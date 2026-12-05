@@ -7,6 +7,8 @@ import {
   requirePermission,
   requireAirportScope,
   rateLimit,
+  invalidateAllowlistCache,
+  getAiQuotaStatus,
   AuthenticatedRequest
 } from './authMiddleware';
 import {
@@ -22,6 +24,7 @@ import {
 } from './cryptoUtils';
 import { getPermissionsForRole, MANDATORY_MFA_ROLES } from './permissionMap';
 import { securityDb } from './securityDb';
+import { loginAliasStore } from './loginAliasStore';
 import { UserRole } from '../../src/types/security';
 
 export const authRouter = Router();
@@ -40,10 +43,93 @@ const GENERIC_AUTH_ERROR = 'Username, NIK, Email, atau kata sandi tidak valid. A
 // ==========================================
 
 /**
+ * POST /api/auth/resolve-identifier
+ * Maps NIK / Username / Full Name -> registered email for Firebase Email/Password sign-in.
+ * Strictly rate-limited and never returns user roles or lists.
+ */
+authRouter.post('/resolve-identifier', rateLimit(25, 60 * 1000), (req, res: Response) => {
+  const rawIdentifier = String(req.body?.identifier || '').trim();
+  if (!rawIdentifier || rawIdentifier.length > 160) {
+    return res.status(400).json({
+      error: 'Masukkan NIK, username, atau email yang valid.'
+    });
+  }
+
+  const resolved = loginAliasStore.resolveIdentifier(rawIdentifier);
+  if (!resolved) {
+    return res.status(404).json({
+      error:
+        'NIK atau username belum tersinkron atau belum terdaftar di allowlist. Silakan masuk menggunakan email terdaftar Anda atau hubungi Administrator WHU.'
+    });
+  }
+
+  return res.json({
+    email: resolved.email,
+    matchedBy: resolved.matchedBy
+  });
+});
+
+/**
+ * POST /api/auth/sync-login-aliases
+ * Authenticated endpoint allowing active users to register their own NIK/username alias,
+ * or SuperAdmin/AirportAdmin to sync the allowlist alias lookup table.
+ */
+authRouter.post('/sync-login-aliases', requireAuth, rateLimit(30, 60 * 1000), (req: AuthenticatedRequest, res: Response) => {
+  const actor = req.user!;
+  const entries = req.body?.entries;
+
+  if (Array.isArray(entries) && (actor.role === 'SuperAdmin' || actor.role === 'AirportAdmin')) {
+    const cleaned = entries
+      .filter((item: any) => item && typeof item.email === 'string' && item.email.includes('@'))
+      .slice(0, 500)
+      .map((item: any) => ({
+        email: String(item.email).trim().toLowerCase(),
+        fullName: String(item.fullName || item.email).trim(),
+        nip: item.nip ? String(item.nip).trim() : undefined,
+        username: item.username ? String(item.username).trim().toLowerCase() : undefined,
+        isActive: item.isActive !== false,
+        updatedAt: new Date().toISOString()
+      }));
+
+    loginAliasStore.replaceAllFromAllowlist(cleaned);
+    return res.json({ success: true, syncedCount: cleaned.length });
+  }
+
+  // Self-alias registration for any active allowlisted officer
+  loginAliasStore.upsertEntry({
+    email: actor.email,
+    fullName: actor.fullName,
+    nip: actor.nip,
+    username: actor.username,
+    isActive: true,
+    updatedAt: new Date().toISOString()
+  });
+
+  return res.json({ success: true, syncedCount: 1 });
+});
+
+/**
  * POST /api/auth/login
  * Rate limited to 5 attempts per minute per IP
  */
 authRouter.post('/login', rateLimit(15, 60 * 1000), async (req, res: Response) => {
+  if (process.env.ALLOW_LEGACY_SESSION_AUTH !== 'true') {
+    securityDb.appendAuditLog({
+      actorUserId: 'LEGACY_AUTH_DISABLED',
+      actorEmail: String(req.body?.email || req.body?.identifier || 'unknown'),
+      actorIp: req.ip || 'unknown',
+      userAgent: req.headers['user-agent'] || 'unknown',
+      action: 'LEGACY_LOGIN_BLOCKED',
+      entityType: 'Auth',
+      entityId: '/api/auth/login',
+      result: 'DENIED'
+    });
+    return res.status(403).json({
+      error: 'Login Legacy Dinonaktifkan',
+      message: 'Silakan masuk menggunakan akun resmi Anda (Email/Kata Sandi atau Google) melalui portal login WHU.'
+    });
+  }
+
   const { email, username, identifier, password } = req.body || {};
   const loginIdentifier = (identifier || username || email || '').toString().trim();
   const ip = req.ip || req.socket.remoteAddress || '127.0.0.1';
@@ -217,6 +303,13 @@ authRouter.post('/login', rateLimit(15, 60 * 1000), async (req, res: Response) =
  * Rate limited to 10 attempts per minute per IP
  */
 authRouter.post('/verify-mfa', rateLimit(10, 60 * 1000), async (req, res: Response) => {
+  if (process.env.ALLOW_LEGACY_SESSION_AUTH !== 'true') {
+    return res.status(403).json({
+      error: 'Autentikasi Legacy Dinonaktifkan',
+      message: 'Gunakan autentikasi resmi melalui portal login WHU.'
+    });
+  }
+
   const { mfaToken, totpCode, recoveryCode } = req.body || {};
   const ip = req.ip || req.socket.remoteAddress || '127.0.0.1';
   const userAgent = req.headers['user-agent'] || 'unknown';
@@ -467,8 +560,11 @@ authRouter.get('/me', requireAuth, (req: AuthenticatedRequest, res: Response) =>
       permissions: getPermissionsForRole(user.role),
       mustChangePassword: user.mustChangePassword,
       mfaEnrolled: user.mfaEnrolled,
-      isMfaMandatory: MANDATORY_MFA_ROLES.includes(user.role)
+      isMfaMandatory: MANDATORY_MFA_ROLES.includes(user.role),
+      isTestAccount: !!req.isTestAccount,
+      authMethod: req.authMethod || 'firebase'
     },
+    aiQuota: getAiQuotaStatus(user.id),
     systemSecurity: {
       activeSuperAdmins,
       superAdminWarning: activeSuperAdmins < 2 ? 'Peringatan Keamanan: Direkomendasikan memiliki minimal 2 SuperAdmin aktif untuk mencegah lockout.' : null
@@ -481,10 +577,11 @@ authRouter.get('/me', requireAuth, (req: AuthenticatedRequest, res: Response) =>
  */
 authRouter.post('/logout', requireAuth, (req: AuthenticatedRequest, res: Response) => {
   const actor = req.user;
-  if (req.sessionToken) {
+  if (req.sessionToken && req.authMethod === 'legacy') {
     securityDb.deleteSession(req.sessionToken);
   }
   if (actor) {
+    invalidateAllowlistCache(actor.email);
     securityDb.appendAuditLog({
       actorUserId: actor.id,
       actorEmail: actor.email,
@@ -492,11 +589,58 @@ authRouter.post('/logout', requireAuth, (req: AuthenticatedRequest, res: Respons
       userAgent: req.headers['user-agent'] || 'unknown',
       action: 'AUTH_LOGOUT_SUCCESS',
       entityType: 'Session',
-      entityId: req.sessionToken || 'session',
+      entityId: actor.id,
       result: 'SUCCESS'
     });
   }
   return res.json({ success: true, message: 'Berhasil logout.' });
+});
+
+/**
+ * POST /api/audit/event
+ * Records authenticated client operational & security audit events into tamper-evident hash chain
+ */
+authRouter.post('/audit/event', requireAuth, rateLimit(60, 60 * 1000), (req: AuthenticatedRequest, res: Response) => {
+  const actor = req.user!;
+  const { action, entityType, entityId, result, metadata } = req.body || {};
+
+  const safeAction = String(action || '').trim().toUpperCase().replace(/[^A-Z0-9_]/g, '').slice(0, 64);
+  if (!safeAction) {
+    return res.status(400).json({ error: 'Nama tindakan audit (action) wajib diisi.' });
+  }
+
+  const safeEntityType = String(entityType || 'OperationalAction').trim().slice(0, 48);
+  const safeEntityId = String(entityId || actor.id).trim().slice(0, 128);
+  const safeResult: 'SUCCESS' | 'DENIED' | 'FAILED' =
+    result === 'DENIED' || result === 'FAILED' ? result : 'SUCCESS';
+
+  const safeMetadata =
+    metadata && typeof metadata === 'object' && !Array.isArray(metadata)
+      ? Object.fromEntries(
+          Object.entries(metadata)
+            .slice(0, 15)
+            .map(([k, v]) => [String(k).slice(0, 40), typeof v === 'string' ? v.slice(0, 200) : v])
+        )
+      : null;
+
+  const entry = securityDb.appendAuditLog({
+    actorUserId: actor.id,
+    actorEmail: actor.email,
+    actorIp: req.ip || 'unknown',
+    userAgent: req.headers['user-agent'] || 'unknown',
+    action: safeAction,
+    entityType: safeEntityType,
+    entityId: safeEntityId,
+    airportId: actor.assignedAirports.includes('*') ? 'WIII' : actor.assignedAirports[0] || 'WIII',
+    afterValues: {
+      ...(safeMetadata || {}),
+      actorRole: actor.role,
+      isTestAccount: !!req.isTestAccount
+    },
+    result: safeResult
+  });
+
+  return res.status(201).json({ success: true, auditId: entry.id, rowHash: entry.rowHash });
 });
 
 // ==========================================

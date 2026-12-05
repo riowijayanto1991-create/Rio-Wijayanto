@@ -1,4 +1,10 @@
 @import "tailwindcss";
+@source not "../data";
+@source not "../docs";
+@source not "../tests";
+@source not "../scripts";
+@source not "../server";
+@source not "../dist";
 
 @custom-variant dark (&:where(.dark, .dark *));
 
@@ -20,6 +26,7 @@ html {
   color-scheme: light;
   background-color: var(--bg-page);
   color: var(--text-primary);
+  overflow-x: clip;
 }
 
 body {
@@ -28,7 +35,26 @@ body {
   font-family: inherit;
   margin: 0;
   padding: 0;
+  overflow-x: clip;
   -webkit-font-smoothing: antialiased;
+}
+
+@media screen and (max-width: 640px) {
+  body {
+    font-size: 16px;
+  }
+
+  input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="range"]),
+  select,
+  textarea {
+    font-size: 16px !important;
+    min-height: 44px;
+  }
+
+  button:not([data-compact-btn]),
+  [role="button"]:not([data-compact-btn]) {
+    min-height: 44px;
+  }
 }
 
 /* Dark mode design tokens when .dark is active */
@@ -185,14 +211,15 @@ html.dark body {
 /* ============================================================================
    PRINT STYLESHEET — EXECUTIVE AVIATION REPORT (A4 LANDSCAPE)
    ============================================================================ */
-.print-only {
+.print-only,
+.print-chart-static-only {
   display: none !important;
 }
 
 @media print {
   @page {
     size: A4 landscape;
-    margin: 10mm 12mm;
+    margin: 9mm 11mm;
   }
 
   html,
@@ -200,38 +227,47 @@ html.dark body {
     background: #ffffff !important;
     background-color: #ffffff !important;
     color: #0f172a !important;
-    font-size: 11px !important;
-    line-height: 1.4 !important;
+    font-size: 10.5px !important;
+    line-height: 1.35 !important;
     margin: 0 !important;
     padding: 0 !important;
     -webkit-print-color-adjust: exact !important;
     print-color-adjust: exact !important;
   }
 
-  * {
+  *,
+  *::before,
+  *::after {
     -webkit-print-color-adjust: exact !important;
     print-color-adjust: exact !important;
+    animation: none !important;
+    animation-duration: 0s !important;
+    transition: none !important;
+    transition-duration: 0s !important;
   }
 
-  /* Show print-only kop surat & executive print summaries */
-  .print-only {
+  /* Show print-only kop surat, executive print summaries, and static inline SVG charts */
+  .print-only,
+  .print-chart-static-only {
     display: block !important;
   }
 
-  /* Hide app chrome, navigation, action buttons, and screen-only inputs */
+  /* Hide interactive screen charts (ResponsiveContainer/ResizeObserver), app chrome, and buttons */
   aside,
   header,
   footer,
-  .no-print {
+  .no-print,
+  .print-chart-screen-only {
     display: none !important;
   }
 
-  /* Expand main container to full printable width */
+  /* Expand main container to full printable width without clipping */
   main {
     max-width: 100% !important;
     width: 100% !important;
     margin: 0 !important;
     padding: 0 !important;
+    overflow: visible !important;
   }
 
   /* Prevent charts, KPI cards, and table rows from splitting across page breaks */
@@ -240,19 +276,34 @@ html.dark body {
     page-break-inside: avoid !important;
   }
 
-  /* Clean chart SVG container dimensions during print */
-  .print-chart-box {
+  /* Fixed dimensions & overflow protection for static print chart containers */
+  .print-chart-box,
+  .print-static-chart-wrapper {
     width: 100% !important;
-    height: 270px !important;
+    height: auto !important;
+    min-height: 245px !important;
+    overflow: visible !important;
     break-inside: avoid !important;
     page-break-inside: avoid !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
   }
 
   .print-chart-box-tall {
     width: 100% !important;
-    height: 330px !important;
+    height: auto !important;
+    min-height: 290px !important;
+    overflow: visible !important;
     break-inside: avoid !important;
     page-break-inside: avoid !important;
+  }
+
+  .print-static-chart-svg {
+    display: block !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    height: auto !important;
+    overflow: visible !important;
   }
 
   .recharts-wrapper,
@@ -260,18 +311,35 @@ html.dark body {
     max-width: 100% !important;
   }
 
-  /* Clean table styling on print */
-  table {
-    border-collapse: collapse !important;
-    width: 100% !important;
-  }
-
-  tr {
+  /* Clean table styling on print: repeat headers, keep rows intact, avoid awkward single-row overflow */
+  .print-table-wrapper {
+    overflow: visible !important;
     break-inside: avoid !important;
     page-break-inside: avoid !important;
   }
 
-  /* Isolate target chart card when printing via "Cetak Grafik" */
+  table {
+    border-collapse: collapse !important;
+    width: 100% !important;
+    break-inside: auto !important;
+  }
+
+  thead {
+    display: table-header-group !important;
+  }
+
+  tfoot {
+    display: table-footer-group !important;
+  }
+
+  tr,
+  td,
+  th {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+
+  /* Isolate target chart card when printing via "Cetak" */
   body.has-print-target * {
     visibility: hidden !important;
   }
@@ -291,12 +359,15 @@ html.dark body {
     background: #ffffff !important;
     border: none !important;
     box-shadow: none !important;
+    overflow: visible !important;
   }
 
-  body.has-print-target [data-print-target="true"] .no-print {
+  body.has-print-target [data-print-target="true"] .no-print,
+  body.has-print-target [data-print-target="true"] .print-chart-screen-only {
     display: none !important;
   }
 }
+
 
 
 

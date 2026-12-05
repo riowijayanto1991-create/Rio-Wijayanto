@@ -16,7 +16,6 @@ import {
   formatAirportTime,
   interpretWmoCode
 } from '../../src/utils/weatherCalculations';
-import { evaluateBirdActivityRisk } from '../../src/utils/birdActivityEvaluator';
 import { wbwhiWeatherStore } from './wbwhi/weatherStore';
 
 // In-memory cache, in-flight request deduplication, and upstream 429 cooldown
@@ -102,20 +101,6 @@ function withRefreshedStaleness(
       disclaimer
     }
   };
-}
-
-function getWibDecimalHour(dateInput: Date | string, timeZone: string): number {
-  const d = typeof dateInput === 'string' ? new Date(dateInput) : dateInput;
-  const wibTimeFormatter = new Intl.DateTimeFormat('en-US', {
-    timeZone,
-    hour: 'numeric',
-    minute: 'numeric',
-    hour12: false
-  });
-  const parts = wibTimeFormatter.formatToParts(d);
-  const hourPart = parseInt(parts.find(p => p.type === 'hour')?.value || '12', 10);
-  const minutePart = parseInt(parts.find(p => p.type === 'minute')?.value || '0', 10);
-  return hourPart + minutePart / 60;
 }
 
 /**
@@ -212,15 +197,6 @@ function buildFromPersistedWbwhiStore(
   if (!primaryObs) {
     const nowDate = new Date();
     const nowUtc = nowDate.toISOString();
-    const birdRisk = evaluateBirdActivityRisk({
-      thermalHeightM: null,
-      windSpeedKt: null,
-      visibilityKm: null,
-      isThunderstorm: false,
-      rainfallMm: 0,
-      humidityPct: null,
-      hourWib: getWibDecimalHour(nowDate, config.timezone)
-    });
 
     return {
       airport: config,
@@ -250,7 +226,6 @@ function buildFromPersistedWbwhiStore(
         thermalHeightFormulaNote: 'Menunggu sinkronisasi sumber meteorologi resmi.'
       },
       metar: null,
-      birdActivityRisk: birdRisk,
       forecast12h: [],
       meta: {
         fetchedAtUtc: nowUtc,
@@ -288,15 +263,6 @@ function buildFromPersistedWbwhiStore(
     const hWmoMatch = h.weatherPhenomena?.match(/^WMO-(\d+)$/);
     const hCode = hWmoMatch ? parseInt(hWmoMatch[1], 10) : h.thunderstorm ? 95 : 2;
     const hourStr = formatAirportTime(h.validFromUtc, config.timezone);
-    const hRisk = evaluateBirdActivityRisk({
-      thermalHeightM: Math.round(125 * (hTemp - (dewC ?? hTemp - 4))),
-      windSpeedKt: hWindKt,
-      visibilityKm: h.visibilityM !== null ? h.visibilityM / 1000 : 8,
-      isThunderstorm: h.thunderstorm,
-      rainfallMm: h.rainfallMm ?? (hProb > 60 ? 3 : 0),
-      humidityPct: h.relativeHumidityPct ?? 75,
-      hourWib: getWibDecimalHour(h.validFromUtc, config.timezone)
-    });
 
     return {
       timeWib: hourStr,
@@ -306,19 +272,8 @@ function buildFromPersistedWbwhiStore(
       weatherCode: hCode,
       conditionText: h.weatherDescription,
       windSpeed_kt: hWindKt,
-      windDirection_compass: h.windDirectionCardinal || degreesToCompass(h.windDirectionDeg),
-      estimatedBirdRisk: hRisk.level
+      windDirection_compass: h.windDirectionCardinal || degreesToCompass(h.windDirectionDeg)
     };
-  });
-
-  const birdRisk = evaluateBirdActivityRisk({
-    thermalHeightM: thermalInfo.height_m,
-    windSpeedKt: windKt,
-    visibilityKm: visKm,
-    isThunderstorm: primaryObs.thunderstorm,
-    rainfallMm: primaryObs.rainfallMm ?? 0,
-    humidityPct: rhPct,
-    hourWib: getWibDecimalHour(obsDate, config.timezone)
   });
 
   return {
@@ -349,7 +304,6 @@ function buildFromPersistedWbwhiStore(
       thermalHeightFormulaNote: thermalInfo.note
     },
     metar,
-    birdActivityRisk: birdRisk,
     forecast12h,
     meta: {
       fetchedAtUtc: primaryObs.observationTimestampUtc,
@@ -471,18 +425,6 @@ export async function getAirportWeather(
     const fetchedAtUtc = fetchedAtDate.toISOString();
     const fetchedAtWib = formatAirportTime(fetchedAtDate, config.timezone, { showDate: true, showSeconds: true });
     const lastUpdatedFormattedWib = formatAirportTime(fetchedAtDate, config.timezone);
-    const hourWibDecimal = getWibDecimalHour(fetchedAtDate, config.timezone);
-
-    // Evaluate Bird Activity Risk using the rule table
-    const birdRisk = evaluateBirdActivityRisk({
-      thermalHeightM: thermalInfo.height_m,
-      windSpeedKt: windSpeedKt,
-      visibilityKm: visKm,
-      isThunderstorm: wmo.isThunderstorm,
-      rainfallMm: precipMm,
-      humidityPct: rhPct,
-      hourWib: hourWibDecimal
-    });
 
     // Construct Next 12 Hours Forecast
     const hourly = openMeteoData.hourly || {};
@@ -503,16 +445,6 @@ export async function getAirportWeather(
         const d = new Date(timeIso);
         const hourStr = formatAirportTime(d, config.timezone);
 
-        const hRisk = evaluateBirdActivityRisk({
-          thermalHeightM: Math.round(125 * (hTemp - (dewC ?? (hTemp - 4)))),
-          windSpeedKt: hWindKt,
-          visibilityKm: 8,
-          isThunderstorm: hWmo.isThunderstorm,
-          rainfallMm: hPrecipProb > 60 ? 3 : 0,
-          humidityPct: 75,
-          hourWib: getWibDecimalHour(d, config.timezone)
-        });
-
         forecast12h.push({
           timeWib: hourStr,
           hourLabel: hourStr.replace(' WIB', ''),
@@ -521,8 +453,7 @@ export async function getAirportWeather(
           weatherCode: hCode,
           conditionText: hWmo.label,
           windSpeed_kt: hWindKt,
-          windDirection_compass: degreesToCompass(hWindDeg),
-          estimatedBirdRisk: hRisk.level
+          windDirection_compass: degreesToCompass(hWindDeg)
         });
       }
     }
@@ -570,7 +501,6 @@ export async function getAirportWeather(
       airport: config,
       current,
       metar,
-      birdActivityRisk: birdRisk,
       forecast12h,
       meta
     };

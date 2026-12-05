@@ -1,11 +1,10 @@
 /**
- * Unit tests for Weather & Bird Activity Conditions calculations
+ * Unit tests for Weather Calculations (WIII / CGK)
  * Covers:
  * 1. Unit conversion (temp, wind, visibility, pressure, height)
  * 2. Timezone formatting (WIB, Asia/Jakarta, UTC+7, no DST)
  * 3. Thermal height calculation including edge cases where T - Td is near 0 or negative
  * 4. Stale-data logic (> 30 min triggers warning)
- * 5. Bird Activity Risk rule evaluation
  */
 
 import {
@@ -13,14 +12,12 @@ import {
   formatAirportTime,
   calculateThermalHeight,
   checkWeatherStaleness,
-  calculateHeatIndex,
   formatTemperature,
   formatWindSpeed,
   formatVisibility,
   formatPressure,
   formatHeight
 } from '../src/utils/weatherCalculations';
-import { evaluateBirdActivityRisk, getTimeOfDayCategory, RuleDefinition } from '../src/utils/birdActivityEvaluator';
 
 function assert(condition: boolean, message: string) {
   if (!condition) {
@@ -116,59 +113,6 @@ assert(formatPressure(1013, 'imperial').unit === 'inHg', 'Imperial pressure is i
 assert(formatHeight(1000, 'aviation').unit === 'ft', 'Aviation height is in ft');
 assert(formatHeight(1000, 'metric').unit === 'm', 'Metric height is in m');
 
-console.log('\n--- 6. Testing Bird Activity Risk Evaluation Rules ---');
-// Test Rule: Thunderstorm -> HIGH
-const riskTS = evaluateBirdActivityRisk({
-  thermalHeightM: 500,
-  windSpeedKt: 10,
-  visibilityKm: 5,
-  isThunderstorm: true,
-  rainfallMm: 5,
-  humidityPct: 90,
-  hourWib: 14.0
-});
-assert(riskTS.level === 'HIGH', `Thunderstorm evaluates to HIGH risk (got ${riskTS.level})`);
-assert(riskTS.ruleId === 'RULE_THUNDERSTORM_CONVECTIVE_DISPLACEMENT', `Triggered rule ${riskTS.ruleId}`);
-
-// Test Rule: Crepuscular Dawn (06:00 WIB) with Low Vis (< 4km) -> HIGH
-const riskCrepuscularLowVis = evaluateBirdActivityRisk({
-  thermalHeightM: 100,
-  windSpeedKt: 4,
-  visibilityKm: 3.0,
-  isThunderstorm: false,
-  rainfallMm: 0,
-  humidityPct: 95,
-  hourWib: 6.25 // 06:15 WIB
-});
-assert(riskCrepuscularLowVis.level === 'HIGH', `Dawn with low visibility evaluates to HIGH risk (got ${riskCrepuscularLowVis.level})`);
-assert(riskCrepuscularLowVis.ruleId === 'RULE_CREPUSCULAR_PEAK_LOW_VISIBILITY', `Triggered rule ${riskCrepuscularLowVis.ruleId}`);
-
-// Test Rule: High Thermal (> 750m) & Low Wind (< 9kt) in afternoon -> MODERATE
-const riskThermalSoaring = evaluateBirdActivityRisk({
-  thermalHeightM: 1100,
-  windSpeedKt: 5,
-  visibilityKm: 9.0,
-  isThunderstorm: false,
-  rainfallMm: 0,
-  humidityPct: 55,
-  hourWib: 13.5 // 13:30 WIB
-});
-assert(riskThermalSoaring.level === 'MODERATE', `High thermal and low wind evaluates to MODERATE (got ${riskThermalSoaring.level})`);
-assert(riskThermalSoaring.ruleId === 'RULE_THERMAL_SOARING_CONDITIONS', `Triggered rule ${riskThermalSoaring.ruleId}`);
-
-// Test Rule: Default Calm midday -> LOW
-const riskDefault = evaluateBirdActivityRisk({
-  thermalHeightM: 400,
-  windSpeedKt: 12,
-  visibilityKm: 10.0,
-  isThunderstorm: false,
-  rainfallMm: 0,
-  humidityPct: 60,
-  hourWib: 11.0 // 11:00 WIB
-});
-assert(riskDefault.level === 'LOW', `Standard conditions evaluate to LOW (got ${riskDefault.level})`);
-assert(riskDefault.ruleId === 'RULE_DEFAULT_BASELINE', `Triggered rule ${riskDefault.ruleId}`);
-
-console.log('\n===========================================');
-console.log(' ALL WEATHER & BIRD ACTIVITY TESTS PASSED! ');
-console.log('===========================================\n');
+console.log('\n====================================');
+console.log(' ALL WEATHER CALCULATION TESTS PASS ');
+console.log('====================================\n');

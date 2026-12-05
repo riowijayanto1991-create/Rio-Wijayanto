@@ -5,7 +5,15 @@ import { createServer as createViteServer } from "vite";
 import { analyzeHistoricalTrends, parseMonthlyPdfWithGemini, parseDutyRosterWithGemini } from "./server/geminiService";
 import { getAirportWeather } from "./server/services/weatherService";
 import { authRouter } from "./server/security/authRoutes";
-import { authenticate } from "./server/security/authMiddleware";
+import {
+  authenticate,
+  requireAuth,
+  requireAirportScope,
+  checkAiQuotaMiddleware,
+  getAiQuotaStatus,
+  AuthenticatedRequest
+} from "./server/security/authMiddleware";
+import { securityDb } from "./server/security/securityDb";
 import { whmpRouter } from "./server/routes/whmpRiskRoutes";
 import { wbwhiRouter } from "./server/routes/wbwhiRoutes";
 import { startWbwhiWeatherScheduler } from "./server/services/wbwhi/weatherIngestionService";
@@ -99,77 +107,153 @@ async function startServer() {
   // WBWHI (Weather-Based Wildlife Hazard Intelligence) API
   app.use("/api/wbwhi", wbwhiRouter);
 
-  // Current Weather & Bird Activity Conditions Endpoint for Airport WHMS
-  app.get(["/api/weather", "/api/weather/:airportId"], async (req, res) => {
-    try {
-      const airportId = req.params.airportId || "WIII";
-      const forceRefresh = req.query.refresh === "true" || req.query.refresh === "1";
-      const weatherData = await getAirportWeather(airportId, forceRefresh);
-      if (forceRefresh || weatherData.meta?.isStale) {
-        res.setHeader("Cache-Control", "no-store");
-      } else {
-        res.setHeader("Cache-Control", "private, max-age=120");
+  // Current Weather & Bird Activity Conditions Endpoint for Airport WHMS (Authenticated)
+  app.get(
+    ["/api/weather", "/api/weather/:airportId"],
+    requireAuth,
+    requireAirportScope(),
+    async (req: AuthenticatedRequest, res) => {
+      try {
+        const airportId = req.params.airportId || "WIII";
+        const forceRefresh = req.query.refresh === "true" || req.query.refresh === "1";
+        const weatherData = await getAirportWeather(airportId, forceRefresh);
+        if (forceRefresh || weatherData.meta?.isStale) {
+          res.setHeader("Cache-Control", "no-store");
+        } else {
+          res.setHeader("Cache-Control", "private, max-age=120");
+        }
+        res.json(weatherData);
+      } catch (error: any) {
+        console.error("Error in /api/weather endpoint:", error);
+        res.status(500).json({
+          error: "Gagal mengambil data cuaca bandara WIII",
+          message: error?.message || "Internal server error"
+        });
       }
-      res.json(weatherData);
-    } catch (error: any) {
-      console.error("Error in /api/weather endpoint:", error);
-      res.status(500).json({
-        error: "Gagal mengambil data cuaca bandara WIII",
-        message: error?.message || "Internal server error"
-      });
     }
+  );
+
+  // Gemini AI Usage Quota Status for Current User
+  app.get("/api/gemini/quota", requireAuth, (req: AuthenticatedRequest, res) => {
+    res.json(getAiQuotaStatus(req.user!.id));
   });
 
-  // Gemini Wildlife Hazard Trend Analysis API
-  app.post("/api/gemini/analyze-trends", async (req, res) => {
-    try {
-      const payload = req.body || {};
-      const result = await analyzeHistoricalTrends(payload);
-      res.json(result);
-    } catch (error: any) {
-      console.error("Error in /api/gemini/analyze-trends:", error);
-      res.status(500).json({
-        error: "Gagal memproses analisis Gemini AI",
-        message: error?.message || "Internal server error"
-      });
-    }
-  });
-
-  // Gemini WHMS Document & PDF Intelligent Parser API
-  app.post("/api/gemini/parse-monthly-pdf", async (req, res) => {
-    try {
-      const { text, filename } = req.body || {};
-      const result = await parseMonthlyPdfWithGemini({ text, filename });
-      if (!result) {
-        return res.status(404).json({ error: "AI parser tidak dapat mengekstrak data dari dokumen ini" });
+  // Gemini Wildlife Hazard Trend Analysis API (Authenticated + Per-User Quota)
+  app.post(
+    "/api/gemini/analyze-trends",
+    requireAuth,
+    requireAirportScope(),
+    checkAiQuotaMiddleware(),
+    async (req: AuthenticatedRequest, res) => {
+      const user = req.user!;
+      try {
+        const payload = req.body || {};
+        const result = await analyzeHistoricalTrends(payload);
+        securityDb.appendAuditLog({
+          actorUserId: user.id,
+          actorEmail: user.email,
+          actorIp: req.ip || "unknown",
+          userAgent: req.headers["user-agent"] || "unknown",
+          action: "GEMINI_ANALYZE_TRENDS",
+          entityType: "GeminiAPI",
+          entityId: result.id || "trend-analysis",
+          airportId: "WIII",
+          afterValues: { modelUsed: result.modelUsed, overallRiskLevel: result.overallRiskLevel },
+          result: "SUCCESS"
+        });
+        res.json(result);
+      } catch (error: any) {
+        console.error("Error in /api/gemini/analyze-trends:", error);
+        securityDb.appendAuditLog({
+          actorUserId: user.id,
+          actorEmail: user.email,
+          actorIp: req.ip || "unknown",
+          userAgent: req.headers["user-agent"] || "unknown",
+          action: "GEMINI_ANALYZE_TRENDS",
+          entityType: "GeminiAPI",
+          entityId: "trend-analysis",
+          airportId: "WIII",
+          result: "FAILED"
+        });
+        res.status(500).json({
+          error: "Gagal memproses analisis Gemini AI",
+          message: error?.message || "Internal server error"
+        });
       }
-      res.json(result);
-    } catch (error: any) {
-      console.error("Error in /api/gemini/parse-monthly-pdf:", error);
-      res.status(500).json({
-        error: "Gagal memproses parsing dokumen AI",
-        message: error?.message || "Internal server error"
-      });
     }
-  });
+  );
 
-  // Gemini WHMS Duty Roster Parser API (Reads Nama, NIK, Pleton)
-  app.post("/api/gemini/parse-duty-roster", async (req, res) => {
-    try {
-      const { text, filename } = req.body || {};
-      const result = await parseDutyRosterWithGemini({ text, filename });
-      if (!result) {
-        return res.status(404).json({ error: "AI parser tidak dapat mengekstrak roster dari dokumen ini" });
+  // Gemini WHMS Document & PDF Intelligent Parser API (Authenticated + Per-User Quota)
+  app.post(
+    "/api/gemini/parse-monthly-pdf",
+    requireAuth,
+    requireAirportScope(),
+    checkAiQuotaMiddleware(),
+    async (req: AuthenticatedRequest, res) => {
+      const user = req.user!;
+      try {
+        const { text, filename } = req.body || {};
+        const result = await parseMonthlyPdfWithGemini({ text, filename });
+        if (!result) {
+          return res.status(404).json({ error: "AI parser tidak dapat mengekstrak data dari dokumen ini" });
+        }
+        securityDb.appendAuditLog({
+          actorUserId: user.id,
+          actorEmail: user.email,
+          actorIp: req.ip || "unknown",
+          userAgent: req.headers["user-agent"] || "unknown",
+          action: "GEMINI_PARSE_MONTHLY_PDF",
+          entityType: "GeminiAPI",
+          entityId: String(filename || "monthly-pdf"),
+          airportId: "WIII",
+          result: "SUCCESS"
+        });
+        res.json(result);
+      } catch (error: any) {
+        console.error("Error in /api/gemini/parse-monthly-pdf:", error);
+        res.status(500).json({
+          error: "Gagal memproses parsing dokumen AI",
+          message: error?.message || "Internal server error"
+        });
       }
-      res.json(result);
-    } catch (error: any) {
-      console.error("Error in /api/gemini/parse-duty-roster:", error);
-      res.status(500).json({
-        error: "Gagal memproses parsing roster AI",
-        message: error?.message || "Internal server error"
-      });
     }
-  });
+  );
+
+  // Gemini WHMS Duty Roster Parser API (Authenticated + Per-User Quota)
+  app.post(
+    "/api/gemini/parse-duty-roster",
+    requireAuth,
+    requireAirportScope(),
+    checkAiQuotaMiddleware(),
+    async (req: AuthenticatedRequest, res) => {
+      const user = req.user!;
+      try {
+        const { text, filename } = req.body || {};
+        const result = await parseDutyRosterWithGemini({ text, filename });
+        if (!result) {
+          return res.status(404).json({ error: "AI parser tidak dapat mengekstrak roster dari dokumen ini" });
+        }
+        securityDb.appendAuditLog({
+          actorUserId: user.id,
+          actorEmail: user.email,
+          actorIp: req.ip || "unknown",
+          userAgent: req.headers["user-agent"] || "unknown",
+          action: "GEMINI_PARSE_DUTY_ROSTER",
+          entityType: "GeminiAPI",
+          entityId: String(filename || "duty-roster"),
+          airportId: "WIII",
+          result: "SUCCESS"
+        });
+        res.json(result);
+      } catch (error: any) {
+        console.error("Error in /api/gemini/parse-duty-roster:", error);
+        res.status(500).json({
+          error: "Gagal memproses parsing roster AI",
+          message: error?.message || "Internal server error"
+        });
+      }
+    }
+  );
 
   // Ensure unmatched /api/* routes always return JSON instead of HTML or empty body
   app.all("/api/*", (req, res) => {

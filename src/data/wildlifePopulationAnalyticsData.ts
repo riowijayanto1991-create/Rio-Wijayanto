@@ -69,14 +69,16 @@ export const MONTH_NAMES_INFO = [
   { short: 'Des', full: 'Desember', season: 'migrasi' as const, seasonLabel: 'Puncak Musim Migrasi & Monsun Hujan Akhir Tahun', weather: 'Curah Hujan Monsun Ekstrem' }
 ];
 
-// Baseline data for 2025 (Full Year: Jan - Des 2025)
+export const BASELINE_2025_START_MONTH_INDEX = 6; // Pencatatan baseline 2025 dimulai bulan Juli 2025 (index 6)
+
+// Baseline data for 2025 (Start Pencatatan: Juli - Desember 2025; Jan - Jun = 0 pra-baseline)
 export const BASELINE_2025_DATA = [
-  { monthIdx: 0, strikes: 6, damage: 1, occurrences: 14, birds: 1850, movements: 28500, dominant: 'Kuntul Kerbau' },
-  { monthIdx: 1, strikes: 7, damage: 1, occurrences: 16, birds: 2100, movements: 27200, dominant: 'Blekok Sawah' },
-  { monthIdx: 2, strikes: 5, damage: 0, occurrences: 11, birds: 1620, movements: 29100, dominant: 'Layang-layang' },
-  { monthIdx: 3, strikes: 4, damage: 0, occurrences: 9,  birds: 1350, movements: 30200, dominant: 'Walet Sapi' },
-  { monthIdx: 4, strikes: 3, damage: 0, occurrences: 8,  birds: 1180, movements: 31000, dominant: 'Pipit Bondol' },
-  { monthIdx: 5, strikes: 2, damage: 0, occurrences: 6,  birds: 950,  movements: 31500, dominant: 'Dara Laut' },
+  { monthIdx: 0, strikes: 0, damage: 0, occurrences: 0,  birds: 0,    movements: 0,     dominant: '-' },
+  { monthIdx: 1, strikes: 0, damage: 0, occurrences: 0,  birds: 0,    movements: 0,     dominant: '-' },
+  { monthIdx: 2, strikes: 0, damage: 0, occurrences: 0,  birds: 0,    movements: 0,     dominant: '-' },
+  { monthIdx: 3, strikes: 0, damage: 0, occurrences: 0,  birds: 0,    movements: 0,     dominant: '-' },
+  { monthIdx: 4, strikes: 0, damage: 0, occurrences: 0,  birds: 0,    movements: 0,     dominant: '-' },
+  { monthIdx: 5, strikes: 0, damage: 0, occurrences: 0,  birds: 0,    movements: 0,     dominant: '-' },
   { monthIdx: 6, strikes: 2, damage: 0, occurrences: 7,  birds: 1020, movements: 32400, dominant: 'Elang Bondol' },
   { monthIdx: 7, strikes: 3, damage: 0, occurrences: 8,  birds: 1150, movements: 32100, dominant: 'Tekukur' },
   { monthIdx: 8, strikes: 4, damage: 0, occurrences: 10, birds: 1420, movements: 30800, dominant: 'Layang-layang' },

@@ -33,28 +33,26 @@ import {
 } from 'recharts';
 import { MonthlyReportDocument } from '../types';
 import { MonthlyReportPreviewModal } from './MonthlyReportPreviewModal';
-import { AdminAuthModal } from './AdminAuthModal';
 import { getNormalizedMonthIndex } from '../utils/dateUtils';
 import { toNumber } from '../utils/monthlyExcelParser';
-import { printChartSection } from '../utils/printChart';
+import { exportArchiveStatsCorporatePDF } from '../utils/corporatePdfReport';
+import { useAuth } from '../context/AuthContext';
 
 interface MonthlyReportArchiveProps {
   documents: MonthlyReportDocument[];
   onOpenUploadModal: () => void;
   onDeleteDocument: (id: string, title: string) => Promise<void> | void;
   onOpenMonthlyDraft?: () => void;
-  isAdmin: boolean;
-  setIsAdmin: (val: boolean) => void;
 }
 
 export const MonthlyReportArchive: React.FC<MonthlyReportArchiveProps> = ({
   documents,
   onOpenUploadModal,
   onDeleteDocument,
-  onOpenMonthlyDraft,
-  isAdmin,
-  setIsAdmin
+  onOpenMonthlyDraft
 }) => {
+  const { isAdmin, isSupervisor } = useAuth();
+  const canUploadArchive = isAdmin || isSupervisor;
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [formatFilter, setFormatFilter] = useState<'all' | 'pdf' | 'word' | 'excel'>('all');
   const [yearFilter, setYearFilter] = useState<string>('all');
@@ -66,8 +64,6 @@ export const MonthlyReportArchive: React.FC<MonthlyReportArchiveProps> = ({
 
   // Deletion modal state
   const [docToDelete, setDocToDelete] = useState<MonthlyReportDocument | null>(null);
-  const [isAdminAuthOpen, setIsAdminAuthOpen] = useState<boolean>(false);
-  const [pendingDeleteTarget, setPendingDeleteTarget] = useState<MonthlyReportDocument | null>(null);
 
   // Bar Chart state
   const [showArchiveChart, setShowArchiveChart] = useState<boolean>(true);
@@ -188,12 +184,8 @@ export const MonthlyReportArchive: React.FC<MonthlyReportArchiveProps> = ({
   };
 
   const handleDeleteRequest = (docItem: MonthlyReportDocument) => {
-    if (!isAdmin) {
-      setPendingDeleteTarget(docItem);
-      setIsAdminAuthOpen(true);
-    } else {
-      setDocToDelete(docItem);
-    }
+    if (!isAdmin) return;
+    setDocToDelete(docItem);
   };
 
   const confirmDelete = async () => {
@@ -223,27 +215,29 @@ export const MonthlyReportArchive: React.FC<MonthlyReportArchiveProps> = ({
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5 w-full sm:w-auto">
-          {onOpenMonthlyDraft && (
-            <button
-              type="button"
-              onClick={onOpenMonthlyDraft}
-              className="w-full sm:w-auto px-4 py-2.5 rounded-xl bg-gradient-to-r from-amber-600 to-amber-700 hover:from-amber-500 hover:to-amber-600 text-white text-xs sm:text-sm font-bold flex items-center justify-center gap-2 shadow-sm shadow-amber-600/20 transition cursor-pointer"
-              title="Otomatisasi pembuatan draft dokumen laporan bulanan dalam format JSON (siap integrasi template Word/PDF)"
-            >
-              <FileCode className="w-4 h-4 text-amber-200" />
-              <span>Draft JSON Bulanan (Word/PDF)</span>
-            </button>
-          )}
+        {canUploadArchive && (
+          <div className="flex flex-wrap items-center gap-2.5 w-full sm:w-auto">
+            {onOpenMonthlyDraft && (
+              <button
+                type="button"
+                onClick={onOpenMonthlyDraft}
+                className="w-full sm:w-auto px-4 py-2.5 rounded-xl bg-gradient-to-r from-amber-600 to-amber-700 hover:from-amber-500 hover:to-amber-600 text-white text-xs sm:text-sm font-bold flex items-center justify-center gap-2 shadow-sm shadow-amber-600/20 transition cursor-pointer"
+                title="Otomatisasi pembuatan draft dokumen laporan bulanan dalam format JSON (siap integrasi template Word/PDF)"
+              >
+                <FileCode className="w-4 h-4 text-amber-200" />
+                <span>Draft JSON Bulanan (Word/PDF)</span>
+              </button>
+            )}
 
-          <button
-            onClick={onOpenUploadModal}
-            className="w-full sm:w-auto px-4 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs sm:text-sm font-semibold flex items-center justify-center gap-2 shadow-sm shadow-sky-600/20 transition cursor-pointer"
-          >
-            <Upload className="w-4 h-4" />
-            <span>Unggah Laporan Bulanan</span>
-          </button>
-        </div>
+            <button
+              onClick={onOpenUploadModal}
+              className="w-full sm:w-auto px-4 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs sm:text-sm font-semibold flex items-center justify-center gap-2 shadow-sm shadow-sky-600/20 transition cursor-pointer"
+            >
+              <Upload className="w-4 h-4" />
+              <span>Unggah Laporan Bulanan</span>
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Metric Counters Grid */}
@@ -372,19 +366,18 @@ export const MonthlyReportArchive: React.FC<MonthlyReportArchiveProps> = ({
 
             <button
               type="button"
-              onClick={() => {
-                if (!showArchiveChart) {
-                  setShowArchiveChart(true);
-                  window.setTimeout(() => printChartSection('archive-bar-chart-section'), 150);
-                } else {
-                  printChartSection('archive-bar-chart-section');
-                }
-              }}
+              onClick={() =>
+                exportArchiveStatsCorporatePDF({
+                  yearFilter,
+                  buckets: monthlyChartData,
+                  documents: sorted
+                })
+              }
               className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-900 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
-              title="Cetak Grafik Batang Arsip (A4 Landscape)"
+              title="Unduh Rekapitulasi Arsip & Grafik dalam format PDF Korporat"
             >
               <Printer className="w-3.5 h-3.5 text-amber-300" />
-              <span>Cetak Grafik</span>
+              <span>Cetak Laporan PDF</span>
             </button>
 
             <button
@@ -566,13 +559,15 @@ export const MonthlyReportArchive: React.FC<MonthlyReportArchiveProps> = ({
               ? 'Silakan ubah kata kunci pencarian atau sesuaikan filter format/tahun di atas.'
               : 'Belum ada dokumen laporan bulanan terdahulu yang diunggah ke arsip.'}
           </p>
-          <button
-            onClick={onOpenUploadModal}
-            className="mt-4 px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold inline-flex items-center gap-2 shadow transition cursor-pointer"
-          >
-            <Upload className="w-4 h-4" />
-            <span>Unggah Dokumen Sekarang</span>
-          </button>
+          {canUploadArchive && (
+            <button
+              onClick={onOpenUploadModal}
+              className="mt-4 px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold inline-flex items-center gap-2 shadow transition cursor-pointer"
+            >
+              <Upload className="w-4 h-4" />
+              <span>Unggah Dokumen Sekarang</span>
+            </button>
+          )}
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -707,14 +702,16 @@ export const MonthlyReportArchive: React.FC<MonthlyReportArchiveProps> = ({
                       <span className="hidden sm:inline">Unduh</span>
                     </button>
 
-                    <button
-                      type="button"
-                      onClick={() => handleDeleteRequest(item)}
-                      className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition cursor-pointer"
-                      title="Hapus Dokumen Arsip"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
+                    {isAdmin && (
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteRequest(item)}
+                        className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition cursor-pointer"
+                        title="Hapus Dokumen Arsip (Administrator)"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
                   </div>
                 </div>
               </div>
@@ -763,24 +760,6 @@ export const MonthlyReportArchive: React.FC<MonthlyReportArchiveProps> = ({
           </div>
         </div>
       )}
-
-      {/* Admin Auth Modal for Delete */}
-      <AdminAuthModal
-        isOpen={isAdminAuthOpen}
-        onClose={() => {
-          setIsAdminAuthOpen(false);
-          setPendingDeleteTarget(null);
-        }}
-        onSuccess={() => {
-          setIsAdmin(true);
-          if (pendingDeleteTarget) {
-            setDocToDelete(pendingDeleteTarget);
-            setPendingDeleteTarget(null);
-          }
-        }}
-        title="Otorisasi Administrator WHU"
-        description="Penghapusan arsip dokumen bulanan memerlukan otorisasi PIN / Sandi Administrator Wildlife Hazard Department Head."
-      />
     </div>
   );
 };

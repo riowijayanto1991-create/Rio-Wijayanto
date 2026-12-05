@@ -43,6 +43,8 @@ import { DocumentationUpload } from './DocumentationUpload';
 import { exportVehiclePDF } from '../utils/pdfExport';
 import { getActiveDutyInfo, getPreviousDutyInfo } from '../utils/dutyRosterService';
 import { generateSequentialReportNumber, formatReportCreationTime } from '../utils/reportNumberGenerator';
+import { useAuth } from '../context/AuthContext';
+import { getUserDraftStorageKey } from '../utils/offlineSyncQueue';
 
 interface VehicleCheckFormProps {
   onSave?: (report: VehicleCheckReport) => void;
@@ -76,6 +78,8 @@ export const VehicleCheckForm: React.FC<VehicleCheckFormProps> = ({
   onOpenDutyRoster,
   existingReports = []
 }) => {
+  const { user } = useAuth();
+  const draftStorageKey = useMemo(() => getUserDraftStorageKey(user?.id, 'vehicle'), [user?.id]);
   const [createdAt] = useState<string>(() => initialData?.createdAt || new Date().toISOString());
   const [reportNumber, setReportNumber] = useState<string>(() => {
     if (initialData?.reportNumber) return initialData.reportNumber;
@@ -221,12 +225,13 @@ export const VehicleCheckForm: React.FC<VehicleCheckFormProps> = ({
   const [isDraftSavedToast, setIsDraftSavedToast] = useState<boolean>(false);
   const [hasAutoDraft, setHasAutoDraft] = useState<boolean>(false);
   const [autoDraftTimestamp, setAutoDraftTimestamp] = useState<string>('');
+  const [formErrorMsg, setFormErrorMsg] = useState<string | null>(null);
 
-  // Check for auto-saved draft in localStorage on mount
+  // Check for auto-saved draft in localStorage on mount (scoped per user UID)
   useEffect(() => {
     if (!initialData) {
       try {
-        const raw = localStorage.getItem('whu_draft_veh_auto');
+        const raw = localStorage.getItem(draftStorageKey);
         if (raw) {
           const parsed = JSON.parse(raw);
           if (parsed && (parsed.hariTanggal || parsed.nomorLambung || parsed.petugasMenyerahkan || parsed.petugasMenerima)) {
@@ -236,11 +241,11 @@ export const VehicleCheckForm: React.FC<VehicleCheckFormProps> = ({
         }
       } catch {}
     }
-  }, [initialData]);
+  }, [initialData, draftStorageKey]);
 
   const loadAutoDraft = () => {
     try {
-      const raw = localStorage.getItem('whu_draft_veh_auto');
+      const raw = localStorage.getItem(draftStorageKey);
       if (raw) {
         const d = JSON.parse(raw);
         if (d.hariTanggal) setHariTanggal(d.hariTanggal);
@@ -290,7 +295,7 @@ export const VehicleCheckForm: React.FC<VehicleCheckFormProps> = ({
 
   const discardAutoDraft = () => {
     try {
-      localStorage.removeItem('whu_draft_veh_auto');
+      localStorage.removeItem(draftStorageKey);
     } catch {}
     setHasAutoDraft(false);
   };
@@ -342,7 +347,7 @@ export const VehicleCheckForm: React.FC<VehicleCheckFormProps> = ({
               keteranganDokumentasi,
               _savedAt: new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })
             };
-            localStorage.setItem('whu_draft_veh_auto', JSON.stringify(draftData));
+            localStorage.setItem(draftStorageKey, JSON.stringify(draftData));
           }
         } catch {}
       }, 1500);
@@ -351,6 +356,7 @@ export const VehicleCheckForm: React.FC<VehicleCheckFormProps> = ({
   }, [
     initialData,
     showCompletionModal,
+    draftStorageKey,
     hariTanggal,
     dinas,
     waktuPengecekan,
@@ -466,17 +472,19 @@ export const VehicleCheckForm: React.FC<VehicleCheckFormProps> = ({
     setSavedReportObj(draftReport);
     setIsDraftSavedToast(true);
     setIsSubmitting(false);
-    try {
-      localStorage.removeItem('whu_draft_veh_auto');
-    } catch {}
     setTimeout(() => setIsDraftSavedToast(false), 4500);
+    try {
+      localStorage.removeItem(draftStorageKey);
+    } catch {}
   };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    setFormErrorMsg(null);
 
     if (!petugasMenyerahkan.trim() || !petugasMenerima.trim()) {
-      alert('Mohon isi nama Petugas yang Menyerahkan dan Petugas yang Menerima untuk serah terima tugas!');
+      setFormErrorMsg('Mohon isi nama Petugas yang Menyerahkan dan Petugas yang Menerima untuk serah terima tugas!');
+      if (typeof window !== 'undefined') window.scrollTo({ top: 0, behavior: 'smooth' });
       return;
     }
 
@@ -492,14 +500,27 @@ export const VehicleCheckForm: React.FC<VehicleCheckFormProps> = ({
     setShowCompletionModal(true);
     setIsSubmitting(false);
     try {
-      localStorage.removeItem('whu_draft_veh_auto');
+      localStorage.removeItem(draftStorageKey);
     } catch {}
   };
 
   return (
-    <div className="max-w-6xl mx-auto px-4 py-6 space-y-6">
+    <div className="max-w-6xl mx-auto px-2 sm:px-4 py-4 sm:py-6 space-y-6">
+      {formErrorMsg && (
+        <div className="p-3.5 bg-rose-50 border border-rose-300 rounded-xl text-xs font-semibold text-rose-800 flex items-center justify-between gap-2 shadow-sm">
+          <span>{formErrorMsg}</span>
+          <button
+            type="button"
+            onClick={() => setFormErrorMsg(null)}
+            className="px-2.5 py-1 text-rose-700 hover:text-rose-900 font-bold cursor-pointer"
+          >
+            Tutup
+          </button>
+        </div>
+      )}
+
       {/* Banner / Title Header */}
-      <div className="bg-gradient-to-r from-slate-900 via-slate-800 to-sky-950 text-white p-5 rounded-2xl shadow-xl border border-slate-700/60 flex flex-col md:flex-row md:items-center justify-between gap-4">
+      <div className="bg-gradient-to-r from-slate-900 via-slate-800 to-sky-950 text-white p-4 sm:p-5 rounded-2xl shadow-xl border border-slate-700/60 flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div className="flex items-center space-x-3.5">
           <div className="h-12 w-12 rounded-xl bg-sky-600 flex items-center justify-center text-white shadow-md">
             <Truck className="w-6 h-6" />
@@ -526,7 +547,7 @@ export const VehicleCheckForm: React.FC<VehicleCheckFormProps> = ({
             type="button"
             onClick={handleSaveDraft}
             disabled={isSubmitting}
-            className="px-3 py-2 bg-amber-500 hover:bg-amber-600 text-white rounded-lg text-xs font-bold flex items-center gap-1.5 shadow-sm transition cursor-pointer"
+            className="px-3 py-2 min-h-[44px] bg-amber-500 hover:bg-amber-600 text-white rounded-lg text-xs font-bold flex items-center gap-1.5 shadow-sm transition cursor-pointer"
             title="Simpan sementara sebagai draft agar bisa dilanjutkan nanti"
           >
             <Bookmark className="w-4 h-4 fill-current" />
@@ -536,7 +557,7 @@ export const VehicleCheckForm: React.FC<VehicleCheckFormProps> = ({
           <button
             type="button"
             onClick={handleQuickDownloadPDF}
-            className="px-3 py-2 bg-rose-700 hover:bg-rose-600 text-white rounded-lg text-xs font-bold flex items-center gap-1.5 shadow-sm transition cursor-pointer"
+            className="px-3 py-2 min-h-[44px] bg-rose-700 hover:bg-rose-600 text-white rounded-lg text-xs font-bold flex items-center gap-1.5 shadow-sm transition cursor-pointer"
             title="Unduh file Bukti PDF Resmi untuk laporan ke Pimpinan"
           >
             <Download className="w-4 h-4" />
@@ -547,7 +568,7 @@ export const VehicleCheckForm: React.FC<VehicleCheckFormProps> = ({
             <button
               type="button"
               onClick={handleQuickOpenWAG}
-              className="px-3 py-2 bg-teal-600 hover:bg-teal-500 text-white rounded-lg text-xs font-bold flex items-center gap-1.5 shadow-sm transition cursor-pointer"
+              className="px-3 py-2 min-h-[44px] bg-teal-600 hover:bg-teal-500 text-white rounded-lg text-xs font-bold flex items-center gap-1.5 shadow-sm transition cursor-pointer"
               title="Format Laporan WAG / WhatsApp Pimpinan"
             >
               <Share2 className="w-4 h-4" />
@@ -558,7 +579,7 @@ export const VehicleCheckForm: React.FC<VehicleCheckFormProps> = ({
           <button
             type="button"
             onClick={handleMarkAllNormal}
-            className="px-3 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-bold flex items-center gap-1.5 shadow-sm transition cursor-pointer"
+            className="px-3 py-2 min-h-[44px] bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-bold flex items-center gap-1.5 shadow-sm transition cursor-pointer"
             title="Isi seluruh status pemeriksaan dengan 'Baik / Normal'"
           >
             <Sparkles className="w-4 h-4 text-emerald-200" />

@@ -66,6 +66,32 @@ export interface UserAccount {
   createdAt: string;
   lastLoginAt: string | null;
   lastPasswordChangedAt: string;
+  isTestAccount?: boolean;
+}
+
+export interface AllowlistUserEntry {
+  email: string;
+  fullName: string;
+  role: UserRole;
+  nip?: string;
+  jabatan?: string;
+  pleton?: string;
+  assignedAirports: string[];
+  isActive: boolean;
+  isTestAccount: boolean;
+  createdAt: string;
+  createdBy: string;
+  updatedAt: string;
+  updatedBy: string;
+}
+
+export interface AiQuotaStatus {
+  hourlyLimit: number;
+  dailyLimit: number;
+  hourlyUsed: number;
+  dailyUsed: number;
+  hourlyRemaining: number;
+  dailyRemaining: number;
 }
 
 export interface UserSession {
@@ -100,6 +126,7 @@ export interface AuditLogEntry {
   timestamp: string; // UTC ISO8601
   actorUserId: string;
   actorEmail: string;
+  actorRole?: string;
   actorIp: string;
   userAgent: string;
   action: string;
@@ -108,10 +135,12 @@ export interface AuditLogEntry {
   airportId: string;
   beforeValues: Record<string, any> | null;
   afterValues: Record<string, any> | null;
+  details?: string;
   result: 'SUCCESS' | 'DENIED' | 'FAILED';
   correlationId: string;
   previousHash: string;
   rowHash: string; // SHA-256(previousHash + content)
+  source?: 'SERVER' | 'FIRESTORE';
 }
 
 export interface ChainVerificationResult {
@@ -138,6 +167,8 @@ export interface AuthSuccessPayload {
     permissions: Permission[];
     mustChangePassword: boolean;
     mfaEnrolled: boolean;
+    isTestAccount?: boolean;
+    authMethod?: 'firebase' | 'legacy';
   };
   sessionToken: string;
   requiresMfa?: boolean;

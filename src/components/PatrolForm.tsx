@@ -33,7 +33,9 @@ import { DateTimeCalendarPicker } from './DateTimeCalendarPicker';
 import { DocumentationUpload } from './DocumentationUpload';
 import { PatrolZoneObservationSection } from './PatrolZoneObservationSection';
 import { ZoneConfigAdminPanel } from './ZoneConfigAdminPanel';
+import { LiveMetarFormSyncBar } from './wbwhi/LiveMetarFormSyncBar';
 import { useAuth } from '../context/AuthContext';
+import { getUserDraftStorageKey } from '../utils/offlineSyncQueue';
 import { getLocalZoneConfig, subscribeToZoneConfig } from '../services/firestoreService';
 import {
   initializeZoneEntries,
@@ -76,6 +78,8 @@ export const PatrolForm: React.FC<PatrolFormProps> = ({
   existingReports = [],
   isAdmin = false
 }) => {
+  const { user } = useAuth();
+  const draftStorageKey = useMemo(() => getUserDraftStorageKey(user?.id, 'patrol'), [user?.id]);
   const [createdAt] = useState<string>(() => initialData?.createdAt || new Date().toISOString());
   const [reportNumber, setReportNumber] = useState<string>(() => {
     if (initialData?.reportNumber) return initialData.reportNumber;
@@ -438,12 +442,13 @@ export const PatrolForm: React.FC<PatrolFormProps> = ({
   const [isLastSavedDraft, setIsLastSavedDraft] = useState<boolean>(false);
   const [hasAutoDraft, setHasAutoDraft] = useState<boolean>(false);
   const [autoDraftTimestamp, setAutoDraftTimestamp] = useState<string>('');
+  const [outsideReasonError, setOutsideReasonError] = useState<string | null>(null);
 
-  // Check for auto-saved draft in localStorage on mount
+  // Check for auto-saved draft in localStorage on mount (scoped per user UID)
   useEffect(() => {
     if (!initialData) {
       try {
-        const raw = localStorage.getItem('whu_draft_patrol_auto');
+        const raw = localStorage.getItem(draftStorageKey);
         if (raw) {
           const parsed = JSON.parse(raw);
           if (parsed && (parsed.hariTanggal || parsed.rutePatroli || (parsed.podList && parsed.podList.some((p: string) => p.trim() !== '')))) {
@@ -453,11 +458,11 @@ export const PatrolForm: React.FC<PatrolFormProps> = ({
         }
       } catch {}
     }
-  }, [initialData]);
+  }, [initialData, draftStorageKey]);
 
   const loadAutoDraft = () => {
     try {
-      const raw = localStorage.getItem('whu_draft_patrol_auto');
+      const raw = localStorage.getItem(draftStorageKey);
       if (raw) {
         const d = JSON.parse(raw);
         if (d.hariTanggal) setHariTanggal(d.hariTanggal);
@@ -501,7 +506,7 @@ export const PatrolForm: React.FC<PatrolFormProps> = ({
 
   const discardAutoDraft = () => {
     try {
-      localStorage.removeItem('whu_draft_patrol_auto');
+      localStorage.removeItem(draftStorageKey);
     } catch {}
     setHasAutoDraft(false);
   };
@@ -553,7 +558,7 @@ export const PatrolForm: React.FC<PatrolFormProps> = ({
               fotos,
               _savedAt: new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })
             };
-            localStorage.setItem('whu_draft_patrol_auto', JSON.stringify(draftData));
+            localStorage.setItem(draftStorageKey, JSON.stringify(draftData));
           }
         } catch {}
       }, 1500);
@@ -562,6 +567,7 @@ export const PatrolForm: React.FC<PatrolFormProps> = ({
   }, [
     initialData,
     savedSuccess,
+    draftStorageKey,
     hariTanggal,
     waktuPatroli,
     durasi,
@@ -630,7 +636,7 @@ export const PatrolForm: React.FC<PatrolFormProps> = ({
     setSavedSuccess(true);
     setShowOutsideRadiusWarningModal(false);
     try {
-      localStorage.removeItem('whu_draft_patrol_auto');
+      localStorage.removeItem(draftStorageKey);
     } catch {}
   };
 
@@ -660,7 +666,7 @@ export const PatrolForm: React.FC<PatrolFormProps> = ({
   };
 
   return (
-    <form onSubmit={handleSave} className="max-w-4xl mx-auto bg-white rounded-xl border border-slate-200 shadow-sm p-6 sm:p-8 text-slate-800 space-y-8">
+    <form onSubmit={handleSave} className="max-w-4xl mx-auto bg-white rounded-xl border border-slate-200 shadow-sm p-4 sm:p-8 text-slate-800 space-y-6 sm:space-y-8">
       {/* Official Header */}
       <div className="border-b border-slate-200 pb-5">
         <div className="flex flex-col sm:flex-row items-center justify-between gap-3 text-center sm:text-left">
@@ -680,7 +686,7 @@ export const PatrolForm: React.FC<PatrolFormProps> = ({
             <button
               type="button"
               onClick={handleSaveDraft}
-              className="px-3.5 py-1.5 bg-amber-500 hover:bg-amber-600 text-white rounded-lg text-xs font-bold flex items-center gap-1.5 transition shadow-xs cursor-pointer"
+              className="px-3.5 py-2 min-h-[44px] bg-amber-500 hover:bg-amber-600 text-white rounded-lg text-xs font-bold flex items-center gap-1.5 transition shadow-xs cursor-pointer"
               title="Simpan sementara sebagai draft agar bisa dilanjutkan nanti tanpa validasi ketat"
             >
               <Bookmark className="w-4 h-4 fill-current" />
@@ -689,7 +695,7 @@ export const PatrolForm: React.FC<PatrolFormProps> = ({
             <button
               type="button"
               onClick={() => exportPatrolPDF(currentReport)}
-              className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-semibold flex items-center gap-1 transition cursor-pointer"
+              className="px-3 py-2 min-h-[44px] bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-semibold flex items-center gap-1 transition cursor-pointer"
               title="Download format PDF resmi"
             >
               <Download className="w-3.5 h-3.5 text-rose-600" />
@@ -993,6 +999,17 @@ export const PatrolForm: React.FC<PatrolFormProps> = ({
               onChange={e => setSituasiOperasional(e.target.value)}
               placeholder="e.g. Lalu lintas udara lancar, runway aktif normal"
               className="w-full px-3 py-2 border border-slate-300 rounded focus:ring-1 focus:ring-sky-500"
+            />
+          </div>
+
+          <div className="md:col-span-2">
+            <LiveMetarFormSyncBar
+              accentTone="sky"
+              isEditMode={isEditMode}
+              onApplyWeather={(s) => {
+                setCuaca(s.cuaca);
+                if (s.suhu) setSuhu(s.suhu);
+              }}
             />
           </div>
         </div>
@@ -1764,17 +1781,28 @@ export const PatrolForm: React.FC<PatrolFormProps> = ({
                 <textarea
                   rows={2}
                   value={confirmedOutsideReason}
-                  onChange={(e) => setConfirmedOutsideReason(e.target.value)}
+                  onChange={(e) => {
+                    setConfirmedOutsideReason(e.target.value);
+                    if (outsideReasonError) setOutsideReasonError(null);
+                  }}
                   placeholder="Contoh: Pemantauan kawanan burung kuntul di persawahan/rawa luar perimeter utara yang berpotensi melintasi runway..."
                   className="w-full px-3 py-2 border border-slate-300 rounded focus:ring-1 focus:ring-rose-500 bg-white"
                 />
+                {outsideReasonError && (
+                  <p className="mt-1.5 text-xs font-semibold text-rose-700 bg-rose-50 border border-rose-200 rounded px-2.5 py-1.5">
+                    {outsideReasonError}
+                  </p>
+                )}
               </div>
 
               <div className="flex flex-col sm:flex-row items-center justify-between gap-2 pt-2 border-t border-slate-200">
                 <button
                   type="button"
-                  onClick={() => setShowOutsideRadiusWarningModal(false)}
-                  className="w-full sm:w-auto px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded font-semibold transition cursor-pointer"
+                  onClick={() => {
+                    setOutsideReasonError(null);
+                    setShowOutsideRadiusWarningModal(false);
+                  }}
+                  className="w-full sm:w-auto px-4 py-2 min-h-[44px] bg-slate-100 hover:bg-slate-200 text-slate-700 rounded font-semibold transition cursor-pointer"
                 >
                   Kembali &amp; Koreksi Titik
                 </button>
@@ -1785,9 +1813,10 @@ export const PatrolForm: React.FC<PatrolFormProps> = ({
                       setPatrolLatitude('-6.12850');
                       setPatrolLongitude('106.66200');
                       setGridLocation('Grid E7');
+                      setOutsideReasonError(null);
                       setShowOutsideRadiusWarningModal(false);
                     }}
-                    className="w-full sm:w-auto px-3 py-2 bg-slate-200 hover:bg-slate-300 text-slate-800 rounded font-semibold transition cursor-pointer"
+                    className="w-full sm:w-auto px-3 py-2 min-h-[44px] bg-slate-200 hover:bg-slate-300 text-slate-800 rounded font-semibold transition cursor-pointer"
                   >
                     Reset ke Infield (E7)
                   </button>
@@ -1795,12 +1824,13 @@ export const PatrolForm: React.FC<PatrolFormProps> = ({
                     type="button"
                     onClick={() => {
                       if (!confirmedOutsideReason.trim()) {
-                        alert('Silakan masukkan alasan atau justifikasi patroli luar perimeter terlebih dahulu.');
+                        setOutsideReasonError('Silakan masukkan alasan atau justifikasi patroli luar perimeter terlebih dahulu.');
                         return;
                       }
-                      executeSave();
+                      setOutsideReasonError(null);
+                      executeSave(false);
                     }}
-                    className="w-full sm:w-auto px-4 py-2 bg-rose-700 hover:bg-rose-600 text-white rounded font-bold transition shadow cursor-pointer"
+                    className="w-full sm:w-auto px-4 py-2 min-h-[44px] bg-rose-700 hover:bg-rose-600 text-white rounded font-bold transition shadow cursor-pointer"
                   >
                     Konfirmasi &amp; Tetap Simpan
                   </button>

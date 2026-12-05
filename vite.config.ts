@@ -65,10 +65,100 @@ function aistudioMediaPlugin(): Plugin {
 }
 // LINT.ThenChange(//depot/google3/java/com/google/alkali/boq/makersuite/applet_dev_service/templates/initializers/react_theme/vite.config.ts:aistudio_media_plugin)
 
-export default defineConfig(() => {
+function createLucideDirectImportPlugin(): Plugin {
+  const exportToFile = new Map<string, string>();
+  let loaded = false;
+
+  const ensureMapLoaded = () => {
+    if (loaded) return;
+    loaded = true;
+    try {
+      const lucideEntry = path.resolve(
+        __dirname,
+        'node_modules/lucide-react/dist/esm/lucide-react.js',
+      );
+      if (!fs.existsSync(lucideEntry)) return;
+      const content = fs.readFileSync(lucideEntry, 'utf8');
+      const reExportRegex = /export\s*\{([^}]+)\}\s*from\s*['"](\.[^'"]+)['"]/g;
+      let match: RegExpExecArray | null;
+      while ((match = reExportRegex.exec(content)) !== null) {
+        const specifiers = match[1].split(',');
+        const relTarget = match[2].replace(/^\.\//, '');
+        const resolvedPath = `lucide-react/dist/esm/${relTarget}`;
+        for (const spec of specifiers) {
+          const asMatch = spec.trim().match(/^default\s+as\s+([A-Za-z0-9_$]+)$/);
+          if (asMatch) {
+            exportToFile.set(asMatch[1], resolvedPath);
+          }
+        }
+      }
+    } catch {
+      // Fallback to barrel import cleanly if anything fails
+      exportToFile.clear();
+    }
+  };
+
   return {
+    name: 'vite-plugin-lucide-direct-imports',
+    apply: 'build',
+    enforce: 'pre',
+    transform(code, id) {
+      if (!id.includes(`${path.sep}src${path.sep}`) && !id.includes('/src/')) return null;
+      if (!code.includes('lucide-react')) return null;
+
+      ensureMapLoaded();
+      if (exportToFile.size === 0) return null;
+
+      let changed = false;
+      const updated = code.replace(
+        /^import\s*\{([^}]*)\}\s*from\s*['"]lucide-react['"]\s*;?/gm,
+        (fullMatch, body) => {
+          const items = body
+            .split(',')
+            .map((s: string) => s.trim())
+            .filter(Boolean);
+          if (items.length === 0) return fullMatch;
+
+          const lines: string[] = [];
+          for (const item of items) {
+            if (item.startsWith('type ')) return fullMatch;
+            const parts = item.split(/\s+as\s+/);
+            const importedName = parts[0].trim();
+            const localName = (parts[1] || parts[0]).trim();
+            const targetPath = exportToFile.get(importedName);
+            if (!targetPath) {
+              return fullMatch;
+            }
+            lines.push(`import ${localName} from '${targetPath}';`);
+          }
+          changed = true;
+          return lines.join('\n');
+        },
+      );
+
+      return changed ? { code: updated, map: null } : null;
+    },
+  };
+}
+
+export default defineConfig(({ command }) => {
+  const isBuild = command === 'build';
+  return {
+    esbuild: {
+      jsx: 'automatic',
+      jsxDev: !isBuild,
+      legalComments: 'none',
+    },
+    ...(isBuild
+      ? {
+          define: {
+            'process.env.NODE_ENV': JSON.stringify('production'),
+          },
+        }
+      : {}),
     plugins: [
-      react(),
+      createLucideDirectImportPlugin(),
+      ...(command === 'serve' ? [react()] : []),
       tailwindcss(),
       aistudioMediaPlugin(),
       VitePWA({
@@ -172,6 +262,58 @@ export default defineConfig(() => {
     resolve: {
       alias: {
         '@': path.resolve(__dirname, '.'),
+      },
+    },
+    build: {
+      target: 'es2020',
+      sourcemap: false,
+      reportCompressedSize: false,
+      chunkSizeWarningLimit: 2000,
+      rollupOptions: {
+        onwarn(warning, warn) {
+          if (warning.code === 'CIRCULAR_DEPENDENCY' || warning.code === 'EVAL') {
+            return;
+          }
+          warn(warning);
+        },
+        output: {
+          manualChunks(id) {
+            if (!id.includes('node_modules')) return undefined;
+            if (id.includes('/react/') || id.includes('/react-dom/') || id.includes('/scheduler/')) {
+              return 'vendor-react';
+            }
+            if (id.includes('/firebase/') || id.includes('/@firebase/')) {
+              return 'vendor-firebase';
+            }
+            if (id.includes('/recharts/') || id.includes('/d3-') || id.includes('/victory-vendor/')) {
+              return 'vendor-charts';
+            }
+            if (id.includes('/pdfjs-dist/')) {
+              return 'vendor-pdfjs';
+            }
+            if (
+              id.includes('/jspdf') ||
+              id.includes('/html2canvas') ||
+              id.includes('/dompurify') ||
+              id.includes('/canvg')
+            ) {
+              return 'vendor-pdf';
+            }
+            if (id.includes('/xlsx/')) {
+              return 'vendor-excel';
+            }
+            if (id.includes('/leaflet/')) {
+              return 'vendor-maps';
+            }
+            if (id.includes('/lucide-react/')) {
+              return 'vendor-icons';
+            }
+            if (id.includes('/motion/') || id.includes('/framer-motion/')) {
+              return 'vendor-motion';
+            }
+            return undefined;
+          },
+        },
       },
     },
     server: {

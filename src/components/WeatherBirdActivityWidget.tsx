@@ -8,31 +8,19 @@ import {
   CloudDrizzle,
   CloudFog,
   Wind,
-  Compass,
   Droplets,
   Gauge,
   Eye,
-  Thermometer,
-  ShieldAlert,
   AlertTriangle,
-  CheckCircle2,
   RefreshCw,
-  Info,
   Clock,
-  Sparkles,
-  ChevronDown,
-  ChevronUp,
-  Settings,
   HelpCircle,
-  ExternalLink,
-  Layers,
   ArrowUpRight,
   Plane
 } from 'lucide-react';
 import {
   AirportWeatherResponse,
-  UnitSystem,
-  BirdRiskLevel
+  UnitSystem
 } from '../types/weather';
 import {
   formatAirportTime,
@@ -42,7 +30,8 @@ import {
   formatPressure,
   formatHeight
 } from '../utils/weatherCalculations';
-import birdRulesConfig from '../../config/birdActivityRules.json';
+import { authFetch } from '../utils/apiClient';
+import { useAuth } from '../context/AuthContext';
 
 interface WeatherBirdActivityWidgetProps {
   airportId?: string;
@@ -65,7 +54,7 @@ const inflightClientFetches = new Map<string, Promise<AirportWeatherResponse>>()
 const clientRateLimitUntil = new Map<string, number>();
 
 function getWeatherStorageKey(airportId: string): string {
-  return `whms_cached_weather_${airportId.toUpperCase().trim() || 'WIII'}`;
+  return `whms_cached_weather_v2_${airportId.toUpperCase().trim() || 'WIII'}`;
 }
 
 function readCachedWeather(airportId: string): ClientWeatherCacheEntry | null {
@@ -103,6 +92,7 @@ export const WeatherBirdActivityWidget: React.FC<WeatherBirdActivityWidgetProps>
   onOpenWeatherIntelligence,
   className = ''
 }) => {
+  const { user } = useAuth();
   const normAirportId = airportId.toUpperCase().trim() || 'WIII';
   const initialCached = readCachedWeather(normAirportId);
 
@@ -129,8 +119,6 @@ export const WeatherBirdActivityWidget: React.FC<WeatherBirdActivityWidgetProps>
   // Active view tab: 'current' | 'forecast'
   const [activeTab, setActiveTab] = useState<'current' | 'forecast'>('current');
 
-  // Rule table info modal
-  const [showRuleModal, setShowRuleModal] = useState<boolean>(false);
   const [showThermalTooltip, setShowThermalTooltip] = useState<boolean>(false);
 
   // Persist unit preference
@@ -181,7 +169,7 @@ export const WeatherBirdActivityWidget: React.FC<WeatherBirdActivityWidgetProps>
       if (!requestPromise) {
         const url = `/api/weather/${encodeURIComponent(normAirportId)}${force ? '?refresh=true' : ''}`;
         requestPromise = (async () => {
-          const res = await fetch(url);
+          const res = await authFetch(url);
           if (res.status === 429) {
             const retryHeader = res.headers.get('retry-after');
             const retrySec = retryHeader && /^\d+$/.test(retryHeader.trim())
@@ -233,13 +221,14 @@ export const WeatherBirdActivityWidget: React.FC<WeatherBirdActivityWidgetProps>
   };
 
   useEffect(() => {
+    if (!user) return;
     fetchWeatherData(false);
     // Poll every 5 minutes
     const interval = setInterval(() => {
       fetchWeatherData(false);
     }, 5 * 60 * 1000);
     return () => clearInterval(interval);
-  }, [normAirportId]);
+  }, [normAirportId, user?.id]);
 
   // Weather Icon Component
   const renderWeatherIcon = (code: number, classNameStr: string = 'w-10 h-10') => {
@@ -265,43 +254,6 @@ export const WeatherBirdActivityWidget: React.FC<WeatherBirdActivityWidgetProps>
       return <CloudSun className={`${classNameStr} text-sky-400`} />;
     }
     return <Cloud className={`${classNameStr} text-slate-400`} />;
-  };
-
-  // Helper for Bird Risk Badge styling (Accessible: not conveyed by color alone)
-  const getRiskBadgeDetails = (level: BirdRiskLevel) => {
-    switch (level) {
-      case 'HIGH':
-        return {
-          bg: 'bg-rose-50 dark:bg-rose-950/50',
-          border: 'border-rose-300 dark:border-rose-800',
-          text: 'text-rose-800 dark:text-rose-200',
-          badgeBg: 'bg-rose-600 text-white',
-          label: 'HIGH / TINGGI',
-          symbol: '[!] RISIKO TINGGI',
-          icon: AlertTriangle
-        };
-      case 'MODERATE':
-        return {
-          bg: 'bg-amber-50 dark:bg-amber-950/50',
-          border: 'border-amber-300 dark:border-amber-800',
-          text: 'text-amber-800 dark:text-amber-200',
-          badgeBg: 'bg-amber-500 text-slate-900',
-          label: 'MODERATE / WASPADA',
-          symbol: '[▲] RISIKO SEDANG',
-          icon: ShieldAlert
-        };
-      case 'LOW':
-      default:
-        return {
-          bg: 'bg-emerald-50 dark:bg-emerald-950/50',
-          border: 'border-emerald-300 dark:border-emerald-800',
-          text: 'text-emerald-800 dark:text-emerald-200',
-          badgeBg: 'bg-emerald-600 text-white',
-          label: 'LOW / RENDAH',
-          symbol: '[✓] RISIKO RENDAH',
-          icon: CheckCircle2
-        };
-    }
   };
 
   if (loading && !weather) {
@@ -346,9 +298,6 @@ export const WeatherBirdActivityWidget: React.FC<WeatherBirdActivityWidgetProps>
   const cur = weather?.current;
   const metar = weather?.metar;
   const meta = weather?.meta;
-  const birdRisk = weather?.birdActivityRisk;
-  const riskDetails = getRiskBadgeDetails(birdRisk?.level || 'LOW');
-  const RiskIcon = riskDetails.icon;
 
   // Formatted values based on active unit system (No mixed units within card)
   const tempFormatted = formatTemperature(cur?.temperature_c ?? null, unitSystem);
@@ -381,7 +330,7 @@ export const WeatherBirdActivityWidget: React.FC<WeatherBirdActivityWidgetProps>
 
             <div className="flex items-center gap-2 mt-1">
               <h3 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white">
-                {activeTab === 'current' ? 'Current Weather' : 'Weather Forecast (Next 12h)'} &amp; Bird Activity Conditions
+                {activeTab === 'current' ? 'Current Weather' : 'Weather Forecast (Next 12h)'} (Real-Time Meteorology &amp; METAR)
               </h3>
             </div>
           </div>
@@ -626,64 +575,6 @@ export const WeatherBirdActivityWidget: React.FC<WeatherBirdActivityWidgetProps>
                 </p>
               )}
             </div>
-
-            {/* Requirement 4: BIRD ACTIVITY RISK INDICATOR (Low / Moderate / High) */}
-            <div className={`p-4 rounded-xl border ${riskDetails.bg} ${riskDetails.border} shadow-2xs space-y-2.5`} role="region" aria-label={`Indikator Risiko Aktivitas Satwa: ${riskDetails.label}`}>
-              <div className="flex items-start justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <div className={`p-1.5 rounded-lg ${riskDetails.badgeBg}`}>
-                    <RiskIcon className="w-4 h-4" />
-                  </div>
-                  <div>
-                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 block">
-                      Tingkat Risiko Aktivitas Burung &amp; Satwa
-                    </span>
-                    <h4 className="font-extrabold text-sm sm:text-base text-slate-900 dark:text-white flex items-center gap-1.5">
-                      <span className={`px-2 py-0.5 rounded-md text-xs font-extrabold uppercase ${riskDetails.badgeBg}`}>
-                        {riskDetails.symbol}
-                      </span>
-                    </h4>
-                  </div>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => setShowRuleModal(true)}
-                  className="px-2.5 py-1 rounded-lg text-[11px] font-bold border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 flex items-center gap-1 cursor-pointer shadow-2xs transition"
-                >
-                  <Settings className="w-3 h-3 text-slate-400" />
-                  <span>Aturan Evaluasi</span>
-                </button>
-              </div>
-
-              {/* Triggered Rule Display */}
-              <div className="bg-white/80 dark:bg-slate-900/80 p-3 rounded-lg border border-slate-200/80 dark:border-slate-700/80 space-y-1 text-xs">
-                <div className="flex items-center gap-1.5 font-bold text-slate-800 dark:text-slate-100">
-                  <Sparkles className="w-3.5 h-3.5 text-amber-500 shrink-0" />
-                  <span>Terpicu oleh: {birdRisk?.ruleTitle}</span>
-                </div>
-                <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
-                  {birdRisk?.description}
-                </p>
-
-                {/* Contributing factors tags */}
-                {birdRisk?.contributingFactors && birdRisk.contributingFactors.length > 0 && (
-                  <div className="pt-1.5 mt-1 border-t border-slate-100 dark:border-slate-800 flex flex-wrap gap-1">
-                    {birdRisk.contributingFactors.map((factor, idx) => (
-                      <span key={idx} className="px-1.5 py-0.2 rounded text-[10px] font-medium bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
-                        • {factor}
-                      </span>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              {/* Disclaimer on Placeholder Thresholds */}
-              <div className="text-[10px] text-slate-500 dark:text-slate-400 flex items-center gap-1">
-                <Info className="w-3 h-3 text-slate-400 shrink-0" />
-                <span className="italic">{birdRulesConfig.approvalStatus === 'PENDING_WILDLIFE_HAZARD_TEAM_APPROVAL' ? '[Placeholder Thresholds - Menunggu validasi resmi Tim WHMS Bandara]' : 'Aturan Terkalibrasi'}</span>
-              </div>
-            </div>
           </div>
 
           {/* RIGHT PANEL (lg:col-span-5): "Right Now" Panel - Stacked Metrics Separated by Dividers */}
@@ -828,10 +719,10 @@ export const WeatherBirdActivityWidget: React.FC<WeatherBirdActivityWidgetProps>
           <div className="flex items-center justify-between">
             <div>
               <h4 className="font-bold text-sm text-slate-900 dark:text-white">
-                Prakiraan Cuaca &amp; Estimasi Aktivitas Satwa (12 Jam Mendatang)
+                Prakiraan Cuaca Sisi Udara WIII (12 Jam Mendatang)
               </h4>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                Proyeksi dinamika atmosfer sisi udara WIII dan perkiraan risiko penerbangan satwa liar.
+                Proyeksi dinamika atmosfer dan parameter meteorologi sisi udara WIII.
               </p>
             </div>
             <span className="text-xs font-mono font-semibold text-slate-400">
@@ -843,7 +734,6 @@ export const WeatherBirdActivityWidget: React.FC<WeatherBirdActivityWidgetProps>
             {weather?.forecast12h.map((hour, idx) => {
               const hTemp = formatTemperature(hour.temp_c, unitSystem);
               const hWind = formatWindSpeed(hour.windSpeed_kt, unitSystem, metricWindUnit);
-              const hRisk = getRiskBadgeDetails(hour.estimatedBirdRisk);
 
               return (
                 <div
@@ -874,89 +764,10 @@ export const WeatherBirdActivityWidget: React.FC<WeatherBirdActivityWidgetProps>
                       <span>Angin:</span>
                       <strong className="text-slate-700 dark:text-slate-200">{hWind.value} {hWind.unit}</strong>
                     </div>
-                    <div className="mt-1.5 pt-1 border-t border-slate-100 dark:border-slate-700">
-                      <span className={`block px-1.5 py-0.5 rounded text-[9.5px] font-bold ${hRisk.badgeBg}`}>
-                        {hRisk.label.split(' / ')[0]} RISK
-                      </span>
-                    </div>
                   </div>
                 </div>
               );
             })}
-          </div>
-        </div>
-      )}
-
-      {/* 3. Configurable Rule Table Modal */}
-      {showRuleModal && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">
-          <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-2xl w-full border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden flex flex-col max-h-[90vh] animate-in fade-in zoom-in-95">
-            <div className="p-4 bg-slate-900 text-white flex items-center justify-between border-b border-slate-800">
-              <div className="flex items-center gap-2">
-                <Settings className="w-5 h-5 text-blue-400" />
-                <div>
-                  <h4 className="font-bold text-sm">Tabel Aturan Evaluasi Risiko Satwa (Bird Activity Risk)</h4>
-                  <p className="text-[11px] text-slate-400">Konfigurasi meteorologis operasional WIII Soekarno-Hatta</p>
-                </div>
-              </div>
-              <button
-                onClick={() => setShowRuleModal(false)}
-                className="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-slate-800 cursor-pointer"
-              >
-                ✕
-              </button>
-            </div>
-
-            <div className="p-4 sm:p-5 overflow-y-auto space-y-4 text-xs">
-              <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-200">
-                <div className="flex items-center gap-2 font-bold mb-1">
-                  <AlertTriangle className="w-4 h-4 text-amber-600" />
-                  <span>Status: PENDING_WILDLIFE_HAZARD_TEAM_APPROVAL</span>
-                </div>
-                <p className="text-[11px] leading-relaxed">
-                  Semua ambang batas (thresholds) di bawah ini merupakan nilai placeholder operasional standar yang harus divalidasi dan disahkan oleh Tim Wildlife Hazard Management Unit Bandara Soekarno-Hatta.
-                </p>
-              </div>
-
-              <div className="space-y-3">
-                {birdRulesConfig.rules.map((rule, idx) => (
-                  <div
-                    key={rule.id}
-                    className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/60 space-y-1.5"
-                  >
-                    <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-2">
-                        <span className="font-mono text-[10px] text-slate-400">#{idx + 1}</span>
-                        <span className="font-bold text-slate-900 dark:text-white text-xs">{rule.title}</span>
-                      </div>
-                      <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                        rule.riskLevel === 'HIGH' ? 'bg-rose-600 text-white' : rule.riskLevel === 'MODERATE' ? 'bg-amber-500 text-slate-900' : 'bg-emerald-600 text-white'
-                      }`}>
-                        {rule.riskLevel}
-                      </span>
-                    </div>
-
-                    <p className="text-[11px] text-slate-600 dark:text-slate-300">
-                      {rule.description}
-                    </p>
-
-                    <div className="p-2 rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[10.5px] font-mono text-blue-700 dark:text-blue-300">
-                      {rule.thresholdsNote}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            <div className="p-3 bg-slate-100 dark:bg-slate-800 border-t border-slate-200 dark:border-slate-700 flex items-center justify-between text-xs">
-              <span className="text-slate-500 text-[11px]">Tersimpan di: config/birdActivityRules.json</span>
-              <button
-                onClick={() => setShowRuleModal(false)}
-                className="px-4 py-1.5 rounded-xl bg-slate-900 dark:bg-slate-700 text-white font-bold cursor-pointer hover:bg-slate-800"
-              >
-                Tutup
-              </button>
-            </div>
           </div>
         </div>
       )}

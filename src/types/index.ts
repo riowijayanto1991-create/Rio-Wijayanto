@@ -106,6 +106,12 @@ export interface PatrolReport {
   updatedAt?: string;
   isDraft?: boolean;
   draftSavedAt?: string;
+  createdByUid?: string;
+  createdByEmail?: string;
+  createdByName?: string;
+  createdByPleton?: string;
+  isTestData?: boolean;
+  syncStatus?: 'synced' | 'pending_offline' | 'error';
   
   // I. DATA KEGIATAN
   hariTanggal: string;
@@ -186,6 +192,12 @@ export interface OccurrenceReport {
   updatedAt?: string;
   isDraft?: boolean;
   draftSavedAt?: string;
+  createdByUid?: string;
+  createdByEmail?: string;
+  createdByName?: string;
+  createdByPleton?: string;
+  isTestData?: boolean;
+  syncStatus?: 'synced' | 'pending_offline' | 'error';
 
   // I. DATA OCCURRENCE
   hariTanggal: string;
@@ -260,6 +272,12 @@ export interface WildlifeStrikeReport {
   updatedAt?: string;
   isDraft?: boolean;
   draftSavedAt?: string;
+  createdByUid?: string;
+  createdByEmail?: string;
+  createdByName?: string;
+  createdByPleton?: string;
+  isTestData?: boolean;
+  syncStatus?: 'synced' | 'pending_offline' | 'error';
 
   // I. DATA KEJADIAN
   hariTanggal: string;
@@ -365,6 +383,7 @@ export interface ManagementRecipient {
   notifyOnStrike: boolean;
   notifyOnOccurrence: boolean;
   notifyOnPatrol: boolean;
+  isTestData?: boolean;
 }
 
 export interface NotificationLog {
@@ -378,6 +397,8 @@ export interface NotificationLog {
   channel: 'WHATSAPP' | 'EMAIL' | 'IN_APP';
   status: 'TERKIRIM' | 'PENDING' | 'DIBACA';
   messageSummary: string;
+  createdByUid?: string;
+  createdByEmail?: string;
 }
 
 export type FuelLevel = 'Full (1/1)' | '3/4' | '1/2' | '1/4' | 'Kritis / Cadangan (E)';
@@ -394,6 +415,12 @@ export interface VehicleCheckReport {
   updatedAt?: string;
   isDraft?: boolean;
   draftSavedAt?: string;
+  createdByUid?: string;
+  createdByEmail?: string;
+  createdByName?: string;
+  createdByPleton?: string;
+  isTestData?: boolean;
+  syncStatus?: 'synced' | 'pending_offline' | 'error';
 
   // I. DATA DINAS & SERAH TERIMA
   hariTanggal: string;
@@ -515,6 +542,10 @@ export interface MonthlyReportDocument {
   monthlyBreakdown?: ParsedMonthlyRecord[]; // Parsed historical multi-month data (Sep - Agt)
   birdPopulationData?: BirdPopulationData; // Parsed 1.7.2 History Populasi Burung
   tags?: string[];
+  verifiedBy?: string;
+  verifiedAt?: string;
+  createdByUid?: string;
+  isTestData?: boolean;
 }
 
 export interface DutyRosterPersonnel {

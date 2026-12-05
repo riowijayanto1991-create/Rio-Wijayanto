@@ -2,6 +2,7 @@ import * as pdfjsLib from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { ParsedMonthlyRecord, BirdPopulationData, BirdSpeciesPopulationRow } from './monthlyExcelParser';
 import { getNormalizedMonthIndex, ID_MONTHS, parseMonthYearFromFilename } from './dateUtils';
 import { DutyRosterDayEntry } from '../types';
+import { authFetch } from './apiClient';
 
 // ============================================================================
 // Compatibility Polyfills for modern JavaScript environments
@@ -704,7 +705,7 @@ export async function parseMonthlyReportPdf(
   let aiResult: any = null;
   if (typeof window !== 'undefined' && rawText.length > 50) {
     try {
-      const resp = await fetch('/api/gemini/parse-monthly-pdf', {
+      const resp = await authFetch('/api/gemini/parse-monthly-pdf', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

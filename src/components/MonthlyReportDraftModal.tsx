@@ -30,6 +30,7 @@ import {
   downloadMonthlyReportJSON 
 } from '../utils/monthlyReportDraftGenerator';
 import { saveDocumentLocally } from '../utils/documentStorage';
+import { exportMonthlyDraftCorporatePDF } from '../utils/corporatePdfReport';
 
 interface MonthlyReportDraftModalProps {
   isOpen: boolean;
@@ -108,6 +109,10 @@ export const MonthlyReportDraftModal: React.FC<MonthlyReportDraftModalProps> = (
 
   const handleDownloadJSON = () => {
     downloadMonthlyReportJSON(draftJSON);
+  };
+
+  const handleDownloadCorporatePDF = () => {
+    exportMonthlyDraftCorporatePDF(draftJSON);
   };
 
   const handleSaveToArchive = async () => {
@@ -260,6 +265,15 @@ export const MonthlyReportDraftModal: React.FC<MonthlyReportDraftModalProps> = (
             >
               {copied ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
               {copied ? 'Tersalin!' : 'Salin JSON'}
+            </button>
+
+            <button
+              onClick={handleDownloadCorporatePDF}
+              className="px-3.5 py-1.5 rounded-lg bg-rose-700 hover:bg-rose-800 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm transition cursor-pointer"
+              title="Cetak & Unduh Laporan Bulanan Resmi 12 Bab dalam format PDF Korporat"
+            >
+              <FileText className="w-3.5 h-3.5" />
+              Cetak PDF Resmi
             </button>
 
             <button
@@ -1098,6 +1112,14 @@ fs.writeFileSync('Laporan_Bulanan_WHMS_Final.docx', buf);`}
             >
               {copied ? <Check className="w-4 h-4 text-emerald-600" /> : <Copy className="w-4 h-4" />}
               {copied ? 'Tersalin ke Clipboard!' : 'Salin JSON'}
+            </button>
+
+            <button
+              onClick={handleDownloadCorporatePDF}
+              className="flex-1 sm:flex-none px-4 py-2 rounded-xl bg-rose-700 hover:bg-rose-800 text-white font-bold flex items-center justify-center gap-1.5 shadow-sm transition cursor-pointer"
+            >
+              <FileText className="w-4 h-4" />
+              Cetak Laporan PDF
             </button>
 
             <button

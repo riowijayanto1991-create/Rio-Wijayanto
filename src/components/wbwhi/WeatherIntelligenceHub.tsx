@@ -11,12 +11,13 @@ import {
   Wind,
   History,
   Activity,
-  BellRing,
   BarChart3,
   Calendar,
+  ClipboardList,
   X
 } from 'lucide-react';
 import {
+  NotificationLog,
   OccurrenceReport,
   PatrolReport,
   WildlifeStrikeReport
@@ -51,7 +52,8 @@ import { WeatherForecastPanel } from './WeatherForecastPanel';
 import { WindMonitoringPanel } from './WindMonitoringPanel';
 import { WeatherHistoryPanel } from './WeatherHistoryPanel';
 import { CorrelationStrikePanel } from './CorrelationStrikePanel';
-import { PhaseScaffoldPanels } from './PhaseScaffoldPanels';
+import { WeatherAnalyticsPanel } from './WeatherAnalyticsPanel';
+import { OperationalShiftBriefingModal } from './OperationalShiftBriefingModal';
 
 export type WbwhiSection =
   | 'current'
@@ -60,7 +62,6 @@ export type WbwhiSection =
   | 'wind'
   | 'history'
   | 'correlation'
-  | 'early-warning'
   | 'analytics';
 
 interface WeatherIntelligenceHubProps {
@@ -74,6 +75,7 @@ interface WeatherIntelligenceHubProps {
     occurrences: number;
     strikes: number;
   };
+  onRecordBroadcastLog?: (log: NotificationLog) => void;
 }
 
 const SUBMENU_ITEMS: Array<{
@@ -87,7 +89,6 @@ const SUBMENU_ITEMS: Array<{
   { id: 'wind', label: 'Wind Monitoring', icon: Wind },
   { id: 'history', label: 'Weather History', icon: History },
   { id: 'correlation', label: 'Weather & Wildlife Correlation', icon: Activity },
-  { id: 'early-warning', label: 'Wildlife Hazard Early Warning', icon: BellRing },
   { id: 'analytics', label: 'Weather Analytics', icon: BarChart3 }
 ];
 
@@ -97,7 +98,8 @@ export const WeatherIntelligenceHub: React.FC<WeatherIntelligenceHubProps> = ({
   patrols = [],
   occurrences = [],
   strikes = [],
-  wildlifeCounts
+  wildlifeCounts,
+  onRecordBroadcastLog
 }) => {
   const { hasPerm, user } = useAuth();
   const canEditWeatherConfig =
@@ -121,11 +123,13 @@ export const WeatherIntelligenceHub: React.FC<WeatherIntelligenceHubProps> = ({
 
   const [loading, setLoading] = useState<boolean>(true);
   const [refreshing, setRefreshing] = useState<boolean>(false);
+  const [analyticsRefreshKey, setAnalyticsRefreshKey] = useState<number>(0);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [actionBanner, setActionBanner] = useState<string | null>(null);
 
-  // Admin config modal state
+  // Admin config & Shift Briefing modal state
   const [isConfigOpen, setIsConfigOpen] = useState<boolean>(false);
+  const [isShiftBriefingOpen, setIsShiftBriefingOpen] = useState<boolean>(false);
   const [cfgInterval, setCfgInterval] = useState<number>(10);
   const [cfgBmkgAdm4, setCfgBmkgAdm4] = useState<string>('36.71.04.1003');
   const [cfgBmkgLabel, setCfgBmkgLabel] = useState<string>('');
@@ -165,6 +169,7 @@ export const WeatherIntelligenceHub: React.FC<WeatherIntelligenceHubProps> = ({
         setWildlifeEvents(res.events);
         setWildlifeSummary(res.summary);
         lastSyncedSignatureRef.current = wildlifeDatasetSignature;
+        setAnalyticsRefreshKey((k) => k + 1);
         if (!silent) {
           setActionBanner(
             `Dataset satwa tersinkronisasi (${res.accepted} event): ${res.summary.matchedActualCount} tertaut METAR, ${res.summary.matchedModelCount} model Open-Meteo.`
@@ -242,6 +247,7 @@ export const WeatherIntelligenceHub: React.FC<WeatherIntelligenceHubProps> = ({
       setLogs(srcRes.logs);
       if (wlEvRes) setWildlifeEvents(wlEvRes.events);
       if (wlSumRes) setWildlifeSummary(wlSumRes.summary);
+      setAnalyticsRefreshKey((k) => k + 1);
       setActionBanner(
         `Pembaruan selesai (${res.status}): ${res.insertedCount} rekaman baru ditambahkan (${res.dedupedCount} duplikat dilewati).`
       );
@@ -340,6 +346,15 @@ export const WeatherIntelligenceHub: React.FC<WeatherIntelligenceHubProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setIsShiftBriefingOpen(true)}
+              className="px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition"
+            >
+              <ClipboardList className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400" />
+              <span>Briefing Shift</span>
+            </button>
+
             <button
               type="button"
               onClick={handleManualRefresh}
@@ -442,7 +457,7 @@ export const WeatherIntelligenceHub: React.FC<WeatherIntelligenceHubProps> = ({
           </div>
         )}
 
-        {/* 8-Submenu Navigation Bar */}
+        {/* 7-Submenu Navigation Bar */}
         <div className="overflow-x-auto pb-1">
           <div className="inline-flex items-center gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-800 min-w-full sm:min-w-0">
             {SUBMENU_ITEMS.map((item) => {
@@ -527,14 +542,14 @@ export const WeatherIntelligenceHub: React.FC<WeatherIntelligenceHubProps> = ({
         />
       )}
 
-      {(activeSection === 'early-warning' || activeSection === 'analytics') && (
-        <PhaseScaffoldPanels
-          mode={activeSection}
-          summary={summary}
+      {activeSection === 'analytics' && (
+        <WeatherAnalyticsPanel
           observations={observations}
-          wildlifeCounts={wildlifeCounts}
-          wildlifeSummary={wildlifeSummary}
-          onNavigateSection={(sec) => onSelectSection(sec)}
+          events={wildlifeEvents.length > 0 ? wildlifeEvents : normalizedLocalEvents}
+          isStale={summary?.isStale}
+          staleReason={summary?.staleReason}
+          loadingParent={loading || refreshing || syncingWildlife}
+          externalRefreshKey={analyticsRefreshKey}
         />
       )}
 
@@ -632,6 +647,12 @@ export const WeatherIntelligenceHub: React.FC<WeatherIntelligenceHubProps> = ({
           </form>
         </div>
       )}
+      <OperationalShiftBriefingModal
+        isOpen={isShiftBriefingOpen}
+        onClose={() => setIsShiftBriefingOpen(false)}
+        onRecordBroadcastLog={onRecordBroadcastLog}
+        onNavigateSection={(sec) => onSelectSection(sec)}
+      />
     </div>
   );
 };

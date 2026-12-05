@@ -49,6 +49,7 @@ import {
   geoJsonGeometryToLeafletLatLngs,
   getSimplificationToleranceByZoom
 } from '../utils/kkopGeoUtils';
+import { subscribeToKkopLayer } from '../services/kkopService';
 import { KkopPointCheckDrawer } from './KkopPointCheckDrawer';
 import { DEFAULT_AIRPORT_ARP, OPERATIONAL_RADIUS_PRESETS } from '../utils/geoUtils';
 import { 
@@ -672,34 +673,22 @@ export const WildlifeHotspotMap: React.FC<WildlifeHotspotMapProps> = ({
       return;
     }
 
-    let cancelled = false;
-    let unsubscribe = () => {};
-
-    import('../services/kkopService')
-      .then(({ subscribeToKkopLayer }) => {
-        if (cancelled) return;
-        setKkopLoaded(true);
-        unsubscribe = subscribeToKkopLayer((snap) => {
-          if (cancelled) return;
-          setKkopSurfaces(snap.surfaces);
-          setKkopConfig(snap.config);
-          setKkopIsStale(snap.isStaleOrOffline);
-          setKkopCachedAt(snap.cachedAt);
-          setEnabledKkopTypeIds((prev) => {
-            const next = { ...prev };
-            snap.config.surfaceTypes.forEach((t) => {
-              if (next[t.id] === undefined) next[t.id] = t.aktif;
-            });
-            return next;
-          });
+    setKkopLoaded(true);
+    const unsubscribe = subscribeToKkopLayer((snap) => {
+      setKkopSurfaces(snap.surfaces);
+      setKkopConfig(snap.config);
+      setKkopIsStale(snap.isStaleOrOffline);
+      setKkopCachedAt(snap.cachedAt);
+      setEnabledKkopTypeIds((prev) => {
+        const next = { ...prev };
+        snap.config.surfaceTypes.forEach((t) => {
+          if (next[t.id] === undefined) next[t.id] = t.aktif;
         });
-      })
-      .catch((err) => {
-        console.warn('Lazy load KKOP service notice:', err);
+        return next;
       });
+    });
 
     return () => {
-      cancelled = true;
       unsubscribe();
     };
   }, [showKkopLayer, isKkopCheckerOpen, kkopLoaded]);
@@ -1512,10 +1501,13 @@ export const WildlifeHotspotMap: React.FC<WildlifeHotspotMapProps> = ({
     }
   };
 
+  const [gpsErrorMsg, setGpsErrorMsg] = useState<string | null>(null);
+
   // User live GPS pinpoint
   const handleGetLiveGPS = () => {
+    setGpsErrorMsg(null);
     if (!navigator.geolocation) {
-      alert('Browser Anda tidak mendukung deteksi GPS.');
+      setGpsErrorMsg('Browser atau perangkat Anda tidak mendukung deteksi lokasi GPS.');
       return;
     }
     navigator.geolocation.getCurrentPosition(
@@ -1533,8 +1525,15 @@ export const WildlifeHotspotMap: React.FC<WildlifeHotspotMapProps> = ({
         }
       },
       (err) => {
-        alert(`Gagal mengambil sinyal GPS: ${err.message}`);
-      }
+        if (err.code === err.PERMISSION_DENIED) {
+          setGpsErrorMsg(
+            'Izin lokasi (GPS) ditolak. Aktifkan izin Lokasi di pengaturan browser atau ikon gembok alamat situs.'
+          );
+        } else {
+          setGpsErrorMsg(`Gagal mengambil sinyal GPS: ${err.message}`);
+        }
+      },
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
     );
   };
 
@@ -1555,6 +1554,19 @@ export const WildlifeHotspotMap: React.FC<WildlifeHotspotMapProps> = ({
 
   return (
     <div className={`space-y-4 ${isFullscreen ? 'fixed inset-0 z-50 bg-slate-900 p-4 overflow-y-auto' : ''}`}>
+      {gpsErrorMsg && (
+        <div className="p-3 bg-rose-50 border border-rose-300 rounded-xl text-xs text-rose-800 flex items-center justify-between gap-2">
+          <span>{gpsErrorMsg}</span>
+          <button
+            type="button"
+            onClick={() => setGpsErrorMsg(null)}
+            className="px-2 py-1 text-rose-700 font-bold hover:text-rose-900 cursor-pointer"
+          >
+            Tutup
+          </button>
+        </div>
+      )}
+
       {/* Header Bar */}
       <div className="bg-slate-900 text-white rounded-2xl p-4 sm:p-5 border border-slate-800 shadow-xl flex flex-col lg:flex-row items-start lg:items-center justify-between gap-4">
         <div>
@@ -1581,7 +1593,7 @@ export const WildlifeHotspotMap: React.FC<WildlifeHotspotMapProps> = ({
           <div className="bg-slate-800 p-1 rounded-xl border border-slate-700 flex items-center text-xs">
             <button
               onClick={() => setMapTileMode('osm')}
-              className={`px-2.5 py-1.5 rounded-lg font-semibold transition cursor-pointer ${
+              className={`px-2.5 py-2 min-h-[44px] rounded-lg font-semibold transition cursor-pointer ${
                 mapTileMode === 'osm' 
                   ? 'bg-sky-600 text-white shadow' 
                   : 'text-slate-400 hover:text-white'
@@ -1591,7 +1603,7 @@ export const WildlifeHotspotMap: React.FC<WildlifeHotspotMapProps> = ({
             </button>
             <button
               onClick={() => setMapTileMode('satellite')}
-              className={`px-2.5 py-1.5 rounded-lg font-semibold transition cursor-pointer ${
+              className={`px-2.5 py-2 min-h-[44px] rounded-lg font-semibold transition cursor-pointer ${
                 mapTileMode === 'satellite' 
                   ? 'bg-sky-600 text-white shadow' 
                   : 'text-slate-400 hover:text-white'
@@ -1604,7 +1616,7 @@ export const WildlifeHotspotMap: React.FC<WildlifeHotspotMapProps> = ({
           {/* Reset Center */}
           <button
             onClick={handleResetView}
-            className="px-3 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-xl border border-slate-700 text-xs font-semibold transition flex items-center gap-1.5 cursor-pointer shadow-sm"
+            className="px-3 py-2 min-h-[44px] bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-xl border border-slate-700 text-xs font-semibold transition flex items-center gap-1.5 cursor-pointer shadow-sm"
             title="Reset pandangan ke ARP Pusat Bandara"
           >
             <Navigation className="w-3.5 h-3.5 text-sky-400" />
@@ -1614,7 +1626,7 @@ export const WildlifeHotspotMap: React.FC<WildlifeHotspotMapProps> = ({
           {/* GPS Live Pinpoint */}
           <button
             onClick={handleGetLiveGPS}
-            className="px-3 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-xl border border-slate-700 text-xs font-semibold transition flex items-center gap-1.5 cursor-pointer shadow-sm"
+            className="px-3 py-2 min-h-[44px] bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-xl border border-slate-700 text-xs font-semibold transition flex items-center gap-1.5 cursor-pointer shadow-sm"
             title="Deteksi posisi GPS perangkat saat ini di lapangan"
           >
             <Crosshair className="w-3.5 h-3.5 text-emerald-400" />

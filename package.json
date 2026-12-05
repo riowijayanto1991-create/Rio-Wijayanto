@@ -5,21 +5,24 @@
   "type": "module",
   "scripts": {
     "dev": "tsx server.ts",
-    "build": "vite build && esbuild server.ts --bundle --platform=node --format=cjs --packages=external --sourcemap --outfile=dist/server.cjs",
+    "build": "NODE_ENV=production vite build && esbuild server.ts --bundle --platform=node --format=cjs --packages=external --sourcemap --outfile=dist/server.cjs",
     "start": "node dist/server.cjs",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
-    "test": "tsx tests/weatherCalculations.test.ts && tsx tests/authSecurity.test.ts && tsx tests/whmpRiskModel.test.ts && tsx tests/patrolZoneCalculator.test.ts && tsx tests/kkopGeoUtils.test.ts && tsx tests/wbwhiWeatherPhase2.test.ts && tsx tests/wbwhiWeatherPhase3.test.ts && tsx tests/wbwhiWildlifePhase4.test.ts && tsx tests/wbwhiCorrelationPhase5.test.ts && tsx tests/weatherServiceResilience.test.ts"
+    "test": "tsx tests/firestoreRulesSpec.test.ts && tsx tests/weatherCalculations.test.ts && tsx tests/authSecurity.test.ts && tsx tests/whmpRiskModel.test.ts && tsx tests/patrolZoneCalculator.test.ts && tsx tests/kkopGeoUtils.test.ts && tsx tests/wbwhiWeatherPhase2.test.ts && tsx tests/wbwhiWeatherPhase3.test.ts && tsx tests/wbwhiWildlifePhase4.test.ts && tsx tests/wbwhiCorrelationPhase5.test.ts && tsx tests/weatherServiceResilience.test.ts && tsx tests/wbwhiAnalyticsPhase7.test.ts && tsx tests/wbwhiOperationalPhase8.test.ts && tsx tests/baseline2025.test.ts && tsx tests/corporatePdfReport.test.ts && tsx tests/printReportChart.test.ts && tsx tests/securityAndOfflineVerification.test.ts"
   },
   "dependencies": {
+    "@firebase/eslint-plugin-security-rules": "^0.0.2",
     "@google/genai": "^2.4.0",
     "@tailwindcss/vite": "^4.1.14",
     "@types/leaflet": "^1.9.22",
     "@vitejs/plugin-react": "^5.0.4",
     "dotenv": "^17.2.3",
+    "eslint": "^10.16.0",
     "express": "^4.21.2",
     "firebase": "^12.18.0",
+    "firebase-admin": "^14.5.1",
     "jspdf": "^4.2.1",
     "jspdf-autotable": "^5.0.8",
     "leaflet": "^1.9.4",

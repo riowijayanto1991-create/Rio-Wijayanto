@@ -119,7 +119,7 @@
       "isActive": true,
       "mustChangePassword": false,
       "mfaEnrolled": false,
-      "securityStamp": "56f6286882083721bfbf8de6244cd0ec",
+      "securityStamp": "d610fa4809a96712fdc30b9574930694",
       "passwordHash": "7b1fdcacef1b97c24f3f0ccbdfd888ebc21603ebd930b50edf62b4fb9b72b7c490c35040835d7ce3d61aa30ff216e586d5facc453c2f82f4470230df99810d70",
       "passwordSalt": "825cd1b32418c15da9dee05875db8aea",
       "failedLoginAttempts": 0,
@@ -284,7 +284,7 @@
       "failedLoginAttempts": 0,
       "lockoutUntil": null,
       "createdAt": "2026-11-15T13:11:52.762Z",
-      "lastLoginAt": "2026-12-02T12:18:06.310Z",
+      "lastLoginAt": "2026-12-02T16:36:20.763Z",
       "lastPasswordChangedAt": "2026-11-16T00:34:21.042Z"
     },
     {
@@ -480,6 +480,16 @@
       "createdAt": 1796213893540,
       "lastActiveAt": 1796213893540,
       "expiresAt": 1796257093540
+    },
+    {
+      "token": "sess-b7ab84f88778d1d510824b0ec36355d04438f0777b8e9498a022d8fb77f89c51",
+      "userId": "usr-officer-rio",
+      "securityStamp": "fcba2f8f4f3bc56a37ad087dacf071ca",
+      "ipAddress": "169.254.169.126",
+      "userAgent": "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Mobile Safari/537.36",
+      "createdAt": 1796229380766,
+      "lastActiveAt": 1796229437875,
+      "expiresAt": 1796272580766
     }
   ],
   "twoPersonRequests": [
@@ -932,6 +942,231 @@
       "approverUserId": "usr-superadmin-02",
       "approverEmail": "secadmin.whms@cgk-airport.co.id",
       "approvedAt": "2026-12-02T12:23:08.921Z"
+    },
+    {
+      "id": "req-2p-1796229640413-88a1cb",
+      "action": "PROMOTE_SUPERADMIN",
+      "actorUserId": "usr-superadmin-01",
+      "actorEmail": "superadmin.whms@cgk-airport.co.id",
+      "targetUserId": "usr-officer-01",
+      "targetEmail": "officer.nurjaya@cgk-airport.co.id",
+      "reason": "Kebutuhan rotasi dinas shift malam SuperAdmin WIII",
+      "createdAt": "2026-12-02T16:40:40.413Z",
+      "expiresAt": "2026-12-03T16:40:40.413Z",
+      "status": "APPROVED",
+      "approverUserId": "usr-superadmin-02",
+      "approverEmail": "secadmin.whms@cgk-airport.co.id",
+      "approvedAt": "2026-12-02T16:40:40.415Z"
+    },
+    {
+      "id": "req-2p-1796229704321-8b3b7d",
+      "action": "PROMOTE_SUPERADMIN",
+      "actorUserId": "usr-superadmin-01",
+      "actorEmail": "superadmin.whms@cgk-airport.co.id",
+      "targetUserId": "usr-officer-01",
+      "targetEmail": "officer.nurjaya@cgk-airport.co.id",
+      "reason": "Kebutuhan rotasi dinas shift malam SuperAdmin WIII",
+      "createdAt": "2026-12-02T16:41:44.321Z",
+      "expiresAt": "2026-12-03T16:41:44.321Z",
+      "status": "APPROVED",
+      "approverUserId": "usr-superadmin-02",
+      "approverEmail": "secadmin.whms@cgk-airport.co.id",
+      "approvedAt": "2026-12-02T16:41:44.324Z"
+    },
+    {
+      "id": "req-2p-1796300282490-f7b524",
+      "action": "PROMOTE_SUPERADMIN",
+      "actorUserId": "usr-superadmin-01",
+      "actorEmail": "superadmin.whms@cgk-airport.co.id",
+      "targetUserId": "usr-officer-01",
+      "targetEmail": "officer.nurjaya@cgk-airport.co.id",
+      "reason": "Kebutuhan rotasi dinas shift malam SuperAdmin WIII",
+      "createdAt": "2026-12-03T12:18:02.490Z",
+      "expiresAt": "2026-12-04T12:18:02.490Z",
+      "status": "APPROVED",
+      "approverUserId": "usr-superadmin-02",
+      "approverEmail": "secadmin.whms@cgk-airport.co.id",
+      "approvedAt": "2026-12-03T12:18:02.493Z"
+    },
+    {
+      "id": "req-2p-1796301060307-dca8a1",
+      "action": "PROMOTE_SUPERADMIN",
+      "actorUserId": "usr-superadmin-01",
+      "actorEmail": "superadmin.whms@cgk-airport.co.id",
+      "targetUserId": "usr-officer-01",
+      "targetEmail": "officer.nurjaya@cgk-airport.co.id",
+      "reason": "Kebutuhan rotasi dinas shift malam SuperAdmin WIII",
+      "createdAt": "2026-12-03T12:31:00.307Z",
+      "expiresAt": "2026-12-04T12:31:00.307Z",
+      "status": "APPROVED",
+      "approverUserId": "usr-superadmin-02",
+      "approverEmail": "secadmin.whms@cgk-airport.co.id",
+      "approvedAt": "2026-12-03T12:31:00.311Z"
+    },
+    {
+      "id": "req-2p-1796301169626-3657b9",
+      "action": "PROMOTE_SUPERADMIN",
+      "actorUserId": "usr-superadmin-01",
+      "actorEmail": "superadmin.whms@cgk-airport.co.id",
+      "targetUserId": "usr-officer-01",
+      "targetEmail": "officer.nurjaya@cgk-airport.co.id",
+      "reason": "Kebutuhan rotasi dinas shift malam SuperAdmin WIII",
+      "createdAt": "2026-12-03T12:32:49.626Z",
+      "expiresAt": "2026-12-04T12:32:49.626Z",
+      "status": "APPROVED",
+      "approverUserId": "usr-superadmin-02",
+      "approverEmail": "secadmin.whms@cgk-airport.co.id",
+      "approvedAt": "2026-12-03T12:32:49.631Z"
+    },
+    {
+      "id": "req-2p-1796301249307-9ff694",
+      "action": "PROMOTE_SUPERADMIN",
+      "actorUserId": "usr-superadmin-01",
+      "actorEmail": "superadmin.whms@cgk-airport.co.id",
+      "targetUserId": "usr-officer-01",
+      "targetEmail": "officer.nurjaya@cgk-airport.co.id",
+      "reason": "Kebutuhan rotasi dinas shift malam SuperAdmin WIII",
+      "createdAt": "2026-12-03T12:34:09.308Z",
+      "expiresAt": "2026-12-04T12:34:09.307Z",
+      "status": "APPROVED",
+      "approverUserId": "usr-superadmin-02",
+      "approverEmail": "secadmin.whms@cgk-airport.co.id",
+      "approvedAt": "2026-12-03T12:34:09.310Z"
+    },
+    {
+      "id": "req-2p-1796304235709-fc5bcb",
+      "action": "PROMOTE_SUPERADMIN",
+      "actorUserId": "usr-superadmin-01",
+      "actorEmail": "superadmin.whms@cgk-airport.co.id",
+      "targetUserId": "usr-officer-01",
+      "targetEmail": "officer.nurjaya@cgk-airport.co.id",
+      "reason": "Kebutuhan rotasi dinas shift malam SuperAdmin WIII",
+      "createdAt": "2026-12-03T13:23:55.709Z",
+      "expiresAt": "2026-12-04T13:23:55.709Z",
+      "status": "APPROVED",
+      "approverUserId": "usr-superadmin-02",
+      "approverEmail": "secadmin.whms@cgk-airport.co.id",
+      "approvedAt": "2026-12-03T13:23:55.712Z"
+    },
+    {
+      "id": "req-2p-1796305668310-b2ecb0",
+      "action": "PROMOTE_SUPERADMIN",
+      "actorUserId": "usr-superadmin-01",
+      "actorEmail": "superadmin.whms@cgk-airport.co.id",
+      "targetUserId": "usr-officer-01",
+      "targetEmail": "officer.nurjaya@cgk-airport.co.id",
+      "reason": "Kebutuhan rotasi dinas shift malam SuperAdmin WIII",
+      "createdAt": "2026-12-03T13:47:48.310Z",
+      "expiresAt": "2026-12-04T13:47:48.310Z",
+      "status": "APPROVED",
+      "approverUserId": "usr-superadmin-02",
+      "approverEmail": "secadmin.whms@cgk-airport.co.id",
+      "approvedAt": "2026-12-03T13:47:48.313Z"
+    },
+    {
+      "id": "req-2p-1796377466151-9a5534",
+      "action": "PROMOTE_SUPERADMIN",
+      "actorUserId": "usr-superadmin-01",
+      "actorEmail": "superadmin.whms@cgk-airport.co.id",
+      "targetUserId": "usr-officer-01",
+      "targetEmail": "officer.nurjaya@cgk-airport.co.id",
+      "reason": "Kebutuhan rotasi dinas shift malam SuperAdmin WIII",
+      "createdAt": "2026-12-04T09:44:26.151Z",
+      "expiresAt": "2026-12-05T09:44:26.151Z",
+      "status": "APPROVED",
+      "approverUserId": "usr-superadmin-02",
+      "approverEmail": "secadmin.whms@cgk-airport.co.id",
+      "approvedAt": "2026-12-04T09:44:26.153Z"
+    },
+    {
+      "id": "req-2p-1796378631910-7f11e4",
+      "action": "PROMOTE_SUPERADMIN",
+      "actorUserId": "usr-superadmin-01",
+      "actorEmail": "superadmin.whms@cgk-airport.co.id",
+      "targetUserId": "usr-officer-01",
+      "targetEmail": "officer.nurjaya@cgk-airport.co.id",
+      "reason": "Kebutuhan rotasi dinas shift malam SuperAdmin WIII",
+      "createdAt": "2026-12-04T10:03:51.910Z",
+      "expiresAt": "2026-12-05T10:03:51.910Z",
+      "status": "APPROVED",
+      "approverUserId": "usr-superadmin-02",
+      "approverEmail": "secadmin.whms@cgk-airport.co.id",
+      "approvedAt": "2026-12-04T10:03:51.912Z"
+    },
+    {
+      "id": "req-2p-1796379145350-de0351",
+      "action": "PROMOTE_SUPERADMIN",
+      "actorUserId": "usr-superadmin-01",
+      "actorEmail": "superadmin.whms@cgk-airport.co.id",
+      "targetUserId": "usr-officer-01",
+      "targetEmail": "officer.nurjaya@cgk-airport.co.id",
+      "reason": "Kebutuhan rotasi dinas shift malam SuperAdmin WIII",
+      "createdAt": "2026-12-04T10:12:25.350Z",
+      "expiresAt": "2026-12-05T10:12:25.350Z",
+      "status": "APPROVED",
+      "approverUserId": "usr-superadmin-02",
+      "approverEmail": "secadmin.whms@cgk-airport.co.id",
+      "approvedAt": "2026-12-04T10:12:25.375Z"
+    },
+    {
+      "id": "req-2p-1796461063088-dc10f6",
+      "action": "PROMOTE_SUPERADMIN",
+      "actorUserId": "usr-superadmin-01",
+      "actorEmail": "superadmin.whms@cgk-airport.co.id",
+      "targetUserId": "usr-officer-01",
+      "targetEmail": "officer.nurjaya@cgk-airport.co.id",
+      "reason": "Kebutuhan rotasi dinas shift malam SuperAdmin WIII",
+      "createdAt": "2026-12-05T08:57:43.088Z",
+      "expiresAt": "2026-12-06T08:57:43.088Z",
+      "status": "APPROVED",
+      "approverUserId": "usr-superadmin-02",
+      "approverEmail": "secadmin.whms@cgk-airport.co.id",
+      "approvedAt": "2026-12-05T08:57:43.090Z"
+    },
+    {
+      "id": "req-2p-1796461151295-ec83f6",
+      "action": "PROMOTE_SUPERADMIN",
+      "actorUserId": "usr-superadmin-01",
+      "actorEmail": "superadmin.whms@cgk-airport.co.id",
+      "targetUserId": "usr-officer-01",
+      "targetEmail": "officer.nurjaya@cgk-airport.co.id",
+      "reason": "Kebutuhan rotasi dinas shift malam SuperAdmin WIII",
+      "createdAt": "2026-12-05T08:59:11.296Z",
+      "expiresAt": "2026-12-06T08:59:11.295Z",
+      "status": "APPROVED",
+      "approverUserId": "usr-superadmin-02",
+      "approverEmail": "secadmin.whms@cgk-airport.co.id",
+      "approvedAt": "2026-12-05T08:59:11.299Z"
+    },
+    {
+      "id": "req-2p-1796461295630-f0563c",
+      "action": "PROMOTE_SUPERADMIN",
+      "actorUserId": "usr-superadmin-01",
+      "actorEmail": "superadmin.whms@cgk-airport.co.id",
+      "targetUserId": "usr-officer-01",
+      "targetEmail": "officer.nurjaya@cgk-airport.co.id",
+      "reason": "Kebutuhan rotasi dinas shift malam SuperAdmin WIII",
+      "createdAt": "2026-12-05T09:01:35.630Z",
+      "expiresAt": "2026-12-06T09:01:35.630Z",
+      "status": "APPROVED",
+      "approverUserId": "usr-superadmin-02",
+      "approverEmail": "secadmin.whms@cgk-airport.co.id",
+      "approvedAt": "2026-12-05T09:01:35.633Z"
+    },
+    {
+      "id": "req-2p-1796462345110-2b31f4",
+      "action": "PROMOTE_SUPERADMIN",
+      "actorUserId": "usr-superadmin-01",
+      "actorEmail": "superadmin.whms@cgk-airport.co.id",
+      "targetUserId": "usr-officer-01",
+      "targetEmail": "officer.nurjaya@cgk-airport.co.id",
+      "reason": "Kebutuhan rotasi dinas shift malam SuperAdmin WIII",
+      "createdAt": "2026-12-05T09:19:05.110Z",
+      "expiresAt": "2026-12-06T09:19:05.110Z",
+      "status": "APPROVED",
+      "approverUserId": "usr-superadmin-02",
+      "approverEmail": "secadmin.whms@cgk-airport.co.id",
+      "approvedAt": "2026-12-05T09:19:05.113Z"
     }
   ],
   "auditLogs": [
@@ -9541,6 +9776,527 @@
       "correlationId": "corr-8caddedaa7b5ed3c",
       "previousHash": "46d5eb726b54d1a20e2c480704e27bf81265fef63a77f0dcf90969bd94976618",
       "rowHash": "77d1c5b4f0aa0a157099a85dab145d0e3b17e3467f06793e80dbefb6bfec0a2f"
+    },
+    {
+      "id": "audit-1796229380768-6df635",
+      "timestamp": "2026-12-02T16:36:20.768Z",
+      "actorUserId": "usr-officer-rio",
+      "actorEmail": "rio.wijayanto@cgk-airport.co.id",
+      "actorIp": "169.254.169.126",
+      "userAgent": "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Mobile Safari/537.36",
+      "action": "AUTH_LOGIN_SUCCESS",
+      "entityType": "Session",
+      "entityId": "sess-b7ab84f88778d1d510824b0ec36355d04438f0777b8e9498a022d8fb77f89c51",
+      "airportId": "GLOBAL",
+      "result": "SUCCESS",
+      "correlationId": "corr-e58566b37377b394",
+      "previousHash": "77d1c5b4f0aa0a157099a85dab145d0e3b17e3467f06793e80dbefb6bfec0a2f",
+      "rowHash": "e2e4623979363369d3cd2a08f077be564700a3d85b6ad9f218f78d22429c8e9e"
+    },
+    {
+      "id": "audit-1796229389563-66ea2c",
+      "timestamp": "2026-12-02T16:36:29.563Z",
+      "actorUserId": "usr-officer-rio",
+      "actorEmail": "rio.wijayanto@cgk-airport.co.id",
+      "actorIp": "169.254.169.126",
+      "userAgent": "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Mobile Safari/537.36",
+      "action": "WBWHI_WILDLIFE_DATASET_SYNC",
+      "entityType": "WildlifeEventDataset",
+      "entityId": "WIII",
+      "airportId": "WIII",
+      "afterValues": {
+        "accepted": 2,
+        "rejected": 0,
+        "matchedActual": 0,
+        "matchedModel": 0,
+        "unmatched": 2
+      },
+      "result": "SUCCESS",
+      "correlationId": "corr-3bbaaf385ab9b147",
+      "previousHash": "e2e4623979363369d3cd2a08f077be564700a3d85b6ad9f218f78d22429c8e9e",
+      "rowHash": "490e8f78a4ea73371f363d6abf4473030b201ff95e6249be1c72ae675f23f96d"
+    },
+    {
+      "id": "audit-1796229426170-54d26d",
+      "timestamp": "2026-12-02T16:37:06.170Z",
+      "actorUserId": "usr-officer-rio",
+      "actorEmail": "rio.wijayanto@cgk-airport.co.id",
+      "actorIp": "169.254.169.126",
+      "userAgent": "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Mobile Safari/537.36",
+      "action": "WBWHI_WILDLIFE_DATASET_SYNC",
+      "entityType": "WildlifeEventDataset",
+      "entityId": "WIII",
+      "airportId": "WIII",
+      "afterValues": {
+        "accepted": 2,
+        "rejected": 0,
+        "matchedActual": 0,
+        "matchedModel": 0,
+        "unmatched": 2
+      },
+      "result": "SUCCESS",
+      "correlationId": "corr-012f50dbc78e44b0",
+      "previousHash": "490e8f78a4ea73371f363d6abf4473030b201ff95e6249be1c72ae675f23f96d",
+      "rowHash": "ae3d03f636d9deac9bd519c31d1aef9b31c6323a314185be0abaeaaa7000de55"
+    },
+    {
+      "id": "audit-1796229437875-491d94",
+      "timestamp": "2026-12-02T16:37:17.876Z",
+      "actorUserId": "usr-officer-rio",
+      "actorEmail": "rio.wijayanto@cgk-airport.co.id",
+      "actorIp": "169.254.169.126",
+      "userAgent": "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Mobile Safari/537.36",
+      "action": "WBWHI_WILDLIFE_DATASET_SYNC",
+      "entityType": "WildlifeEventDataset",
+      "entityId": "WIII",
+      "airportId": "WIII",
+      "afterValues": {
+        "accepted": 2,
+        "rejected": 0,
+        "matchedActual": 0,
+        "matchedModel": 0,
+        "unmatched": 2
+      },
+      "result": "SUCCESS",
+      "correlationId": "corr-df0d290b08169e3c",
+      "previousHash": "ae3d03f636d9deac9bd519c31d1aef9b31c6323a314185be0abaeaaa7000de55",
+      "rowHash": "cffe7fa5166869171e17a5ac78210ee045219995ea724dda519ccdf149d745ca"
+    },
+    {
+      "id": "audit-1796229640432-e2ab22",
+      "timestamp": "2026-12-02T16:40:40.432Z",
+      "actorUserId": "usr-superadmin-01",
+      "actorEmail": "superadmin.whms@cgk-airport.co.id",
+      "actorIp": "192.168.1.10",
+      "userAgent": "IntegrationTest/1.0",
+      "action": "RISK_RULES_EDITED",
+      "entityType": "RiskRule",
+      "entityId": "RULE_THERMAL_SOARING_CONDITIONS",
+      "airportId": "WIII",
+      "beforeValues": {
+        "minThermalHeightM": 750
+      },
+      "afterValues": {
+        "minThermalHeightM": 800
+      },
+      "result": "SUCCESS",
+      "correlationId": "corr-c0d50b36553328be",
+      "previousHash": "cffe7fa5166869171e17a5ac78210ee045219995ea724dda519ccdf149d745ca",
+      "rowHash": "9759ac849bd12f1404d4ea54ea022c167c98ef85c88a3fcfcdb35aa5f007ed7a"
+    },
+    {
+      "id": "audit-1796229704342-eb0820",
+      "timestamp": "2026-12-02T16:41:44.342Z",
+      "actorUserId": "usr-superadmin-01",
+      "actorEmail": "superadmin.whms@cgk-airport.co.id",
+      "actorIp": "192.168.1.10",
+      "userAgent": "IntegrationTest/1.0",
+      "action": "RISK_RULES_EDITED",
+      "entityType": "RiskRule",
+      "entityId": "RULE_THERMAL_SOARING_CONDITIONS",
+      "airportId": "WIII",
+      "beforeValues": {
+        "minThermalHeightM": 750
+      },
+      "afterValues": {
+        "minThermalHeightM": 800
+      },
+      "result": "SUCCESS",
+      "correlationId": "corr-15bc21c4c8003222",
+      "previousHash": "9759ac849bd12f1404d4ea54ea022c167c98ef85c88a3fcfcdb35aa5f007ed7a",
+      "rowHash": "f5802ce578f47b17568eaf5c424b1018022ae37b5ea4131b2a1a33b441c7188c"
+    },
+    {
+      "id": "audit-1796300282509-9dd54b",
+      "timestamp": "2026-12-03T12:18:02.509Z",
+      "actorUserId": "usr-superadmin-01",
+      "actorEmail": "superadmin.whms@cgk-airport.co.id",
+      "actorIp": "192.168.1.10",
+      "userAgent": "IntegrationTest/1.0",
+      "action": "RISK_RULES_EDITED",
+      "entityType": "RiskRule",
+      "entityId": "RULE_THERMAL_SOARING_CONDITIONS",
+      "airportId": "WIII",
+      "beforeValues": {
+        "minThermalHeightM": 750
+      },
+      "afterValues": {
+        "minThermalHeightM": 800
+      },
+      "result": "SUCCESS",
+      "correlationId": "corr-375f04d08a67eeab",
+      "previousHash": "f5802ce578f47b17568eaf5c424b1018022ae37b5ea4131b2a1a33b441c7188c",
+      "rowHash": "9f8f16d6a64cb8cb9fffd8e7f57fb526c9ff12b6bf068a6f0b09e238737aac77"
+    },
+    {
+      "id": "audit-1796301060331-581f6c",
+      "timestamp": "2026-12-03T12:31:00.331Z",
+      "actorUserId": "usr-superadmin-01",
+      "actorEmail": "superadmin.whms@cgk-airport.co.id",
+      "actorIp": "192.168.1.10",
+      "userAgent": "IntegrationTest/1.0",
+      "action": "RISK_RULES_EDITED",
+      "entityType": "RiskRule",
+      "entityId": "RULE_THERMAL_SOARING_CONDITIONS",
+      "airportId": "WIII",
+      "beforeValues": {
+        "minThermalHeightM": 750
+      },
+      "afterValues": {
+        "minThermalHeightM": 800
+      },
+      "result": "SUCCESS",
+      "correlationId": "corr-b86a37577f76fba6",
+      "previousHash": "9f8f16d6a64cb8cb9fffd8e7f57fb526c9ff12b6bf068a6f0b09e238737aac77",
+      "rowHash": "f99bd840826ada6a668a334418135d9268d050814cf95f92ca42e3dfb2e9bf61"
+    },
+    {
+      "id": "audit-1796301169701-cd5552",
+      "timestamp": "2026-12-03T12:32:49.701Z",
+      "actorUserId": "usr-superadmin-01",
+      "actorEmail": "superadmin.whms@cgk-airport.co.id",
+      "actorIp": "192.168.1.10",
+      "userAgent": "IntegrationTest/1.0",
+      "action": "RISK_RULES_EDITED",
+      "entityType": "RiskRule",
+      "entityId": "RULE_THERMAL_SOARING_CONDITIONS",
+      "airportId": "WIII",
+      "beforeValues": {
+        "minThermalHeightM": 750
+      },
+      "afterValues": {
+        "minThermalHeightM": 800
+      },
+      "result": "SUCCESS",
+      "correlationId": "corr-677f9cc18b0908da",
+      "previousHash": "f99bd840826ada6a668a334418135d9268d050814cf95f92ca42e3dfb2e9bf61",
+      "rowHash": "eaccaa689a5631337e4512c50be06e705f78764a88d48b7a83ea72c0c85f6a7a"
+    },
+    {
+      "id": "audit-1796301249329-81afd2",
+      "timestamp": "2026-12-03T12:34:09.329Z",
+      "actorUserId": "usr-superadmin-01",
+      "actorEmail": "superadmin.whms@cgk-airport.co.id",
+      "actorIp": "192.168.1.10",
+      "userAgent": "IntegrationTest/1.0",
+      "action": "RISK_RULES_EDITED",
+      "entityType": "RiskRule",
+      "entityId": "RULE_THERMAL_SOARING_CONDITIONS",
+      "airportId": "WIII",
+      "beforeValues": {
+        "minThermalHeightM": 750
+      },
+      "afterValues": {
+        "minThermalHeightM": 800
+      },
+      "result": "SUCCESS",
+      "correlationId": "corr-f52bd635d38db955",
+      "previousHash": "eaccaa689a5631337e4512c50be06e705f78764a88d48b7a83ea72c0c85f6a7a",
+      "rowHash": "96f233e73bbc4adceff5e2795c3992b2c58e3aa41be24b6ace8fac74349ae490"
+    },
+    {
+      "id": "audit-1796304235729-a98779",
+      "timestamp": "2026-12-03T13:23:55.729Z",
+      "actorUserId": "usr-superadmin-01",
+      "actorEmail": "superadmin.whms@cgk-airport.co.id",
+      "actorIp": "192.168.1.10",
+      "userAgent": "IntegrationTest/1.0",
+      "action": "RISK_RULES_EDITED",
+      "entityType": "RiskRule",
+      "entityId": "RULE_THERMAL_SOARING_CONDITIONS",
+      "airportId": "WIII",
+      "beforeValues": {
+        "minThermalHeightM": 750
+      },
+      "afterValues": {
+        "minThermalHeightM": 800
+      },
+      "result": "SUCCESS",
+      "correlationId": "corr-cc3f141e3b392ed2",
+      "previousHash": "96f233e73bbc4adceff5e2795c3992b2c58e3aa41be24b6ace8fac74349ae490",
+      "rowHash": "b284027fbd54c04bb3c6408770aaa384abe3d2eab6755fdac6102c5ded66b8c7"
+    },
+    {
+      "id": "audit-1796305668329-c6f8a2",
+      "timestamp": "2026-12-03T13:47:48.329Z",
+      "actorUserId": "usr-superadmin-01",
+      "actorEmail": "superadmin.whms@cgk-airport.co.id",
+      "actorIp": "192.168.1.10",
+      "userAgent": "IntegrationTest/1.0",
+      "action": "RISK_RULES_EDITED",
+      "entityType": "RiskRule",
+      "entityId": "RULE_THERMAL_SOARING_CONDITIONS",
+      "airportId": "WIII",
+      "beforeValues": {
+        "minThermalHeightM": 750
+      },
+      "afterValues": {
+        "minThermalHeightM": 800
+      },
+      "result": "SUCCESS",
+      "correlationId": "corr-9cf52377d2b1dfc0",
+      "previousHash": "b284027fbd54c04bb3c6408770aaa384abe3d2eab6755fdac6102c5ded66b8c7",
+      "rowHash": "016ef897970a404d7700f6b549f74625c5de9f86b7d4ec55da2879c56fc4462a"
+    },
+    {
+      "id": "audit-1796377466186-436f93",
+      "timestamp": "2026-12-04T09:44:26.186Z",
+      "actorUserId": "usr-superadmin-01",
+      "actorEmail": "superadmin.whms@cgk-airport.co.id",
+      "actorIp": "192.168.1.10",
+      "userAgent": "IntegrationTest/1.0",
+      "action": "RISK_RULES_EDITED",
+      "entityType": "RiskRule",
+      "entityId": "RULE_THERMAL_SOARING_CONDITIONS",
+      "airportId": "WIII",
+      "beforeValues": {
+        "minThermalHeightM": 750
+      },
+      "afterValues": {
+        "minThermalHeightM": 800
+      },
+      "result": "SUCCESS",
+      "correlationId": "corr-b7db7cc2fecd4ac8",
+      "previousHash": "016ef897970a404d7700f6b549f74625c5de9f86b7d4ec55da2879c56fc4462a",
+      "rowHash": "e65d7e2585cea638a8a05b1764cf4ba839e20684c1a70c925c8ec75acbc0f1a6"
+    },
+    {
+      "id": "audit-1796378631976-9aff84",
+      "timestamp": "2026-12-04T10:03:51.976Z",
+      "actorUserId": "usr-superadmin-01",
+      "actorEmail": "superadmin.whms@cgk-airport.co.id",
+      "actorIp": "192.168.1.10",
+      "userAgent": "IntegrationTest/1.0",
+      "action": "RISK_RULES_EDITED",
+      "entityType": "RiskRule",
+      "entityId": "RULE_THERMAL_SOARING_CONDITIONS",
+      "airportId": "WIII",
+      "beforeValues": {
+        "minThermalHeightM": 750
+      },
+      "afterValues": {
+        "minThermalHeightM": 800
+      },
+      "result": "SUCCESS",
+      "correlationId": "corr-28666369588e21ba",
+      "previousHash": "e65d7e2585cea638a8a05b1764cf4ba839e20684c1a70c925c8ec75acbc0f1a6",
+      "rowHash": "d4042ae0eacf873b73ca7f6d8fe9ca444cf8fc0a91c0e343b0142565c7244cac"
+    },
+    {
+      "id": "audit-1796379145400-60962b",
+      "timestamp": "2026-12-04T10:12:25.400Z",
+      "actorUserId": "usr-superadmin-01",
+      "actorEmail": "superadmin.whms@cgk-airport.co.id",
+      "actorIp": "192.168.1.10",
+      "userAgent": "IntegrationTest/1.0",
+      "action": "RISK_RULES_EDITED",
+      "entityType": "RiskRule",
+      "entityId": "RULE_THERMAL_SOARING_CONDITIONS",
+      "airportId": "WIII",
+      "beforeValues": {
+        "minThermalHeightM": 750
+      },
+      "afterValues": {
+        "minThermalHeightM": 800
+      },
+      "result": "SUCCESS",
+      "correlationId": "corr-1474b670da8d35d0",
+      "previousHash": "d4042ae0eacf873b73ca7f6d8fe9ca444cf8fc0a91c0e343b0142565c7244cac",
+      "rowHash": "dff71f2f1318b9e37076e950bb9b907404cc4716391f005ff2d0d2245f212d44"
+    },
+    {
+      "id": "audit-1796459719889-d8176d",
+      "timestamp": "2026-12-05T08:35:19.889Z",
+      "actorUserId": "FOzYqPVEmNZQtLvDQ3cNY63Ebrl2",
+      "actorEmail": "riowijayanto1991@gmail.com",
+      "actorIp": "169.254.169.126",
+      "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36",
+      "action": "LOGIN_SUCCESS",
+      "entityType": "SESSION",
+      "entityId": "FOzYqPVEmNZQtLvDQ3cNY63Ebrl2",
+      "airportId": "WIII",
+      "afterValues": {
+        "actorRole": "SuperAdmin",
+        "isTestAccount": false
+      },
+      "result": "SUCCESS",
+      "correlationId": "corr-198365dddb62476c",
+      "previousHash": "dff71f2f1318b9e37076e950bb9b907404cc4716391f005ff2d0d2245f212d44",
+      "rowHash": "eaf20b8cefc7be3d1f0bcec69abfd37d148ddc87b5acac5cf2a7175b6536ee44"
+    },
+    {
+      "id": "audit-1796461063109-f17b34",
+      "timestamp": "2026-12-05T08:57:43.109Z",
+      "actorUserId": "usr-superadmin-01",
+      "actorEmail": "superadmin.whms@cgk-airport.co.id",
+      "actorIp": "192.168.1.10",
+      "userAgent": "IntegrationTest/1.0",
+      "action": "RISK_RULES_EDITED",
+      "entityType": "RiskRule",
+      "entityId": "RULE_THERMAL_SOARING_CONDITIONS",
+      "airportId": "WIII",
+      "beforeValues": {
+        "minThermalHeightM": 750
+      },
+      "afterValues": {
+        "minThermalHeightM": 800
+      },
+      "result": "SUCCESS",
+      "correlationId": "corr-01d7e69adece98f1",
+      "previousHash": "eaf20b8cefc7be3d1f0bcec69abfd37d148ddc87b5acac5cf2a7175b6536ee44",
+      "rowHash": "63e239aafacae21e9b7a3556873169595c069e017aa6282c6928ec0b2f156acc"
+    },
+    {
+      "id": "audit-1796461151351-120e21",
+      "timestamp": "2026-12-05T08:59:11.351Z",
+      "actorUserId": "usr-superadmin-01",
+      "actorEmail": "superadmin.whms@cgk-airport.co.id",
+      "actorIp": "192.168.1.10",
+      "userAgent": "IntegrationTest/1.0",
+      "action": "RISK_RULES_EDITED",
+      "entityType": "RiskRule",
+      "entityId": "RULE_THERMAL_SOARING_CONDITIONS",
+      "airportId": "WIII",
+      "beforeValues": {
+        "minThermalHeightM": 750
+      },
+      "afterValues": {
+        "minThermalHeightM": 800
+      },
+      "result": "SUCCESS",
+      "correlationId": "corr-caee3be5905ce51a",
+      "previousHash": "63e239aafacae21e9b7a3556873169595c069e017aa6282c6928ec0b2f156acc",
+      "rowHash": "fe0960e6e07bd543d07e221e2678f0d819df65bf87ae2d70fcac343c0fd0a935"
+    },
+    {
+      "id": "audit-1796461295650-3201ae",
+      "timestamp": "2026-12-05T09:01:35.650Z",
+      "actorUserId": "usr-superadmin-01",
+      "actorEmail": "superadmin.whms@cgk-airport.co.id",
+      "actorIp": "192.168.1.10",
+      "userAgent": "IntegrationTest/1.0",
+      "action": "RISK_RULES_EDITED",
+      "entityType": "RiskRule",
+      "entityId": "RULE_THERMAL_SOARING_CONDITIONS",
+      "airportId": "WIII",
+      "beforeValues": {
+        "minThermalHeightM": 750
+      },
+      "afterValues": {
+        "minThermalHeightM": 800
+      },
+      "result": "SUCCESS",
+      "correlationId": "corr-0ae1e02bbac59e8a",
+      "previousHash": "fe0960e6e07bd543d07e221e2678f0d819df65bf87ae2d70fcac343c0fd0a935",
+      "rowHash": "7ca740c43f2b650161dbdb0347e621c725e257673e76dd9f002ccdd6ca8cd3c6"
+    },
+    {
+      "id": "audit-1796461303090-793895",
+      "timestamp": "2026-12-05T09:01:43.090Z",
+      "actorUserId": "petugas-test-uid",
+      "actorEmail": "petugas@apindonesia.co.id",
+      "actorIp": "127.0.0.1",
+      "userAgent": "node",
+      "action": "AUTHORIZATION_DENIED",
+      "entityType": "Permission",
+      "entityId": "Users.Manage",
+      "airportId": "GLOBAL",
+      "beforeValues": {
+        "requiredPermission": "Users.Manage",
+        "userRole": "WildlifeOfficer"
+      },
+      "result": "DENIED",
+      "correlationId": "corr-c69bf56d182c6e4b",
+      "previousHash": "7ca740c43f2b650161dbdb0347e621c725e257673e76dd9f002ccdd6ca8cd3c6",
+      "rowHash": "baa4dcd2e41a90c742230c64bf907b9a2b95ac2b79e4d1732f9f5830e8043f78"
+    },
+    {
+      "id": "audit-1796461303096-36680a",
+      "timestamp": "2026-12-05T09:01:43.096Z",
+      "actorUserId": "petugas-test-uid",
+      "actorEmail": "petugas@apindonesia.co.id",
+      "actorIp": "127.0.0.1",
+      "userAgent": "node",
+      "action": "ROLE_AUTHORIZATION_DENIED",
+      "entityType": "Endpoint",
+      "entityId": "/api/test-rbac/approve-thresholds",
+      "airportId": "GLOBAL",
+      "beforeValues": {
+        "requiredRoles": [
+          "SuperAdmin",
+          "AirportAdmin"
+        ],
+        "userRole": "WildlifeOfficer"
+      },
+      "result": "DENIED",
+      "correlationId": "corr-b11cff8aee3bc3e7",
+      "previousHash": "baa4dcd2e41a90c742230c64bf907b9a2b95ac2b79e4d1732f9f5830e8043f78",
+      "rowHash": "7c0395286a42c10424598f6e91168dd2f23cd808263d1fad499cb5b7655ff7fc"
+    },
+    {
+      "id": "audit-1796462345136-6d6be7",
+      "timestamp": "2026-12-05T09:19:05.136Z",
+      "actorUserId": "usr-superadmin-01",
+      "actorEmail": "superadmin.whms@cgk-airport.co.id",
+      "actorIp": "192.168.1.10",
+      "userAgent": "IntegrationTest/1.0",
+      "action": "RISK_RULES_EDITED",
+      "entityType": "RiskRule",
+      "entityId": "RULE_THERMAL_SOARING_CONDITIONS",
+      "airportId": "WIII",
+      "beforeValues": {
+        "minThermalHeightM": 750
+      },
+      "afterValues": {
+        "minThermalHeightM": 800
+      },
+      "result": "SUCCESS",
+      "correlationId": "corr-b35fcfea8a6f42d1",
+      "previousHash": "7c0395286a42c10424598f6e91168dd2f23cd808263d1fad499cb5b7655ff7fc",
+      "rowHash": "1bcdb6bc0fc37a1eca0c216cc980778da793b1a8ffe4e7d1cc1602108c2eb605"
+    },
+    {
+      "id": "audit-1796462356995-f4e362",
+      "timestamp": "2026-12-05T09:19:16.996Z",
+      "actorUserId": "petugas-test-uid",
+      "actorEmail": "petugas@apindonesia.co.id",
+      "actorIp": "127.0.0.1",
+      "userAgent": "node",
+      "action": "AUTHORIZATION_DENIED",
+      "entityType": "Permission",
+      "entityId": "Users.Manage",
+      "airportId": "GLOBAL",
+      "beforeValues": {
+        "requiredPermission": "Users.Manage",
+        "userRole": "WildlifeOfficer"
+      },
+      "result": "DENIED",
+      "correlationId": "corr-e57aa355b5e35750",
+      "previousHash": "1bcdb6bc0fc37a1eca0c216cc980778da793b1a8ffe4e7d1cc1602108c2eb605",
+      "rowHash": "ddadf77bc23e0708aeed4a23f8ac14c161359cc6ff9623391590a6f0c84fc2f0"
+    },
+    {
+      "id": "audit-1796462357000-5eaa9f",
+      "timestamp": "2026-12-05T09:19:17.000Z",
+      "actorUserId": "petugas-test-uid",
+      "actorEmail": "petugas@apindonesia.co.id",
+      "actorIp": "127.0.0.1",
+      "userAgent": "node",
+      "action": "ROLE_AUTHORIZATION_DENIED",
+      "entityType": "Endpoint",
+      "entityId": "/api/test-rbac/approve-thresholds",
+      "airportId": "GLOBAL",
+      "beforeValues": {
+        "requiredRoles": [
+          "SuperAdmin",
+          "AirportAdmin"
+        ],
+        "userRole": "WildlifeOfficer"
+      },
+      "result": "DENIED",
+      "correlationId": "corr-05292a72775f4530",
+      "previousHash": "ddadf77bc23e0708aeed4a23f8ac14c161359cc6ff9623391590a6f0c84fc2f0",
+      "rowHash": "ed2dbdc82f26a991954a425a813fbe46d57f68850f5d8e8aadb7713c4243b92d"
     }
   ]
 }

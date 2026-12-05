@@ -111,6 +111,8 @@ const PhotoPreviewGallery: React.FC<PhotoPreviewGalleryProps> = ({
   );
 };
 
+import { useAuth } from '../context/AuthContext';
+
 interface ReportPreviewModalProps {
   isOpen: boolean;
   onClose: () => void;
@@ -129,8 +131,11 @@ export const ReportPreviewModal: React.FC<ReportPreviewModalProps> = ({
   reportData,
   onOpenBroadcast,
   onEditReport,
+  onSaveReportSignature,
   sequentialDocNumber
 }) => {
+  const { user, isAdmin, isSupervisor } = useAuth();
+  const canApproveSupervisor = isAdmin || isSupervisor;
   const [selectedPhoto, setSelectedPhoto] = useState<string | null>(null);
   const [logoDataUrl, setLogoDataUrl] = useState<string>('');
   const [sealDataUrl, setSealDataUrl] = useState<string>('');
@@ -203,6 +208,11 @@ export const ReportPreviewModal: React.FC<ReportPreviewModalProps> = ({
                   <span className="text-[10px] bg-amber-500 text-slate-950 px-2 py-0.5 rounded-full font-black flex items-center gap-1 uppercase tracking-wider shadow-xs">
                     <Bookmark className="w-2.5 h-2.5 fill-current" />
                     DRAFT SEMENTARA
+                  </span>
+                )}
+                {reportData.isTestData && (
+                  <span className="text-[10px] bg-amber-200 text-amber-950 px-2 py-0.5 rounded font-black uppercase tracking-wider">
+                    DATA UJI
                   </span>
                 )}
               </div>
@@ -1135,7 +1145,29 @@ export const ReportPreviewModal: React.FC<ReportPreviewModalProps> = ({
                               <p className="text-[10px] text-slate-500">Supervisor / Lead WHU</p>
                             </div>
 
-                            <div className="my-2 h-14" />
+                            <div className="my-2 min-h-[56px] flex flex-col justify-center">
+                              {sup?.signedAt ? (
+                                <div className="text-[10px] text-emerald-700 font-bold bg-emerald-50 border border-emerald-200 rounded px-2 py-1 inline-block">
+                                  DISAHKAN DIGITAL • {new Date(sup.signedAt).toLocaleString('id-ID')}
+                                </div>
+                              ) : canApproveSupervisor && onSaveReportSignature && !reportData.isDraft ? (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    onSaveReportSignature(reportType, reportData.id, 'supervisor', {
+                                      signerName: user?.fullName || 'Supervisor WHU',
+                                      signerNipp: user?.nip || '-',
+                                      signerRole: user?.jabatan || 'Supervisor / Pleton Commander',
+                                      signedAt: new Date().toISOString(),
+                                      verificationHash: `AP-WHU-SUP-${Date.now().toString(36).toUpperCase()}`
+                                    })
+                                  }
+                                  className="no-print px-2.5 py-1.5 rounded bg-sky-700 hover:bg-sky-600 text-white text-[11px] font-bold cursor-pointer transition"
+                                >
+                                  Sahkan Laporan (Supervisor)
+                                </button>
+                              ) : null}
+                            </div>
 
                             <div>
                               <p className="font-bold text-slate-900 underline text-[11px]">( {name} )</p>
@@ -1169,11 +1201,33 @@ export const ReportPreviewModal: React.FC<ReportPreviewModalProps> = ({
                   <div className="border border-slate-200 rounded-lg p-3 bg-slate-50/60 flex flex-col justify-between">
                     <div>
                       <p className="text-[10px] font-bold text-slate-500 uppercase">Pengesahan / Verifikasi:</p>
-                      <p className="font-bold text-slate-900 mt-0.5">Wildlife Hazard Department Head</p>
+                      <p className="font-bold text-slate-900 mt-0.5">Wildlife Hazard Department Head / Supervisor</p>
                       <p className="text-[10px] text-slate-500">PT Angkasa Pura Indonesia</p>
                     </div>
 
-                    <div className="my-2.5 h-16" />
+                    <div className="my-2.5 min-h-[64px] flex flex-col justify-center items-start">
+                      {sup?.signedAt ? (
+                        <div className="text-[10px] text-emerald-700 font-bold bg-emerald-50 border border-emerald-200 rounded px-2.5 py-1">
+                          ✓ DISAHKAN DIGITAL • {new Date(sup.signedAt).toLocaleString('id-ID')}
+                        </div>
+                      ) : canApproveSupervisor && onSaveReportSignature && !reportData.isDraft ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onSaveReportSignature(reportType, reportData.id, 'supervisor', {
+                              signerName: user?.fullName || 'Supervisor WHU',
+                              signerNipp: user?.nip || '-',
+                              signerRole: user?.jabatan || 'Supervisor / Pleton Commander',
+                              signedAt: new Date().toISOString(),
+                              verificationHash: `AP-WHU-SUP-${Date.now().toString(36).toUpperCase()}`
+                            })
+                          }
+                          className="no-print px-3 py-2 rounded-lg bg-sky-700 hover:bg-sky-600 text-white text-xs font-bold cursor-pointer transition shadow-xs"
+                        >
+                          Sahkan Laporan (Supervisor)
+                        </button>
+                      ) : null}
+                    </div>
 
                     <div className="pt-2 border-t border-slate-200">
                       <p className="font-bold text-slate-900 text-sm">( {supName} )</p>

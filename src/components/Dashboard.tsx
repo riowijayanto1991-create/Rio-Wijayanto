@@ -55,6 +55,7 @@ import { WildlifeHotspotMap } from './WildlifeHotspotMap';
 import { WildlifeStrikeMonthlyChart } from './WildlifeStrikeMonthlyChart';
 import { WildlifeStrikePopulationDashboard } from './WildlifeStrikePopulationDashboard';
 import { WeatherBirdActivityWidget } from './WeatherBirdActivityWidget';
+import type { WbwhiSection } from './wbwhi/WeatherIntelligenceHub';
 import { exportPatrolPDF, exportOccurrencePDF, exportStrikePDF, exportVehiclePDF } from '../utils/pdfExport';
 import { exportSinglePatrolToExcel } from '../utils/excelExport';
 import { extractGridCode } from '../utils/gridMapUtils';
@@ -72,6 +73,7 @@ import {
   ReportKkopMatch
 } from '../types/kkop';
 import { cloneDefaultKkopConfig } from '../config/defaultKkopConfig';
+import { useAuth } from '../context/AuthContext';
 
 interface DashboardProps {
   patrols: PatrolReport[];
@@ -90,7 +92,7 @@ interface DashboardProps {
   onOpenDutyRoster?: () => void;
   onOpenUploadRoster?: () => void;
   onOpenKkopAdmin?: () => void;
-  onOpenWeatherIntelligence?: () => void;
+  onOpenWeatherIntelligence?: (section?: WbwhiSection) => void;
   onCreateReportWithLocation?: (type: 'occurrence' | 'strike', locationData: {
     latitude: number;
     longitude: number;
@@ -121,6 +123,8 @@ export const Dashboard: React.FC<DashboardProps> = ({
   onOpenWeatherIntelligence,
   onCreateReportWithLocation
 }) => {
+  const { user, isAdmin, isSupervisor } = useAuth();
+  const canUploadDocs = isAdmin || isSupervisor;
   const activeDuty = getActiveDutyInfo();
   // Period selector: default to current running month (Bulan Berjalan)
   const currentMonthIdx = new Date().getMonth();
@@ -128,6 +132,11 @@ export const Dashboard: React.FC<DashboardProps> = ({
   const [selectedMonth, setSelectedMonth] = useState<number>(currentMonthIdx);
   const [selectedYear, setSelectedYear] = useState<number>(currentYearVal);
   const [isAllTimeFilter, setIsAllTimeFilter] = useState<boolean>(false);
+  const [showTestData, setShowTestData] = useState<boolean>(() => Boolean(user?.isTestAccount));
+
+  useEffect(() => {
+    setShowTestData(Boolean(user?.isTestAccount));
+  }, [user?.isTestAccount]);
 
   // Active Roster Personnel State & Real-Time Sync across devices
   const [activePersonnel, setActivePersonnel] = useState<Record<'ALPHA' | 'BRAVO' | 'CHARLIE' | 'DELTA', RosterPersonnel[]>>(getActiveRosterPersonnel());
@@ -135,6 +144,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
   const [editDraft, setEditDraft] = useState<Record<'ALPHA' | 'BRAVO' | 'CHARLIE' | 'DELTA', RosterPersonnel[]>>(getActiveRosterPersonnel());
   const [saveLoading, setSaveLoading] = useState<boolean>(false);
   const [personnelFeedback, setPersonnelFeedback] = useState<string | null>(null);
+  const [personnelError, setPersonnelError] = useState<string | null>(null);
   const [is4PletonExpanded, setIs4PletonExpanded] = useState<boolean>(false);
 
   // KKOP lazy/cached state for filtering and recap
@@ -245,15 +255,26 @@ export const Dashboard: React.FC<DashboardProps> = ({
     return !!match && match.matchedSurfaceNames.includes(selectedKkopFilter);
   };
 
+  // Isolasi data uji vs produksi: produksi hanya menampilkan !isTestData kecuali toggle aktif
+  const visiblePatrols = patrols.filter((p) => (showTestData ? true : !p.isTestData));
+  const visibleOccurrences = occurrences.filter((o) => (showTestData ? true : !o.isTestData));
+  const visibleStrikes = strikes.filter((s) => (showTestData ? true : !s.isTestData));
+  const visibleVehicles = vehicles.filter((v) => (showTestData ? true : !v.isTestData));
+  const hiddenTestCount =
+    patrols.filter((p) => p.isTestData).length +
+    occurrences.filter((o) => o.isTestData).length +
+    strikes.filter((s) => s.isTestData).length +
+    vehicles.filter((v) => v.isTestData).length;
+
   // Filtered operational datasets based on current running month & KKOP filter
-  const periodPatrols = patrols.filter(p => isReportInSelectedMonth(p.hariTanggal, p.createdAt));
-  const periodOccurrences = occurrences.filter(o => isReportInSelectedMonth(o.hariTanggal, o.createdAt));
-  const periodStrikes = strikes.filter(s => isReportInSelectedMonth(s.hariTanggal, s.createdAt));
+  const periodPatrols = visiblePatrols.filter(p => isReportInSelectedMonth(p.hariTanggal, p.createdAt));
+  const periodOccurrences = visibleOccurrences.filter(o => isReportInSelectedMonth(o.hariTanggal, o.createdAt));
+  const periodStrikes = visibleStrikes.filter(s => isReportInSelectedMonth(s.hariTanggal, s.createdAt));
 
   const activePatrols = periodPatrols.filter(matchesKkopFilter);
   const activeOccurrences = periodOccurrences.filter(matchesKkopFilter);
   const activeStrikes = periodStrikes.filter(matchesKkopFilter);
-  const activeVehicles = vehicles.filter(v => isReportInSelectedMonth(v.hariTanggal, v.createdAt));
+  const activeVehicles = visibleVehicles.filter(v => isReportInSelectedMonth(v.hariTanggal, v.createdAt));
 
   // Rekap Laporan per Kawasan KKOP & per Runway (menggunakan periode terpilih)
   const kkopRecap = useMemo(() => {
@@ -313,11 +334,11 @@ export const Dashboard: React.FC<DashboardProps> = ({
     };
   }, [periodPatrols, periodOccurrences, periodStrikes, kkopSurfaces, kkopConfig]);
 
-  // Count pending drafts across all reports
-  const pendingDraftPatrols = patrols.filter(p => p.isDraft);
-  const pendingDraftOccurrences = occurrences.filter(o => o.isDraft);
-  const pendingDraftStrikes = strikes.filter(s => s.isDraft);
-  const pendingDraftVehicles = vehicles.filter(v => v.isDraft);
+  // Count pending drafts across all visible reports
+  const pendingDraftPatrols = visiblePatrols.filter(p => p.isDraft);
+  const pendingDraftOccurrences = visibleOccurrences.filter(o => o.isDraft);
+  const pendingDraftStrikes = visibleStrikes.filter(s => s.isDraft);
+  const pendingDraftVehicles = visibleVehicles.filter(v => v.isDraft);
   const totalPendingDrafts = pendingDraftPatrols.length + pendingDraftOccurrences.length + pendingDraftStrikes.length + pendingDraftVehicles.length;
 
   const totalPatrols = activePatrols.length;
@@ -390,12 +411,12 @@ export const Dashboard: React.FC<DashboardProps> = ({
 
         {/* Dedicated Manual Input & Recap Workspace */}
         <WildlifeStrikePopulationDashboard
-          patrols={patrols}
-          occurrences={occurrences}
-          strikes={strikes}
+          patrols={visiblePatrols}
+          occurrences={visibleOccurrences}
+          strikes={visibleStrikes}
           monthlyDocuments={monthlyDocuments}
           onNavigateToForm={onNavigateToForm}
-          onOpenUploadMonthly={onOpenUploadMonthly}
+          onOpenUploadMonthly={canUploadDocs ? onOpenUploadMonthly : undefined}
         />
       </div>
     );
@@ -547,6 +568,21 @@ export const Dashboard: React.FC<DashboardProps> = ({
               </option>
             ))}
           </select>
+
+          {(hiddenTestCount > 0 || user?.isTestAccount) && (
+            <button
+              type="button"
+              onClick={() => setShowTestData((v) => !v)}
+              className={`px-2.5 py-1 rounded-lg text-xs font-bold transition cursor-pointer border ${
+                showTestData
+                  ? 'bg-amber-500 text-slate-950 border-amber-600'
+                  : 'bg-slate-100 dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+              }`}
+              title="Pisahkan data uji dari data produksi operasional"
+            >
+              {showTestData ? 'Mode Data Uji: Tampil' : `Data Produksi (${hiddenTestCount} Data Uji Tersembunyi)`}
+            </button>
+          )}
         </div>
 
         {/* Ringkasan 1 Baris */}
@@ -621,9 +657,9 @@ export const Dashboard: React.FC<DashboardProps> = ({
 
         {/* Card 2: WHR — Wildlife Hazard Report */}
         <div 
-          onClick={() => occurrences.length > 0 && handleJumpToGrid(occurrences[0].gridLocation, occurrences[0].lokasi)}
+          onClick={() => activeOccurrences.length > 0 && handleJumpToGrid(activeOccurrences[0].gridLocation, activeOccurrences[0].lokasi)}
           className={`bg-white dark:bg-slate-800 p-3 sm:p-3.5 rounded-xl border border-slate-200 dark:border-slate-700 shadow-2xs hover:border-slate-300 dark:hover:border-slate-600 transition ${
-            occurrences.length > 0 ? 'cursor-pointer hover:border-amber-400 group' : ''
+            activeOccurrences.length > 0 ? 'cursor-pointer hover:border-amber-400 group' : ''
           }`}
           title="WHR — Wildlife Hazard Report: identifikasi bahaya, evaluasi risiko, dan mitigasi"
         >
@@ -639,16 +675,16 @@ export const Dashboard: React.FC<DashboardProps> = ({
               <span className="text-[11px] text-slate-500 dark:text-slate-400">Kejadian</span>
             </div>
             <p className="text-[11px] text-amber-600 dark:text-amber-400 font-medium mt-0.5 truncate">
-              {occurrences.filter(o => o.status === 'Selesai').length} Selesai diusir / ditangani
+              {activeOccurrences.filter(o => o.status === 'Selesai').length} Selesai diusir / ditangani
             </p>
           </div>
         </div>
 
         {/* Card 3: WSR — Wildlife Strike Report */}
         <div 
-          onClick={() => strikes.length > 0 && handleJumpToGrid(strikes[0].gridLocation, strikes[0].lokasi)}
+          onClick={() => activeStrikes.length > 0 && handleJumpToGrid(activeStrikes[0].gridLocation, activeStrikes[0].lokasi)}
           className={`bg-white dark:bg-slate-800 p-3 sm:p-3.5 rounded-xl border border-slate-200 dark:border-slate-700 shadow-2xs hover:border-slate-300 dark:hover:border-slate-600 transition ${
-            strikes.length > 0 ? 'cursor-pointer hover:border-rose-400 group' : ''
+            activeStrikes.length > 0 ? 'cursor-pointer hover:border-rose-400 group' : ''
           }`}
           title="WSR — Wildlife Strike Report: pencatatan dugaan atau kejadian wildlife strike, bukti, dampak, dan status verifikasi"
         >
@@ -758,40 +794,44 @@ export const Dashboard: React.FC<DashboardProps> = ({
           </div>
 
           <div className="flex items-center gap-2 flex-wrap">
-            <button
-              type="button"
-              onClick={() => {
-                setEditDraft(JSON.parse(JSON.stringify(activePersonnel)));
-                setIsEditingPersonnelModal(true);
-              }}
-              className="px-3 py-1.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer shadow-xs"
-              title="Perbarui daftar nama dan NIK personel 4 Pleton yang tersinkronisasi otomatis ke semua device"
-            >
-              <Edit3 className="w-3.5 h-3.5" />
-              <span>Update / Edit 8 Personel</span>
-            </button>
-            <button
-              type="button"
-              onClick={async () => {
-                if (window.confirm('Kembalikan susunan personel ke daftar resmi SK Dept Head (NURJAYA, DANIL, YUDHA, KUKUH, dll)?')) {
-                  resetToOfficialRosterPersonnel();
-                  const def = OFFICIAL_ROSTER_PERSONNEL;
-                  setActivePersonnel(def);
-                  try {
-                    await saveActiveRosterPersonnelToFirestore(def);
-                    setPersonnelFeedback('Susunan Personel 4 Pleton berhasil di-reset ke dokumen resmi SK Dept Head.');
-                    setTimeout(() => setPersonnelFeedback(null), 5000);
-                  } catch (e) {
-                    console.error('Reset error:', e);
-                  }
-                }
-              }}
-              className="px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-medium border border-slate-200 transition cursor-pointer"
-              title="Reset ke susunan personel resmi SK Dept Head"
-            >
-              <RefreshCw className="w-3 h-3 text-slate-500 inline mr-1" />
-              <span>Reset Resmi</span>
-            </button>
+            {isAdmin && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPersonnelError(null);
+                    setEditDraft(JSON.parse(JSON.stringify(activePersonnel)));
+                    setIsEditingPersonnelModal(true);
+                  }}
+                  className="px-3 py-1.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer shadow-xs"
+                  title="Perbarui daftar nama dan NIK personel 4 Pleton yang tersinkronisasi otomatis ke semua device"
+                >
+                  <Edit3 className="w-3.5 h-3.5" />
+                  <span>Update / Edit 8 Personel</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    resetToOfficialRosterPersonnel();
+                    const def = OFFICIAL_ROSTER_PERSONNEL;
+                    setActivePersonnel(def);
+                    try {
+                      await saveActiveRosterPersonnelToFirestore(def);
+                      setPersonnelFeedback('Susunan Personel 4 Pleton berhasil di-reset ke dokumen resmi SK Dept Head.');
+                      setTimeout(() => setPersonnelFeedback(null), 5000);
+                    } catch (e) {
+                      console.error('Reset error:', e);
+                      setPersonnelFeedback('Gagal mereset roster ke database cloud. Periksa koneksi Anda.');
+                    }
+                  }}
+                  className="px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-medium border border-slate-200 transition cursor-pointer"
+                  title="Reset ke susunan personel resmi SK Dept Head"
+                >
+                  <RefreshCw className="w-3 h-3 text-slate-500 inline mr-1" />
+                  <span>Reset Resmi</span>
+                </button>
+              </>
+            )}
             {onOpenDutyRoster && (
               <button
                 type="button"
@@ -888,6 +928,13 @@ export const Dashboard: React.FC<DashboardProps> = ({
             </div>
 
             <div className="p-4 sm:p-6 overflow-y-auto space-y-4">
+              {personnelError && (
+                <div className="p-3 bg-rose-50 border border-rose-300 rounded-xl text-rose-800 text-xs font-semibold flex items-center gap-2">
+                  <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+                  <span>{personnelError}</span>
+                </div>
+              )}
+
               <div className="p-3 bg-amber-50 rounded-xl border border-amber-200 text-amber-800 text-xs flex items-start gap-2">
                 <Shield className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
                 <div>
@@ -1003,6 +1050,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                   disabled={saveLoading}
                   onClick={async () => {
                     setSaveLoading(true);
+                    setPersonnelError(null);
                     try {
                       setActiveRosterPersonnel(editDraft);
                       setActivePersonnel(editDraft);
@@ -1012,7 +1060,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                       setTimeout(() => setPersonnelFeedback(null), 5000);
                     } catch (err) {
                       console.error('Error saving personnel:', err);
-                      alert('Gagal menyimpan ke cloud database.');
+                      setPersonnelError('Gagal menyimpan susunan personel ke database cloud. Pastikan Anda login sebagai Administrator dan koneksi aktif.');
                     } finally {
                       setSaveLoading(false);
                     }
@@ -1032,10 +1080,12 @@ export const Dashboard: React.FC<DashboardProps> = ({
         </div>
       )}
 
-      {/* Current Weather & Bird Activity Conditions Widget (Soekarno-Hatta WIII) */}
+      {/* Current Weather Real-Time Widget (Soekarno-Hatta WIII) */}
       <WeatherBirdActivityWidget
         airportId="WIII"
-        onOpenWeatherIntelligence={onOpenWeatherIntelligence}
+        onOpenWeatherIntelligence={
+          onOpenWeatherIntelligence ? () => onOpenWeatherIntelligence('current') : undefined
+        }
       />
 
       {/* Tri-Widget Operational Deck: Roster + Gemini AI + Arsip Bulanan (Ringkas & Efektif) */}
@@ -1079,18 +1129,21 @@ export const Dashboard: React.FC<DashboardProps> = ({
             >
               <span>Jadwal →</span>
             </button>
-            <button
-              type="button"
-              onClick={() => {
-                setEditDraft(JSON.parse(JSON.stringify(activePersonnel)));
-                setIsEditingPersonnelModal(true);
-              }}
-              className="py-1.5 px-2 rounded-lg bg-sky-50 hover:bg-sky-100 dark:bg-sky-950/40 text-sky-700 dark:text-sky-300 border border-sky-200 dark:border-sky-800 text-xs font-semibold transition flex items-center gap-1 cursor-pointer"
-              title="Edit susunan 8 personel resmi"
-            >
-              <Edit3 className="w-3 h-3" />
-              <span>Edit 8 Personel</span>
-            </button>
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() => {
+                  setPersonnelError(null);
+                  setEditDraft(JSON.parse(JSON.stringify(activePersonnel)));
+                  setIsEditingPersonnelModal(true);
+                }}
+                className="py-1.5 px-2 rounded-lg bg-sky-50 hover:bg-sky-100 dark:bg-sky-950/40 text-sky-700 dark:text-sky-300 border border-sky-200 dark:border-sky-800 text-xs font-semibold transition flex items-center gap-1 cursor-pointer"
+                title="Edit susunan 8 personel resmi"
+              >
+                <Edit3 className="w-3 h-3" />
+                <span>Edit 8 Personel</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setIs4PletonExpanded(prev => !prev)}
@@ -1101,14 +1154,16 @@ export const Dashboard: React.FC<DashboardProps> = ({
               <span>4 Pleton</span>
               {is4PletonExpanded ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
             </button>
-            <button
-              type="button"
-              onClick={onOpenUploadRoster || onOpenDutyRoster}
-              className="py-1.5 px-2 rounded-lg bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 text-xs font-semibold transition flex items-center gap-1 cursor-pointer"
-              title="Unggah berkas roster Excel / PDF"
-            >
-              <Upload className="w-3 h-3" />
-            </button>
+            {canUploadDocs && (
+              <button
+                type="button"
+                onClick={onOpenUploadRoster || onOpenDutyRoster}
+                className="py-1.5 px-2 rounded-lg bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 text-xs font-semibold transition flex items-center gap-1 cursor-pointer"
+                title="Unggah berkas roster Excel / PDF"
+              >
+                <Upload className="w-3 h-3" />
+              </button>
+            )}
           </div>
         </div>
 
@@ -1189,7 +1244,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                 <span>Buka Arsip →</span>
               </button>
             )}
-            {onOpenUploadMonthly && (
+            {canUploadDocs && onOpenUploadMonthly && (
               <button
                 type="button"
                 onClick={onOpenUploadMonthly}

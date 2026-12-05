@@ -64,6 +64,7 @@ import {
   getAllLocalRosters
 } from '../utils/documentStorage';
 import { OFFICIAL_OCTOBER_ROSTER_DOCUMENT } from '../data/officialOctoberRoster';
+import { useAuth } from '../context/AuthContext';
 
 interface DutyRosterModalProps {
   isOpen: boolean;
@@ -85,6 +86,8 @@ export const DutyRosterModal: React.FC<DutyRosterModalProps> = ({
   onSelectShift,
   initialTab = 'calendar'
 }) => {
+  const { isAdmin } = useAuth();
+  const [personnelErrorMsg, setPersonnelErrorMsg] = useState<string | null>(null);
   // Navigation Tabs
   const [activeTab, setActiveTab] = useState<'calendar' | 'upload' | 'archive'>(initialTab);
 
@@ -901,24 +904,25 @@ export const DutyRosterModal: React.FC<DutyRosterModalProps> = ({
                     </span>
                   </div>
 
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setEditPersonnelDraft(JSON.parse(JSON.stringify(activePersonnelMap)));
-                        setIsEditingPersonnel(true);
-                      }}
-                      className="px-2.5 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer shadow-2xs"
-                      title="Perbarui daftar nama dan NIK personel 4 Pleton yang tersinkronisasi otomatis"
-                    >
-                      <Edit3 className="w-3.5 h-3.5" />
-                      <span>Update / Edit Personel Pleton</span>
-                    </button>
+                  {isAdmin && (
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPersonnelErrorMsg(null);
+                          setEditPersonnelDraft(JSON.parse(JSON.stringify(activePersonnelMap)));
+                          setIsEditingPersonnel(true);
+                        }}
+                        className="px-2.5 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer shadow-2xs"
+                        title="Perbarui daftar nama dan NIK personel 4 Pleton yang tersinkronisasi otomatis"
+                      >
+                        <Edit3 className="w-3.5 h-3.5" />
+                        <span>Update / Edit Personel Pleton</span>
+                      </button>
 
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        if (window.confirm('Kembalikan susunan personel ke daftar resmi SK Dept Head (NURJAYA, DANIL, YUDHA, KUKUH, dll)?')) {
+                      <button
+                        type="button"
+                        onClick={async () => {
                           resetToOfficialRosterPersonnel();
                           const def = OFFICIAL_ROSTER_PERSONNEL;
                           setActivePersonnelMap(def);
@@ -927,16 +931,17 @@ export const DutyRosterModal: React.FC<DutyRosterModalProps> = ({
                             setPersonnelFeedbackMsg('Susunan Personel 4 Pleton berhasil di-reset ke dokumen resmi dan disinkronkan ke seluruh device.');
                           } catch (err) {
                             console.error('Reset error:', err);
+                            setPersonnelFeedbackMsg('Gagal menyimpan reset roster ke cloud. Periksa koneksi Anda.');
                           }
-                        }
-                      }}
-                      className="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-medium border border-slate-300 transition cursor-pointer"
-                      title="Reset ke susunan personel resmi SK Dept Head"
-                    >
-                      <RefreshCw className="w-3 h-3 text-slate-500 inline mr-1" />
-                      <span>Reset Resmi</span>
-                    </button>
-                  </div>
+                        }}
+                        className="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-medium border border-slate-300 transition cursor-pointer"
+                        title="Reset ke susunan personel resmi SK Dept Head"
+                      >
+                        <RefreshCw className="w-3 h-3 text-slate-500 inline mr-1" />
+                        <span>Reset Resmi</span>
+                      </button>
+                    </div>
+                  )}
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
@@ -1004,6 +1009,12 @@ export const DutyRosterModal: React.FC<DutyRosterModalProps> = ({
                       </div>
 
                       <div className="p-4 sm:p-6 overflow-y-auto space-y-4">
+                        {personnelErrorMsg && (
+                          <div className="p-3 bg-rose-50 rounded-xl border border-rose-300 text-rose-800 text-xs font-semibold flex items-center gap-2">
+                            <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+                            <span>{personnelErrorMsg}</span>
+                          </div>
+                        )}
                         <div className="p-3 bg-amber-50 rounded-xl border border-amber-200 text-amber-800 text-xs flex items-start gap-2">
                           <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
                           <div>
@@ -1112,6 +1123,7 @@ export const DutyRosterModal: React.FC<DutyRosterModalProps> = ({
                             disabled={personnelSaveLoading}
                             onClick={async () => {
                               setPersonnelSaveLoading(true);
+                              setPersonnelErrorMsg(null);
                               try {
                                 setActiveRosterPersonnel(editPersonnelDraft);
                                 setActivePersonnelMap(editPersonnelDraft);
@@ -1121,7 +1133,7 @@ export const DutyRosterModal: React.FC<DutyRosterModalProps> = ({
                                 setTimeout(() => setPersonnelFeedbackMsg(null), 5000);
                               } catch (err) {
                                 console.error('Error saving personnel:', err);
-                                alert('Terjadi kesalahan saat menyimpan ke cloud database.');
+                                setPersonnelErrorMsg('Gagal menyimpan ke cloud database. Pastikan Anda login sebagai Administrator dan koneksi aktif.');
                               } finally {
                                 setPersonnelSaveLoading(false);
                               }
