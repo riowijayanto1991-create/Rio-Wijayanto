@@ -3,20 +3,37 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { PrintStaticBarChart, StaticMonthlyBarRow } from '../src/components/PrintStaticBarChart';
 import { classifyMonthRowData, formatMonthlyCellForReport } from '../src/utils/monthlyReportStatus';
-import { BASELINE_2026_DATA, MONTH_NAMES_INFO } from '../src/data/wildlifePopulationAnalyticsData';
+import { MONTH_NAMES_INFO } from '../src/data/wildlifePopulationAnalyticsData';
 
 console.log('Running Static Print SVG Chart & Empty/Partial/Full Data tests...');
 
 const refDec2026 = new Date(2026, 11, 4); // 4 Desember 2026 (Desember = bulan berjalan)
 
+const SAMPLE_2026_CHART_FIXTURE = [
+  { strikes: 2, damage: 1, occurrences: 12, birds: 1850 },
+  { strikes: 3, damage: 0, occurrences: 8, birds: 1420 },
+  { strikes: 2, damage: 0, occurrences: 10, birds: 1510 },
+  { strikes: 1, damage: 0, occurrences: 7, birds: 1290 },
+  { strikes: 2, damage: 1, occurrences: 9, birds: 1380 },
+  { strikes: 1, damage: 0, occurrences: 6, birds: 1120 },
+  { strikes: 2, damage: 0, occurrences: 8, birds: 1340 },
+  { strikes: 3, damage: 1, occurrences: 11, birds: 1610 },
+  { strikes: 2, damage: 0, occurrences: 9, birds: 1490 },
+  { strikes: 2, damage: 0, occurrences: 10, birds: 1560 },
+  { strikes: 3, damage: 1, occurrences: 12, birds: 1720 },
+  { strikes: 1, damage: 0, occurrences: 5, birds: 940 }
+];
+
 // Case 1: Laporan dengan DATA PENUH (12 bulan terisi)
-const fullRows: StaticMonthlyBarRow[] = BASELINE_2026_DATA.map((d, idx) => ({
+const fullRows: StaticMonthlyBarRow[] = SAMPLE_2026_CHART_FIXTURE.map((d, idx) => ({
   monthIndex: idx,
   shortMonth: MONTH_NAMES_INFO[idx].short,
   monthName: MONTH_NAMES_INFO[idx].full,
   totalStrike: d.strikes,
   strikeWithDamage: d.damage,
   strikeNoDamage: Math.max(0, d.strikes - d.damage),
+  confirmedNoDamage: idx % 2 === 0 ? Math.max(0, d.strikes - d.damage) : 0,
+  damageUnknown: idx % 2 === 1 ? Math.max(0, d.strikes - d.damage) : 0,
   totalOccurrence: d.occurrences,
   totalPatroli: 90,
   totalSatwa: d.birds,
@@ -35,7 +52,12 @@ const fullSvgHtml = renderToStaticMarkup(
 
 assert.ok(fullSvgHtml.includes('<svg'), 'Static print SVG must render cleanly');
 assert.ok(fullSvgHtml.includes('whu-pat-damage'), 'Must define B&W diagonal hatch pattern for Ada Kerusakan');
-assert.ok(fullSvgHtml.includes('whu-pat-nodamage'), 'Must define B&W dot pattern for Tanpa Kerusakan');
+assert.ok(fullSvgHtml.includes('whu-pat-nodamage'), 'Must define B&W dot pattern for No Damage (Terkonfirmasi)');
+assert.ok(fullSvgHtml.includes('whu-pat-unknown'), 'Must define B&W cross pattern for Damage Unknown (Belum Terverifikasi)');
+assert.ok(fullSvgHtml.includes('No Damage (Terkonfirmasi)'), 'Legend must show confirmed No Damage separately');
+assert.ok(fullSvgHtml.includes('Damage Unknown (Belum Terverifikasi)'), 'Legend must show Damage Unknown separately');
+assert.ok(fullSvgHtml.includes('translate(20, 263)'), '4-item legend grid must stay within 980x314 viewBox');
+assert.ok(fullSvgHtml.includes('translate(370, 18)'), '2x2 legend grid column 2 row 2 must stay inside 980x314 viewBox');
 assert.ok(fullSvgHtml.includes('Satuan: Kejadian Strike (WSR)'), 'Must render unit label');
 assert.ok(!fullSvgHtml.includes('Belum ada data tercatat'), 'Full data must not show empty-year notice');
 MONTH_NAMES_INFO.forEach((m) => {
@@ -49,7 +71,7 @@ fullRows.forEach((r) => {
 });
 
 // Case 2: Laporan dengan DATA SEBAGIAN (Jan-Ags terisi, Sep-Nov kosong, Des = bulan berjalan)
-const partialRows: StaticMonthlyBarRow[] = BASELINE_2026_DATA.map((d, idx) => {
+const partialRows: StaticMonthlyBarRow[] = SAMPLE_2026_CHART_FIXTURE.map((d, idx) => {
   const populated = idx <= 7;
   return {
     monthIndex: idx,

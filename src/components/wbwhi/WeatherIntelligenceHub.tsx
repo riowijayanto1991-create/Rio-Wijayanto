@@ -331,7 +331,7 @@ export const WeatherIntelligenceHub: React.FC<WeatherIntelligenceHubProps> = ({
               <span className="font-mono tabular-nums">-6.1256, 106.6559</span>
             </div>
             <h1 className="text-xl sm:text-2xl font-bold text-slate-900 dark:text-white tracking-tight">
-              Pemantauan Cuaca &amp; Intelijen Sisi Udara WIII
+              Pemantauan Cuaca &amp; Intelijen Wilayah Patroli WIII
             </h1>
             <div className="flex flex-wrap items-center gap-3 text-xs text-slate-600 dark:text-slate-400 font-mono tabular-nums">
               <span className="inline-flex items-center gap-1.5">

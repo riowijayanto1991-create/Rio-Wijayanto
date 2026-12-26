@@ -34,6 +34,8 @@ import {
   GridCellInfo
 } from '../utils/gridMapUtils';
 import { exportStrikePDF, exportOccurrencePDF, exportPatrolPDF } from '../utils/pdfExport';
+import { useI18n } from '../i18n/I18nContext';
+import { getDomainLabel, resolveCanonicalCode } from '../i18n/domainCodes';
 
 interface AirsideRunwayMapProps {
   patrols: PatrolReport[];
@@ -54,6 +56,7 @@ export const AirsideRunwayMap: React.FC<AirsideRunwayMapProps> = ({
   onSelectGrid,
   onOpenBroadcast
 }) => {
+  const { t, lang } = useI18n();
   const [activeLayer, setActiveLayer] = useState<'all' | 'strikes' | 'occurrences' | 'patrols'>('all');
   const [showGridOverlay, setShowGridOverlay] = useState<boolean>(true);
   const [showHeatmap, setShowHeatmap] = useState<boolean>(true);
@@ -171,14 +174,14 @@ export const AirsideRunwayMap: React.FC<AirsideRunwayMapProps> = ({
               {activeIncidentCells.length > 0 && (
                 <span className="text-[10px] bg-rose-950/80 text-rose-300 font-mono px-2 py-0.5 rounded border border-rose-700 flex items-center gap-1 animate-pulse">
                   <span className="w-1.5 h-1.5 rounded-full bg-rose-500"></span>
-                  {activeIncidentCells.length} SEKTOR TERDAMPAK
+                  {t('maps.radar.sectorsAffected', { count: activeIncidentCells.length })}
                 </span>
               )}
             </div>
             <h3 className="font-extrabold text-sm sm:text-base text-white tracking-wide mt-0.5 flex items-center gap-2">
-              <span>AIRSIDE WILDLIFE INCIDENT &amp; HAZARD GRID RADAR</span>
+              <span>{t('maps.radar.title')}</span>
               <span className="text-xs font-normal text-slate-400 hidden md:inline">
-                | Soekarno-Hatta International Airport
+                {t('maps.radar.airportSubtitle')}
               </span>
             </h3>
           </div>
@@ -194,10 +197,10 @@ export const AirsideRunwayMap: React.FC<AirsideRunwayMapProps> = ({
                 ? 'bg-rose-950/80 border-rose-500/80 text-rose-300 shadow-sm' 
                 : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-white'
             }`}
-            title="Tampilkan Zona Bahaya / Hotspot Satwa"
+            title={t('maps.radar.hotspotZoneTitle')}
           >
             <Flame className="w-3.5 h-3.5 text-rose-400" />
-            <span>Zona Hotspot {showHeatmap ? 'ON' : 'OFF'}</span>
+            <span>{t('maps.radar.hotspotZoneBtn', { state: showHeatmap ? 'ON' : 'OFF' })}</span>
           </button>
 
           {/* Grid Lines Toggle */}
@@ -208,10 +211,10 @@ export const AirsideRunwayMap: React.FC<AirsideRunwayMapProps> = ({
                 ? 'bg-sky-950/80 border-sky-500/80 text-sky-300 shadow-sm' 
                 : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-white'
             }`}
-            title="Toggle Grid Koordinat 14x7"
+            title={t('maps.radar.gridToggleTitle')}
           >
             <Crosshair className="w-3.5 h-3.5 text-sky-400" />
-            <span>Grid 14×7 {showGridOverlay ? 'ON' : 'OFF'}</span>
+            <span>{t('maps.radar.gridToggleBtn', { state: showGridOverlay ? 'ON' : 'OFF' })}</span>
           </button>
 
           {/* Layer Filter Buttons */}
@@ -220,28 +223,28 @@ export const AirsideRunwayMap: React.FC<AirsideRunwayMapProps> = ({
               onClick={() => setActiveLayer('all')}
               className={`px-2.5 py-1 rounded transition ${activeLayer === 'all' ? 'bg-sky-600 text-white font-bold shadow' : 'text-slate-400 hover:text-white'}`}
             >
-              Semua ({strikes.length + occurrences.length + patrols.length})
+              {t('maps.radar.allBtn', { count: strikes.length + occurrences.length + patrols.length })}
             </button>
             <button
               onClick={() => setActiveLayer('strikes')}
               className={`px-2.5 py-1 rounded transition flex items-center gap-1 ${activeLayer === 'strikes' ? 'bg-rose-700 text-white font-bold shadow' : 'text-slate-400 hover:text-white'}`}
             >
               <span className="w-2 h-2 rounded-full bg-rose-400"></span>
-              Strike ({strikes.length})
+              {t('maps.radar.strikeBtn', { count: strikes.length })}
             </button>
             <button
               onClick={() => setActiveLayer('occurrences')}
               className={`px-2.5 py-1 rounded transition flex items-center gap-1 ${activeLayer === 'occurrences' ? 'bg-amber-600 text-white font-bold shadow' : 'text-slate-400 hover:text-white'}`}
             >
               <span className="w-2 h-2 rounded-full bg-amber-400"></span>
-              Occurrence ({occurrences.length})
+              {t('maps.radar.occBtn', { count: occurrences.length })}
             </button>
             <button
               onClick={() => setActiveLayer('patrols')}
               className={`px-2.5 py-1 rounded transition flex items-center gap-1 ${activeLayer === 'patrols' ? 'bg-blue-600 text-white font-bold shadow' : 'text-slate-400 hover:text-white'}`}
             >
               <span className="w-2 h-2 rounded-full bg-blue-400"></span>
-              Patroli ({patrols.length})
+              {t('maps.radar.patrolBtn', { count: patrols.length })}
             </button>
           </div>
 
@@ -249,7 +252,7 @@ export const AirsideRunwayMap: React.FC<AirsideRunwayMapProps> = ({
           <button
             onClick={() => setIsFullscreen(!isFullscreen)}
             className="p-1.5 rounded-lg border border-slate-700 bg-slate-900 hover:bg-slate-800 text-slate-300 hover:text-white transition"
-            title={isFullscreen ? 'Perkecil Tampilan' : 'Layar Penuh / Command Center Mode'}
+            title={isFullscreen ? t('maps.radar.minimizeTitle') : t('maps.radar.fullscreenTitle')}
           >
             {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
           </button>
@@ -260,15 +263,15 @@ export const AirsideRunwayMap: React.FC<AirsideRunwayMapProps> = ({
       <div className="px-4 py-2.5 bg-slate-900/90 border-b border-slate-800 flex flex-wrap items-center justify-between gap-3 text-xs">
         <div className="flex items-center space-x-2">
           <Radio className="w-4 h-4 text-rose-500 animate-pulse" />
-          <span className="font-bold text-slate-200">RADAR INSIDEN AIRSIDE:</span>
+          <span className="font-bold text-slate-200">{t('maps.radar.tickerTitle')}</span>
           {activeIncidentCells.length === 0 ? (
             <span className="text-emerald-400 flex items-center gap-1">
               <CheckCircle2 className="w-3.5 h-3.5" />
-              Tidak ada kejadian aktif di runway/taxiway (Kondisi Clear)
+              {t('maps.radar.tickerClear')}
             </span>
           ) : (
             <span className="text-slate-400">
-              Pilih kejadian untuk fokus otomatis ke sektor grid:
+              {t('maps.radar.tickerPrompt')}
             </span>
           )}
         </div>
@@ -321,7 +324,7 @@ export const AirsideRunwayMap: React.FC<AirsideRunwayMapProps> = ({
           <span>•</span>
           <span><strong>ELEV:</strong> 34 Ft (10 m)</span>
           <span>•</span>
-          <span><strong>Zona Waktu:</strong> WIB (UTC+7)</span>
+          <span><strong>{t('maps.radar.timeZonePrefix')}</strong> {t('maps.radar.timeZoneValue')}</span>
         </div>
         <div className="flex flex-wrap items-center gap-x-3 text-xs">
           <span className="text-emerald-400 font-medium">RWY 1: 07R-25L (3600×60m Rigid)</span>
@@ -834,9 +837,9 @@ export const AirsideRunwayMap: React.FC<AirsideRunwayMapProps> = ({
 
           {/* Coordinate HUD indicator in bottom left */}
           <g transform={`translate(20, ${viewBoxHeight - 45})`}>
-            <rect width="250" height="30" rx="5" fill="#020617" fillOpacity="0.88" stroke="#334155" strokeWidth="1" />
+            <rect width="270" height="30" rx="5" fill="#020617" fillOpacity="0.88" stroke="#334155" strokeWidth="1" />
             <text x="12" y="20" fill="#94a3b8" fontSize="10" fontFamily="monospace">
-              KOORDINAT RADAR: <tspan fill="#38bdf8" fontWeight="bold">{selectedCell || hoveredCell || 'PILIH SEKTOR'}</tspan>
+              {t('maps.radar.radarCoordPrefix')} <tspan fill="#38bdf8" fontWeight="bold">{selectedCell || hoveredCell || t('maps.radar.selectSectorFallback')}</tspan>
             </text>
           </g>
 
@@ -882,18 +885,18 @@ export const AirsideRunwayMap: React.FC<AirsideRunwayMapProps> = ({
                     {selectedCellDetails.name}
                   </span>
                   <span className="px-2.5 py-0.5 rounded font-mono font-black text-xs bg-sky-950 text-sky-300 border border-sky-700">
-                    SEKTOR GRID {selectedCellDetails.code}
+                    {t('maps.radar.gridSectorBadge', { code: selectedCellDetails.code })}
                   </span>
                   {selectedCellDetails.threatLevel === 'critical' && (
                     <span className="px-2.5 py-0.5 rounded font-bold text-xs bg-rose-950 text-rose-300 border border-rose-700 flex items-center gap-1">
                       <span className="w-2 h-2 rounded-full bg-rose-500 animate-pulse"></span>
-                      ZONA MERAH: WILDLIFE STRIKE
+                      {t('maps.radar.redZoneStrike')}
                     </span>
                   )}
                   {selectedCellDetails.threatLevel === 'warning' && (
                     <span className="px-2.5 py-0.5 rounded font-bold text-xs bg-amber-950 text-amber-300 border border-amber-700 flex items-center gap-1">
                       <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse"></span>
-                      ZONA KUNING: OCCURRENCE AKTIF
+                      {t('maps.radar.yellowZoneOcc')}
                     </span>
                   )}
                 </div>
@@ -901,15 +904,15 @@ export const AirsideRunwayMap: React.FC<AirsideRunwayMapProps> = ({
                 {/* Aerodrome Tactical References */}
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-x-4 gap-y-1 mt-1.5 text-xs text-slate-300 font-medium">
                   <div>
-                    <span className="text-slate-500">Runway Terdekat:</span>{' '}
+                    <span className="text-slate-500">{t('maps.radar.nearestRunway')}</span>{' '}
                     <span className="text-sky-300 font-semibold">{selectedCellDetails.nearestRunway}</span>
                   </div>
                   <div>
-                    <span className="text-slate-500">Fasilitas / Area:</span>{' '}
+                    <span className="text-slate-500">{t('maps.radar.facilityArea')}</span>{' '}
                     <span className="text-slate-200">{selectedCellDetails.facility}</span>
                   </div>
                   <div>
-                    <span className="text-slate-500">Respon Damkar:</span>{' '}
+                    <span className="text-slate-500">{t('maps.radar.arffResponse')}</span>{' '}
                     <span className="text-amber-300 font-semibold">{selectedCellDetails.nearestArff}</span>
                   </div>
                 </div>
@@ -922,7 +925,7 @@ export const AirsideRunwayMap: React.FC<AirsideRunwayMapProps> = ({
                 onClick={() => setSelectedCell(null)}
                 className="px-3.5 py-1.5 rounded-lg text-xs text-slate-400 hover:text-white bg-slate-800 hover:bg-slate-700 transition cursor-pointer"
               >
-                Tutup Sektor
+                {t('maps.radar.closeSector')}
               </button>
             </div>
           </div>
@@ -935,7 +938,7 @@ export const AirsideRunwayMap: React.FC<AirsideRunwayMapProps> = ({
                 <div className="flex items-center space-x-2.5">
                   <ShieldCheck className="w-5 h-5 text-emerald-400" />
                   <span>
-                    Tidak ada catatan insiden Wildlife Strike atau Occurrence di sektor <strong>{selectedCellDetails.code}</strong>. Status operasional bersih &amp; aman.
+                    {t('maps.radar.noIncidentsCell', { code: selectedCellDetails.code })}
                   </span>
                 </div>
                 <span className="text-[11px] text-slate-500 font-mono">SOP ICAO DOC 9137 PART 3</span>
@@ -967,13 +970,13 @@ export const AirsideRunwayMap: React.FC<AirsideRunwayMapProps> = ({
                         className="px-3 py-1 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded font-medium transition flex items-center gap-1 cursor-pointer"
                       >
                         <Eye className="w-3.5 h-3.5 text-sky-400" />
-                        <span>Detail Laporan</span>
+                        <span>{t('maps.radar.detailReportBtn')}</span>
                       </button>
                     )}
                     <button
-                      onClick={() => exportStrikePDF(strike)}
+                      onClick={() => exportStrikePDF(strike, strike.reportNumber, strike.createdAt, lang)}
                       className="px-3 py-1 bg-rose-900/80 hover:bg-rose-800 text-rose-100 rounded font-medium transition flex items-center gap-1 cursor-pointer"
-                      title="Unduh PDF Resmi"
+                      title={t('maps.radar.downloadPdfTitle')}
                     >
                       <Download className="w-3.5 h-3.5" />
                       <span>PDF</span>
@@ -982,10 +985,10 @@ export const AirsideRunwayMap: React.FC<AirsideRunwayMapProps> = ({
                       <button
                         onClick={() => onOpenBroadcast('STRIKE', strike)}
                         className="px-3 py-1 bg-sky-700 hover:bg-sky-600 text-white rounded font-medium transition flex items-center gap-1 cursor-pointer"
-                        title="Kirim Notifikasi Broadcast ke EGM, AOCC, ATC"
+                        title={t('maps.radar.broadcastWaTitle')}
                       >
                         <Share2 className="w-3.5 h-3.5" />
-                        <span>Broadcast WA</span>
+                        <span>{t('maps.radar.broadcastWaBtn')}</span>
                       </button>
                     )}
                   </div>
@@ -993,36 +996,36 @@ export const AirsideRunwayMap: React.FC<AirsideRunwayMapProps> = ({
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 text-slate-300 bg-black/30 p-2.5 rounded-lg border border-rose-900/40">
                   <div>
-                    <span className="text-slate-400">Lokasi / Sektor:</span>{' '}
+                    <span className="text-slate-400">{t('maps.radar.locationSectorLabel')}</span>{' '}
                     <strong className="text-white">{strike.lokasi} ({strike.runwayTaxiway})</strong>
                   </div>
                   <div>
-                    <span className="text-slate-400">Satwa Terlibat:</span>{' '}
-                    <strong className="text-amber-300">{strike.jenisWildlife} ({strike.jumlahWildlife} ekor)</strong>
+                    <span className="text-slate-400">{t('maps.radar.wildlifeInvolvedLabel')}</span>{' '}
+                    <strong className="text-amber-300">{strike.jenisWildlife} ({t('common.countIndividuals', { count: strike.jumlahWildlife || 0 })})</strong>
                   </div>
                   <div>
-                    <span className="text-slate-400">Fase Penerbangan:</span>{' '}
-                    <strong className="text-white">{strike.fasePenerbangan}</strong>
+                    <span className="text-slate-400">{t('maps.radar.flightPhaseLabel')}</span>{' '}
+                    <strong className="text-white">{getDomainLabel('flightPhase', strike.fasePenerbanganCode || resolveCanonicalCode('flightPhase', strike.fasePenerbangan).code || strike.fasePenerbangan, lang)}</strong>
                   </div>
                   <div>
-                    <span className="text-slate-400">Kerusakan Pesawat:</span>{' '}
-                    <strong className={strike.indikasiKerusakan === 'Ada' ? 'text-red-400' : 'text-emerald-400'}>
-                      {strike.indikasiKerusakan} {strike.bagianKerusakan ? `(${strike.bagianKerusakan})` : ''}
+                    <span className="text-slate-400">{t('maps.radar.aircraftDamageLabel')}</span>{' '}
+                    <strong className={(strike.indikasiKerusakanCode === 'DAMAGE' || strike.indikasiKerusakan === 'Ada') ? 'text-red-400' : 'text-emerald-400'}>
+                      {getDomainLabel('damageIndication', strike.indikasiKerusakanCode || resolveCanonicalCode('damageIndication', strike.indikasiKerusakan).code || strike.indikasiKerusakan, lang)} {strike.bagianKerusakan ? `(${strike.bagianKerusakan})` : ''}
                     </strong>
                   </div>
                 </div>
 
                 <p className="text-slate-300 leading-relaxed">
-                  <strong className="text-slate-400">Kronologi:</strong> {strike.kronologiStrike}
+                  <strong className="text-slate-400">{t('maps.radar.chronologyLabel')}</strong> {strike.kronologiStrike}
                 </p>
 
                 {/* Unit Action Guidance */}
                 <div className="pt-2 border-t border-rose-900/40 text-[11px] text-slate-400 flex flex-wrap items-center justify-between gap-2">
                   <span>
-                    <strong>Tindakan WHU:</strong> {strike.tindakanUnit.pengamananPembersihan} | Verifikasi: {strike.tindakanUnit.verifikasiLokasi}
+                    <strong>{t('maps.radar.whuActionsLabel')}</strong> {strike.tindakanUnit.pengamananPembersihan} | {t('maps.radar.verifyShortLabel')} {strike.tindakanUnit.verifikasiLokasi}
                   </span>
                   <span className="text-rose-300 font-semibold">
-                    POD Unit: {strike.pod || 'Petugas WHU'}
+                    {t('maps.radar.podUnitLabel')} {strike.pod || t('signature.defaultOfficerName')}
                   </span>
                 </div>
               </div>
@@ -1053,13 +1056,13 @@ export const AirsideRunwayMap: React.FC<AirsideRunwayMapProps> = ({
                         className="px-3 py-1 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded font-medium transition flex items-center gap-1 cursor-pointer"
                       >
                         <Eye className="w-3.5 h-3.5 text-sky-400" />
-                        <span>Detail Laporan</span>
+                        <span>{t('maps.radar.detailReportBtn')}</span>
                       </button>
                     )}
                     <button
-                      onClick={() => exportOccurrencePDF(occ)}
+                      onClick={() => exportOccurrencePDF(occ, occ.reportNumber, occ.createdAt, lang)}
                       className="px-3 py-1 bg-amber-900/80 hover:bg-amber-800 text-amber-100 rounded font-medium transition flex items-center gap-1 cursor-pointer"
-                      title="Unduh PDF Resmi"
+                      title={t('maps.radar.downloadPdfTitle')}
                     >
                       <Download className="w-3.5 h-3.5" />
                       <span>PDF</span>
@@ -1068,10 +1071,10 @@ export const AirsideRunwayMap: React.FC<AirsideRunwayMapProps> = ({
                       <button
                         onClick={() => onOpenBroadcast('OCCURRENCE', occ)}
                         className="px-3 py-1 bg-sky-700 hover:bg-sky-600 text-white rounded font-medium transition flex items-center gap-1 cursor-pointer"
-                        title="Kirim Notifikasi Broadcast ke EGM, AOCC, ATC"
+                        title={t('maps.radar.broadcastWaTitle')}
                       >
                         <Share2 className="w-3.5 h-3.5" />
-                        <span>Broadcast WA</span>
+                        <span>{t('maps.radar.broadcastWaBtn')}</span>
                       </button>
                     )}
                   </div>
@@ -1079,35 +1082,35 @@ export const AirsideRunwayMap: React.FC<AirsideRunwayMapProps> = ({
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 text-slate-300 bg-black/30 p-2.5 rounded-lg border border-amber-900/40">
                   <div>
-                    <span className="text-slate-400">Lokasi / Area:</span>{' '}
+                    <span className="text-slate-400">{t('maps.radar.locationAreaLabel')}</span>{' '}
                     <strong className="text-white">{occ.lokasi} ({occ.runwayTaxiwayArea})</strong>
                   </div>
                   <div>
-                    <span className="text-slate-400">Satwa:</span>{' '}
-                    <strong className="text-amber-300">{occ.jenisSatwa} ({occ.jumlahSatwa} ekor)</strong>
+                    <span className="text-slate-400">{t('maps.radar.wildlifeLabel')}</span>{' '}
+                    <strong className="text-amber-300">{occ.jenisSatwa} ({t('common.countIndividuals', { count: occ.jumlahSatwa || 0 })})</strong>
                   </div>
                   <div>
-                    <span className="text-slate-400">Kondisi:</span>{' '}
-                    <strong className="text-white">{occ.kondisiSatwa}</strong>
+                    <span className="text-slate-400">{t('maps.radar.conditionLabel')}</span>{' '}
+                    <strong className="text-white">{getDomainLabel('animalCondition', occ.kondisiSatwaCode || resolveCanonicalCode('animalCondition', occ.kondisiSatwa).code || occ.kondisiSatwa, lang)}</strong>
                   </div>
                   <div>
-                    <span className="text-slate-400">Status Penanganan:</span>{' '}
-                    <strong className={occ.status === 'Selesai' ? 'text-emerald-400' : 'text-amber-400'}>
-                      {occ.status}
+                    <span className="text-slate-400">{t('maps.radar.handlingStatusLabel')}</span>{' '}
+                    <strong className={(occ.statusCode === 'COMPLETED' || occ.status === 'Selesai') ? 'text-emerald-400' : 'text-amber-400'}>
+                      {getDomainLabel('occurrenceStatus', occ.statusCode || resolveCanonicalCode('occurrenceStatus', occ.status).code || occ.status, lang)}
                     </strong>
                   </div>
                 </div>
 
                 <p className="text-slate-300 leading-relaxed">
-                  <strong className="text-slate-400">Kronologi:</strong> {occ.kronologi}
+                  <strong className="text-slate-400">{t('maps.radar.chronologyLabel')}</strong> {occ.kronologi}
                 </p>
 
                 <div className="pt-2 border-t border-amber-900/40 text-[11px] text-slate-400 flex flex-wrap items-center justify-between gap-2">
                   <span>
-                    <strong>Dispersal / Tindakan:</strong> {occ.tindakan.mobileDispersal || occ.hasilPenanganan}
+                    <strong>{t('maps.radar.dispersalActionLabel')}</strong> {occ.tindakan.mobileDispersal || occ.hasilPenanganan}
                   </span>
                   <span className="text-amber-300 font-semibold">
-                    POD Unit: {occ.pod || 'Petugas WHU'}
+                    {t('maps.radar.podUnitLabel')} {occ.pod || t('signature.defaultOfficerName')}
                   </span>
                 </div>
               </div>
@@ -1119,10 +1122,10 @@ export const AirsideRunwayMap: React.FC<AirsideRunwayMapProps> = ({
       {/* 6. Official Sign-off & Document Attribution Footer */}
       <div className="p-3 bg-slate-950 border-t border-slate-900 text-[10px] text-slate-400 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2">
         <div>
-          <span className="font-semibold text-slate-300">Disahkan Oleh:</span> Direktorat Jenderal Perhubungan Udara (04 AGUSTUS 2025)
+          <span className="font-semibold text-slate-300">{t('maps.radar.approvedByLabel')}</span> {t('maps.radar.approvedByOrg')}
         </div>
         <div className="font-mono text-slate-400">
-          <span className="text-amber-400 font-bold">Diparaf oleh:</span> GM Bandar Udara Internasional Soekarno-Hatta (DWI ANANDA WICAKSANA - NIP: 20240719)
+          <span className="text-amber-400 font-bold">{t('maps.radar.initialedByLabel')}</span> {t('maps.radar.initialedByName')}
         </div>
       </div>
     </div>

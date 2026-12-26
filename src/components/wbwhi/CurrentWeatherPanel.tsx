@@ -300,7 +300,7 @@ export const CurrentWeatherPanel: React.FC<CurrentWeatherPanelProps> = ({
       label: 'Badai Petir (Thunderstorm)',
       primaryValue: isThunderstorm ? 'Ya — Aktif (TS)' : 'Tidak Terdeteksi',
       secondaryValue: isThunderstorm
-        ? 'Waspadai penghentian aktivitas airside & pergerakan burung pra-badai'
+        ? 'Waspadai penghentian aktivitas area operasi & pergerakan burung pra-badai'
         : 'Kondisi tanpa konveksi petir aktif',
       sourceLabel: thunderstormSource,
       isActual: Boolean(latestActualMetar),

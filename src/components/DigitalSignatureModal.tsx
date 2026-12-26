@@ -15,6 +15,7 @@ import {
 import { OfficerDigitalSignature } from '../types';
 import { generateRealisticSignatureDataUrl, getQrCodeDataUrl } from '../utils/airportAssets';
 import { lookupPersonnelNip } from '../utils/personnelHelper';
+import { useI18n } from '../i18n/I18nContext';
 
 interface DigitalSignatureModalProps {
   isOpen: boolean;
@@ -40,14 +41,15 @@ export const DigitalSignatureModal: React.FC<DigitalSignatureModalProps> = ({
   onSaveSignature,
   existingSignature
 }) => {
+  const { t } = useI18n();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [isDrawing, setIsDrawing] = useState(false);
   const [hasDrawn, setHasDrawn] = useState(false);
   
   const [selectedRoleKey, setSelectedRoleKey] = useState<'officer' | 'receiver' | 'supervisor'>(defaultRole);
-  const [signerName, setSignerName] = useState<string>(defaultOfficerName || 'Petugas WHU');
+  const [signerName, setSignerName] = useState<string>(defaultOfficerName || t('signature.defaultOfficerName'));
   const [signerNipp, setSignerNipp] = useState<string>('');
-  const [signerRoleTitle, setSignerRoleTitle] = useState<string>('Person on Duty (POD) Pelapor');
+  const [signerRoleTitle, setSignerRoleTitle] = useState<string>(t('signature.roleTitleOfficerDefault'));
   const [previewQr, setPreviewQr] = useState<string>('');
 
   // Sync role details when selectedRoleKey changes
@@ -56,25 +58,25 @@ export const DigitalSignatureModal: React.FC<DigitalSignatureModalProps> = ({
       const name = 'RACHMADITYA';
       setSignerName(name);
       setSignerNipp(lookupPersonnelNip(name, 'supervisor'));
-      setSignerRoleTitle('Wildlife Hazard Department Head / Verifikator');
+      setSignerRoleTitle(t('signature.roleTitleSupervisor'));
     } else if (selectedRoleKey === 'receiver') {
       const name = defaultOfficerName || 'MOHAMAD DANIL';
       setSignerName(name);
       setSignerNipp(lookupPersonnelNip(name, 'receiver'));
-      setSignerRoleTitle('Petugas Penerima Dinas Berjalan (Driver)');
+      setSignerRoleTitle(t('signature.roleTitleReceiver'));
     } else {
       const name = defaultOfficerName || 'RIO WIJAYANTO';
       setSignerName(name);
       setSignerNipp(lookupPersonnelNip(name, 'officer'));
       setSignerRoleTitle(
         reportType === 'strike' 
-          ? 'Lead Investigator / Duty Officer WHU' 
+          ? t('signature.roleTitleOfficerStrike')
           : reportType === 'vehicle'
-          ? 'Petugas Menyerahkan Dinas Lepas'
-          : 'Person on Duty (POD) Unit WHU'
+          ? t('signature.roleTitleOfficerVehicle')
+          : t('signature.roleTitleOfficerDefault')
       );
     }
-  }, [selectedRoleKey, defaultOfficerName, reportType]);
+  }, [selectedRoleKey, defaultOfficerName, reportType, t]);
 
   // Auto-lookup NIP when signerName changes if not explicitly typed
   const handleNameChange = (nameVal: string) => {
@@ -103,7 +105,7 @@ export const DigitalSignatureModal: React.FC<DigitalSignatureModalProps> = ({
   // Update preview QR code
   useEffect(() => {
     if (!isOpen) return;
-    const samplePayload = `PT ANGKASA PURA INDONESIA\nWHU AIRSIDE SAFETY\nDoc: ${reportNumber}\nSigner: ${signerName}\nNIP: ${signerNipp || '-'}\nRole: ${signerRoleTitle}`;
+    const samplePayload = `PT ANGKASA PURA INDONESIA\nWHU ARFF DIVISION\nDoc: ${reportNumber}\nSigner: ${signerName}\nNIP: ${signerNipp || '-'}\nRole: ${signerRoleTitle}`;
     getQrCodeDataUrl(samplePayload).then(url => {
       setPreviewQr(url);
     });
@@ -248,7 +250,7 @@ export const DigitalSignatureModal: React.FC<DigitalSignatureModalProps> = ({
     const verificationHash = `AP-WHU-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).substring(2, 6).toUpperCase()}`;
 
     const newSignature: OfficerDigitalSignature = {
-      signerName: signerName.trim() || 'Petugas WHU',
+      signerName: signerName.trim() || t('signature.defaultOfficerName'),
       signerNipp: signerNipp.trim() || '20243777',
       signerRole: signerRoleTitle,
       signedAt: new Date().toISOString(),
@@ -274,14 +276,14 @@ export const DigitalSignatureModal: React.FC<DigitalSignatureModalProps> = ({
             <div>
               <div className="flex items-center gap-2">
                 <span className="text-[10px] font-bold uppercase tracking-wider text-sky-400 bg-sky-950 px-2 py-0.5 rounded border border-sky-800">
-                  Standar Bandara PT AP
+                  {t('signature.badge')}
                 </span>
                 <span className="text-xs font-mono text-slate-400">
                   {reportNumber}
                 </span>
               </div>
               <h2 className="text-base font-bold text-white tracking-tight">
-                Pembubuhan Tanda Tangan Digital Petugas
+                {t('signature.title')}
               </h2>
             </div>
           </div>
@@ -299,7 +301,7 @@ export const DigitalSignatureModal: React.FC<DigitalSignatureModalProps> = ({
           {/* Role Switcher */}
           <div>
             <label className="block text-slate-700 font-semibold mb-1.5 text-xs">
-              Pilih Peran / Kolom Tanda Tangan:
+              {t('signature.selectRoleLabel')}
             </label>
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
               <button
@@ -312,10 +314,10 @@ export const DigitalSignatureModal: React.FC<DigitalSignatureModalProps> = ({
                 }`}
               >
                 <div className="flex items-center justify-between">
-                  <span className="text-[11px]">Petugas Pelapor</span>
+                  <span className="text-[11px]">{t('signature.roleOfficerTitle')}</span>
                   {selectedRoleKey === 'officer' && <CheckCircle2 className="w-3.5 h-3.5 text-sky-600" />}
                 </div>
-                <span className="text-[10px] text-slate-500 font-normal mt-0.5">Person on Duty</span>
+                <span className="text-[10px] text-slate-500 font-normal mt-0.5">{t('signature.roleOfficerSub')}</span>
               </button>
 
               {reportType === 'vehicle' && (
@@ -329,10 +331,10 @@ export const DigitalSignatureModal: React.FC<DigitalSignatureModalProps> = ({
                   }`}
                 >
                   <div className="flex items-center justify-between">
-                    <span className="text-[11px]">Petugas Penerima</span>
+                    <span className="text-[11px]">{t('signature.roleReceiverTitle')}</span>
                     {selectedRoleKey === 'receiver' && <CheckCircle2 className="w-3.5 h-3.5 text-teal-600" />}
                   </div>
-                  <span className="text-[10px] text-slate-500 font-normal mt-0.5">Dinas Berjalan</span>
+                  <span className="text-[10px] text-slate-500 font-normal mt-0.5">{t('signature.roleReceiverSub')}</span>
                 </button>
               )}
 
@@ -346,10 +348,10 @@ export const DigitalSignatureModal: React.FC<DigitalSignatureModalProps> = ({
                 }`}
               >
                 <div className="flex items-center justify-between">
-                  <span className="text-[11px]">Verifikator / Ka. Unit</span>
+                  <span className="text-[11px]">{t('signature.roleSupervisorTitle')}</span>
                   {selectedRoleKey === 'supervisor' && <CheckCircle2 className="w-3.5 h-3.5 text-indigo-600" />}
                 </div>
-                <span className="text-[10px] text-slate-500 font-normal mt-0.5">Dept. Head / Lead</span>
+                <span className="text-[10px] text-slate-500 font-normal mt-0.5">{t('signature.roleSupervisorSub')}</span>
               </button>
             </div>
           </div>
@@ -358,31 +360,31 @@ export const DigitalSignatureModal: React.FC<DigitalSignatureModalProps> = ({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-slate-50 p-3.5 rounded-xl border border-slate-200">
             <div>
               <label className="block text-slate-700 font-semibold mb-1 text-[11px]">
-                Nama Lengkap Petugas *
+                {t('signature.nameLabel')}
               </label>
               <input
                 type="text"
                 value={signerName}
                 onChange={(e) => handleNameChange(e.target.value)}
-                placeholder="Contoh: Rachmaditya / Nurjaya"
+                placeholder={t('signature.namePlaceholder')}
                 className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-slate-900 text-xs focus:ring-2 focus:ring-sky-500 focus:border-sky-500 outline-hidden font-medium"
               />
             </div>
             <div>
               <label className="block text-slate-700 font-semibold mb-1 text-[11px]">
-                NIP Pegawai AP *
+                {t('signature.nipLabel')}
               </label>
               <input
                 type="text"
                 value={signerNipp}
                 onChange={(e) => setSignerNipp(e.target.value)}
-                placeholder="Contoh: 20242233"
+                placeholder={t('signature.nipPlaceholder')}
                 className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-slate-900 text-xs focus:ring-2 focus:ring-sky-500 focus:border-sky-500 outline-hidden font-mono"
               />
             </div>
             <div className="sm:col-span-2">
               <label className="block text-slate-700 font-semibold mb-1 text-[11px]">
-                Jabatan / Peran Pengesahan
+                {t('signature.positionLabel')}
               </label>
               <input
                 type="text"
@@ -398,26 +400,26 @@ export const DigitalSignatureModal: React.FC<DigitalSignatureModalProps> = ({
             <div className="flex items-center justify-between mb-1.5">
               <label className="text-slate-800 font-semibold text-xs flex items-center gap-1.5">
                 <PenTool className="w-3.5 h-3.5 text-sky-600" />
-                <span>Goreskan Tanda Tangan Anda (Touchscreen / Mouse):</span>
+                <span>{t('signature.drawLabel')}</span>
               </label>
               <div className="flex items-center gap-1.5">
                 <button
                   type="button"
                   onClick={clearCanvas}
                   className="px-2 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded text-[11px] flex items-center gap-1 transition cursor-pointer"
-                  title="Bersihkan kanvas tanda tangan"
+                  title={t('signature.clearTitle')}
                 >
                   <RotateCcw className="w-3 h-3" />
-                  <span>Bersihkan</span>
+                  <span>{t('signature.clearBtn')}</span>
                 </button>
                 <button
                   type="button"
                   onClick={generateQuickSignature}
                   className="px-2.5 py-1 bg-sky-100 hover:bg-sky-200 text-sky-800 rounded text-[11px] font-medium flex items-center gap-1 transition cursor-pointer"
-                  title="Buat goresan otomatis berdasarkan nama petugas"
+                  title={t('signature.quickSignTitle')}
                 >
                   <Sparkles className="w-3 h-3 text-sky-600" />
-                  <span>Goresan Cepat</span>
+                  <span>{t('signature.quickSignBtn')}</span>
                 </button>
               </div>
             </div>
@@ -434,7 +436,7 @@ export const DigitalSignatureModal: React.FC<DigitalSignatureModalProps> = ({
               {!hasDrawn && (
                 <div className="absolute inset-0 pointer-events-none flex flex-col items-center justify-center text-slate-400 text-[11px] gap-1">
                   <PenTool className="w-5 h-5 text-slate-300" />
-                  <span>Tanda tangan di sini menggunakan mouse, pen tablet, atau jari</span>
+                  <span>{t('signature.canvasHint')}</span>
                 </div>
               )}
             </div>
@@ -456,10 +458,10 @@ export const DigitalSignatureModal: React.FC<DigitalSignatureModalProps> = ({
             <div className="flex-1 space-y-1">
               <div className="flex items-center gap-1.5 font-bold text-[11px] text-sky-900">
                 <ShieldCheck className="w-4 h-4 text-sky-700 shrink-0" />
-                <span>Pengesahan Tanda Tangan Digital Resmi (E-Signature)</span>
+                <span>{t('signature.sealTitle')}</span>
               </div>
               <p className="text-[10px] text-sky-800 leading-relaxed">
-                Tanda tangan digital ini diverifikasi sah secara elektronik dilengkapi Nama, NIP Pegawai, stempel waktu, dan matriks QR Code verifikasi dokumen tanpa memerlukan stempel fisik/manual.
+                {t('signature.sealDesc')}
               </p>
             </div>
           </div>
@@ -473,7 +475,7 @@ export const DigitalSignatureModal: React.FC<DigitalSignatureModalProps> = ({
             onClick={onClose}
             className="px-4 py-2 bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 rounded-lg text-xs font-semibold transition cursor-pointer"
           >
-            Batal
+            {t('common.cancel')}
           </button>
           
           <button
@@ -482,7 +484,7 @@ export const DigitalSignatureModal: React.FC<DigitalSignatureModalProps> = ({
             className="px-5 py-2 bg-sky-600 hover:bg-sky-500 text-white rounded-lg text-xs font-bold shadow-md shadow-sky-600/25 flex items-center gap-2 transition cursor-pointer"
           >
             <FileCheck className="w-4 h-4" />
-            <span>Simpan &amp; Bubuhkan Tanda Tangan</span>
+            <span>{t('signature.saveBtn')}</span>
           </button>
         </div>
 

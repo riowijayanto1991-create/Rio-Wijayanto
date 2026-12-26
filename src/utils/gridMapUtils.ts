@@ -21,8 +21,8 @@ export function getGridCellInfo(cellCode: string): GridCellInfo {
   const row = cellCode.charAt(0).toUpperCase() as GridRow;
   const col = parseInt(cellCode.slice(1), 10);
 
-  let name = `Sektor ${cellCode} - Area Airside`;
-  let facility = 'Perimeter & Infield Airside';
+  let name = `Sektor ${cellCode} - Area Patroli WHU`;
+  let facility = 'Perimeter & Infield Runway';
   let nearestRunway = 'Infield';
   let nearestArff = 'ARFF Station 17 Main (± 1.2 km)';
 

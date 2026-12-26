@@ -141,12 +141,27 @@ class WhmpRiskStore {
     return sp;
   }
 
-  public approveThresholds(approvedByName: string, remarks?: string): LikelihoodComputationConfig {
+  public approveThresholds(
+    approvedByName: string,
+    remarks?: string,
+    dasarRujukan?: LikelihoodComputationConfig['dasarRujukan']
+  ): LikelihoodComputationConfig {
     this.store.likelihoodConfig.isApproved = true;
     this.store.likelihoodConfig.isPlaceholder = false;
     this.store.likelihoodConfig.approvedBy = approvedByName;
     this.store.likelihoodConfig.approvedAt = new Date().toISOString();
     this.store.likelihoodConfig.approvalRemarks = remarks || 'Disetujui secara resmi oleh Wildlife Hazard Management Team.';
+    if (Array.isArray(dasarRujukan)) {
+      this.store.likelihoodConfig.dasarRujukan = dasarRujukan;
+    }
+    this.saveStore();
+    return this.store.likelihoodConfig;
+  }
+
+  public updateLikelihoodReferences(
+    dasarRujukan: NonNullable<LikelihoodComputationConfig['dasarRujukan']>
+  ): LikelihoodComputationConfig {
+    this.store.likelihoodConfig.dasarRujukan = dasarRujukan;
     this.saveStore();
     return this.store.likelihoodConfig;
   }
@@ -215,7 +230,7 @@ class WhmpRiskStore {
         recomputed_score: cell.score,
         recomputed_tier: cell.tier,
         has_discrepancy: false,
-        primary_habitat: item.first_observed_location_desc || 'Airside CGK',
+        primary_habitat: item.first_observed_location_desc || 'Area Patroli WHU CGK',
         whmp_notes: `Diusulkan oleh ${item.proposed_by_name} pada ${item.first_observed_date}. Catatan review: ${item.review_notes || '-'}`
       };
 

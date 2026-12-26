@@ -151,7 +151,7 @@ export const WHMP_RISK_MATRIX: RiskMatrixConfig = {
     3: {
       score: 14,
       tier: 'Moderate to High',
-      actionRequired: 'Manajemen habitat ketat, larangan penumpukan sampah organik, pengurasan genangan airside.',
+      actionRequired: 'Manajemen habitat ketat, larangan penumpukan sampah organik, pengurasan genangan area operasi.',
       colorCode: { bg: 'bg-orange-100 dark:bg-orange-950/60', text: 'text-orange-800 dark:text-orange-200', border: 'border-orange-300 dark:border-orange-700', badgeBg: 'bg-orange-500 text-white' }
     },
     4: {
@@ -311,7 +311,7 @@ export const WHMP_ZONES: WHMPZone[] = [
     zoneNumber: 5,
     name: 'Zona 5: Saluran Drainase Perimeter, Kolam Retensi & Pagar Pembatas',
     code: 'ZONE-5-PERIMETER',
-    description: 'Saluran air terbuka, kolam retensi pengendali banjir, dan jalan perimeter airside di sepanjang pagar pengaman bandara.',
+    description: 'Saluran air terbuka, kolam retensi pengendali banjir, dan jalan perimeter operasional di sepanjang pagar pengaman bandara.',
     isCritical: false,
     airsideArea: 'Stormwater Canals, Holding Ponds, Perimeter Fence Road'
   },
@@ -334,7 +334,7 @@ export const WHMP_ZONES: WHMPZone[] = [
 export const WHMP_LIKELIHOOD_CONFIG: LikelihoodComputationConfig = {
   approach1_daysObserved: {
     title: 'Pendekatan 1: Frekuensi Hari Teramati per Tahun (Days Observed / Year)',
-    description: 'Menghitung jumlah hari kalender unik di mana spesies satwa teramati di area airside dalam periode 365 hari terakhir.',
+    description: 'Menghitung jumlah hari kalender unik di mana spesies satwa teramati di area patroli WHU dalam periode 365 hari terakhir.',
     unit: 'hari / tahun',
     thresholds: [
       { letter: 'E', number: 5, min: 101, max: null, displayLabel: '> 100 hari / tahun' },
@@ -394,8 +394,8 @@ export const WHMP_60_SPECIES: WHMPSpecies[] = [
     has_discrepancy: false,
     weight_grams: 320,
     flocking_tendency: 'Kawanan Sedang (10-50)',
-    primary_habitat: 'Drainase Terbuka, Parit Airside & Area Kolam Retensi',
-    whmp_notes: 'Spesies paling dominan teramati di area rumput dan parit airside Soekarno-Hatta.'
+    primary_habitat: 'Drainase Terbuka, Parit Area Operasi & Area Kolam Retensi',
+    whmp_notes: 'Spesies paling dominan teramati di area rumput dan parit kawasan operasi Soekarno-Hatta.'
   },
   {
     id: 'whmp-sp-02',
@@ -417,7 +417,7 @@ export const WHMP_60_SPECIES: WHMPSpecies[] = [
     weight_grams: 390,
     flocking_tendency: 'Kawanan Sedang (20-60)',
     primary_habitat: 'Infield Strip Runway 07L/25R & 07R/25L',
-    whmp_notes: 'Mencari makan serangga pasca pemotongan rumput airside.'
+    whmp_notes: 'Mencari makan serangga pasca pemotongan rumput area operasi.'
   },
   {
     id: 'whmp-sp-03',
@@ -564,7 +564,7 @@ export const WHMP_60_SPECIES: WHMPSpecies[] = [
     has_discrepancy: false,
     weight_grams: 120,
     flocking_tendency: 'Soliter',
-    primary_habitat: 'Semak gelagah & saluran airside tengah',
+    primary_habitat: 'Semak gelagah & saluran area operasi tengah',
     whmp_notes: 'Mudah tersamar kamuflase warna bulu di vegetasi rumput tinggi.'
   },
   {
@@ -650,7 +650,7 @@ export const WHMP_60_SPECIES: WHMPSpecies[] = [
     has_discrepancy: false,
     weight_grams: 210,
     flocking_tendency: 'Soliter',
-    primary_habitat: 'Struktur atap hanggar GMF & tiang radar airside',
+    primary_habitat: 'Struktur atap hanggar GMF & tiang radar bandara',
     whmp_notes: 'Terbang menukik cepat menyambar mangsa di rumput runway.'
   },
   {
@@ -781,7 +781,7 @@ export const WHMP_60_SPECIES: WHMPSpecies[] = [
     has_discrepancy: false,
     weight_grams: 240,
     flocking_tendency: 'Soliter / Pasangan',
-    primary_habitat: 'Seluruh gorong-gorong dan parit airside',
+    primary_habitat: 'Seluruh gorong-gorong dan parit kawasan operasi',
     whmp_notes: 'Sering menyeberang taxiway dan runway secara tiba-tiba di pagi hari.'
   },
   {
@@ -1173,7 +1173,7 @@ export const WHMP_60_SPECIES: WHMPSpecies[] = [
     weight_grams: 10,
     flocking_tendency: 'Kawanan Besar (50-100)',
     primary_habitat: 'Kolong jembatan taxiway & bangunan terminal',
-    whmp_notes: 'Bersarang di ceruk dinding beton airside.'
+    whmp_notes: 'Bersarang di ceruk dinding beton kawasan operasi.'
   },
 
   // 9. Burung Pemakan Biji-bijian & Pipit (Estrildidae & Ploceidae)
@@ -1411,7 +1411,7 @@ export const WHMP_60_SPECIES: WHMPSpecies[] = [
     weight_grams: 520,
     flocking_tendency: 'Pasangan / Soliter',
     primary_habitat: 'Pohon bakau muara sungai luar batas bandara',
-    whmp_notes: 'Menyambar sisa makanan dan bangkai satwa airside.'
+    whmp_notes: 'Menyambar sisa makanan dan bangkai satwa di area patroli.'
   },
 
   // 12. Burung Raja-udang & Pemakan Ikan (Alcedinidae)
@@ -1523,7 +1523,7 @@ export const WHMP_60_SPECIES: WHMPSpecies[] = [
     has_discrepancy: false,
     weight_grams: 2800,
     flocking_tendency: 'Soliter',
-    primary_habitat: 'Apron, gudang kargo, kantin airside & gorong-gorong',
+    primary_habitat: 'Apron, gudang kargo, kantin operasional & gorong-gorong',
     whmp_notes: 'Masuk melalui celah pintu kargo atau pagar kawat perimeter.'
   },
   {
@@ -1586,7 +1586,7 @@ export const WHMP_60_SPECIES: WHMPSpecies[] = [
     has_discrepancy: false,
     weight_grams: 3100,
     flocking_tendency: 'Soliter Nokturnal',
-    primary_habitat: 'Kerapatan semak perimeter & atap bangunan penunjang airside',
+    primary_habitat: 'Kerapatan semak perimeter & atap bangunan penunjang bandara',
     whmp_notes: 'Menyeberang runway pada dini hari (01:00 - 04:00 WIB).'
   },
   {
@@ -1652,7 +1652,7 @@ export const WHMP_60_SPECIES: WHMPSpecies[] = [
     has_discrepancy: false,
     weight_grams: 8500,
     flocking_tendency: 'Soliter',
-    primary_habitat: 'Gorong-gorong kabel landasan & parit batas airside barat',
+    primary_habitat: 'Gorong-gorong kabel landasan & parit batas operasi barat',
     whmp_notes: 'Panjang 2-4 meter, dapat melilit kabel instrument landing system (ILS) atau tergilas roda pesawat.'
   },
   {

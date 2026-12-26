@@ -51,15 +51,16 @@ authRouter.post('/resolve-identifier', rateLimit(25, 60 * 1000), (req, res: Resp
   const rawIdentifier = String(req.body?.identifier || '').trim();
   if (!rawIdentifier || rawIdentifier.length > 160) {
     return res.status(400).json({
-      error: 'Masukkan NIK, username, atau email yang valid.'
+      errorCode: 'AUTH_LOGIN_FAILED',
+      error: GENERIC_AUTH_ERROR
     });
   }
 
   const resolved = loginAliasStore.resolveIdentifier(rawIdentifier);
   if (!resolved) {
-    return res.status(404).json({
-      error:
-        'NIK atau username belum tersinkron atau belum terdaftar di allowlist. Silakan masuk menggunakan email terdaftar Anda atau hubungi Administrator WHU.'
+    return res.status(401).json({
+      errorCode: 'AUTH_LOGIN_FAILED',
+      error: GENERIC_AUTH_ERROR
     });
   }
 
@@ -125,6 +126,7 @@ authRouter.post('/login', rateLimit(15, 60 * 1000), async (req, res: Response) =
       result: 'DENIED'
     });
     return res.status(403).json({
+      errorCode: 'LEGACY_AUTH_DISABLED',
       error: 'Login Legacy Dinonaktifkan',
       message: 'Silakan masuk menggunakan akun resmi Anda (Email/Kata Sandi atau Google) melalui portal login WHU.'
     });
@@ -136,7 +138,7 @@ authRouter.post('/login', rateLimit(15, 60 * 1000), async (req, res: Response) =
   const userAgent = req.headers['user-agent'] || 'unknown';
 
   if (!loginIdentifier || !password) {
-    return res.status(400).json({ error: GENERIC_AUTH_ERROR });
+    return res.status(400).json({ errorCode: 'AUTH_LOGIN_FAILED', error: GENERIC_AUTH_ERROR });
   }
 
   const user = securityDb.getUserByIdentifier(loginIdentifier);
@@ -154,7 +156,7 @@ authRouter.post('/login', rateLimit(15, 60 * 1000), async (req, res: Response) =
       entityId: loginIdentifier,
       result: 'FAILED'
     });
-    return res.status(401).json({ error: GENERIC_AUTH_ERROR });
+    return res.status(401).json({ errorCode: 'AUTH_LOGIN_FAILED', error: GENERIC_AUTH_ERROR });
   }
 
   // Check Account Lockout
@@ -209,7 +211,7 @@ authRouter.post('/login', rateLimit(15, 60 * 1000), async (req, res: Response) =
       result: 'FAILED'
     });
 
-    return res.status(401).json({ error: GENERIC_AUTH_ERROR });
+    return res.status(401).json({ errorCode: 'AUTH_LOGIN_FAILED', error: GENERIC_AUTH_ERROR });
   }
 
   // Check if account is active before granting session
@@ -224,8 +226,9 @@ authRouter.post('/login', rateLimit(15, 60 * 1000), async (req, res: Response) =
       entityId: user.id,
       result: 'DENIED'
     });
-    return res.status(403).json({
-      error: 'Akun Anda berstatus nonaktif. Silakan hubungi Administrator WHU untuk mengaktifkan kembali.'
+    return res.status(401).json({
+      errorCode: 'AUTH_LOGIN_FAILED',
+      error: GENERIC_AUTH_ERROR
     });
   }
 

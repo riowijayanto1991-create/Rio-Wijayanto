@@ -4,6 +4,7 @@
  */
 
 import { UnitSystem } from '../types/weather';
+import type { AppLanguage } from '../i18n/types';
 
 export const COMPASS_POINTS = [
   'N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE',
@@ -27,13 +28,16 @@ export function degreesToCompass(deg: number | null | undefined): string {
 export function formatAirportTime(
   dateInput: string | number | Date,
   timeZone: string = 'Asia/Jakarta',
-  options?: { showDate?: boolean; showSeconds?: boolean }
+  options?: { showDate?: boolean; showSeconds?: boolean; lang?: AppLanguage }
 ): string {
+  const lang = options?.lang || 'id';
+  const tzSuffix = lang === 'en' ? 'WIB (UTC+7)' : 'WIB';
+  const locale = lang === 'en' ? 'en-US' : 'id-ID';
   try {
     const date = new Date(dateInput);
-    if (isNaN(date.getTime())) return '--:-- WIB';
+    if (isNaN(date.getTime())) return `--:-- ${tzSuffix}`;
 
-    const timeFormatter = new Intl.DateTimeFormat('id-ID', {
+    const timeFormatter = new Intl.DateTimeFormat(locale, {
       timeZone,
       hour: '2-digit',
       minute: '2-digit',
@@ -44,19 +48,19 @@ export function formatAirportTime(
     const timeStr = timeFormatter.format(date).replace(/\./g, ':');
 
     if (options?.showDate) {
-      const dateFormatter = new Intl.DateTimeFormat('id-ID', {
+      const dateFormatter = new Intl.DateTimeFormat(locale, {
         timeZone,
         day: '2-digit',
         month: 'short',
         year: 'numeric'
       });
-      return `${dateFormatter.format(date)} ${timeStr} WIB`;
+      return `${dateFormatter.format(date)} ${timeStr} ${tzSuffix}`;
     }
 
-    return `${timeStr} WIB`;
+    return `${timeStr} ${tzSuffix}`;
   } catch (err) {
     console.error('Error formatting airport time:', err);
-    return '--:-- WIB';
+    return `--:-- ${tzSuffix}`;
   }
 }
 
@@ -69,13 +73,16 @@ export function formatAirportTime(
  */
 export function calculateThermalHeight(
   tempC: number | null | undefined,
-  dewPointC: number | null | undefined
+  dewPointC: number | null | undefined,
+  lang: AppLanguage = 'id'
 ): { height_m: number | null; isEstimated: boolean; note: string } {
   if (tempC === null || tempC === undefined || dewPointC === null || dewPointC === undefined) {
     return {
       height_m: null,
       isEstimated: true,
-      note: 'Data temperatur atau dew point tidak tersedia'
+      note: lang === 'en'
+        ? 'Temperature or dew point data unavailable'
+        : 'Data temperatur atau dew point tidak tersedia'
     };
   }
 
@@ -87,7 +94,9 @@ export function calculateThermalHeight(
     return {
       height_m: 0,
       isEstimated: true,
-      note: 'Udara jenuh (T ≤ Td): Lapisan pencampuran berada di permukaan tanah (kondensasi/kabut).'
+      note: lang === 'en'
+        ? 'Saturated air (T <= Td): Mixing layer is at surface level (condensation/fog).'
+        : 'Udara jenuh (T ≤ Td): Lapisan pencampuran berada di permukaan tanah (kondensasi/kabut).'
     };
   }
 
@@ -97,7 +106,9 @@ export function calculateThermalHeight(
   return {
     height_m: calculatedHeight,
     isEstimated: true,
-    note: 'Estimasi 125 × (T - Td) m. Kondisi tropis lembap pesisir membuat estimasi ini tidak selalu presisi dan bukan nilai operasional resmi ICAO.'
+    note: lang === 'en'
+      ? 'Estimated 125 × (T - Td) m. Coastal tropical humidity limits precision; not an official ICAO operational value.'
+      : 'Estimasi 125 × (T - Td) m. Kondisi tropis lembap pesisir membuat estimasi ini tidak selalu presisi dan bukan nilai operasional resmi ICAO.'
   };
 }
 
@@ -189,8 +200,13 @@ export function formatWindSpeed(
   return { value: `${Math.round(speedKt)}`, unit: 'kt' };
 }
 
-export function formatVisibility(visKm: number | null, unitSystem: UnitSystem): { value: string; unit: string; secondary?: string } {
+export function formatVisibility(
+  visKm: number | null,
+  unitSystem: UnitSystem,
+  lang: AppLanguage = 'id'
+): { value: string; unit: string; secondary?: string } {
   if (visKm === null || visKm === undefined) return { value: '--', unit: unitSystem === 'imperial' ? 'mi' : 'km' };
+  const locale = lang === 'en' ? 'en-US' : 'id-ID';
 
   if (unitSystem === 'imperial') {
     const miles = (visKm * 0.621371).toFixed(1);
@@ -203,7 +219,7 @@ export function formatVisibility(visKm: number | null, unitSystem: UnitSystem): 
     return {
       value: `${visKm.toFixed(1)}`,
       unit: 'km',
-      secondary: `(${meters.toLocaleString()} m)`
+      secondary: `(${meters.toLocaleString(locale)} m)`
     };
   }
 
@@ -219,58 +235,67 @@ export function formatPressure(hpa: number | null, unitSystem: UnitSystem): { va
   return { value: `${Math.round(hpa)}`, unit: 'hPa' };
 }
 
-export function formatHeight(heightM: number | null, unitSystem: UnitSystem): { value: string; unit: string } {
+export function formatHeight(
+  heightM: number | null,
+  unitSystem: UnitSystem,
+  lang: AppLanguage = 'id'
+): { value: string; unit: string } {
   if (heightM === null || heightM === undefined) return { value: '--', unit: unitSystem === 'metric' ? 'm' : 'ft' };
   if (unitSystem === 'metric') {
     return { value: `${Math.round(heightM)}`, unit: 'm' };
   }
   // Aviation & Imperial: feet
+  const locale = lang === 'en' ? 'en-US' : 'id-ID';
   const ft = Math.round(heightM * 3.28084);
-  return { value: `${ft.toLocaleString()}`, unit: 'ft' };
+  return { value: `${ft.toLocaleString(locale)}`, unit: 'ft' };
 }
 
 /**
  * Interpret WMO Weather Code
  */
-export function interpretWmoCode(code: number): {
+export function interpretWmoCode(
+  code: number,
+  lang: AppLanguage = 'id'
+): {
   label: string;
   isThunderstorm: boolean;
   isRain: boolean;
   isFog: boolean;
   iconName: string;
 } {
+  const isEn = lang === 'en';
   switch (code) {
     case 0:
-      return { label: 'Cerah Berawan', isThunderstorm: false, isRain: false, isFog: false, iconName: 'sun' };
+      return { label: isEn ? 'Clear / Mostly Clear' : 'Cerah Berawan', isThunderstorm: false, isRain: false, isFog: false, iconName: 'sun' };
     case 1:
-      return { label: 'Sebagian Berawan', isThunderstorm: false, isRain: false, isFog: false, iconName: 'sun-cloud' };
+      return { label: isEn ? 'Partly Cloudy' : 'Sebagian Berawan', isThunderstorm: false, isRain: false, isFog: false, iconName: 'sun-cloud' };
     case 2:
-      return { label: 'Berawan Sedang', isThunderstorm: false, isRain: false, isFog: false, iconName: 'cloud' };
+      return { label: isEn ? 'Scattered Clouds' : 'Berawan Sedang', isThunderstorm: false, isRain: false, isFog: false, iconName: 'cloud' };
     case 3:
-      return { label: 'Mendung Tebal', isThunderstorm: false, isRain: false, isFog: false, iconName: 'clouds' };
+      return { label: isEn ? 'Overcast' : 'Mendung Tebal', isThunderstorm: false, isRain: false, isFog: false, iconName: 'clouds' };
     case 45:
     case 48:
-      return { label: 'Berkabut (Fog)', isThunderstorm: false, isRain: false, isFog: true, iconName: 'fog' };
+      return { label: isEn ? 'Fog' : 'Berkabut (Fog)', isThunderstorm: false, isRain: false, isFog: true, iconName: 'fog' };
     case 51:
     case 53:
     case 55:
-      return { label: 'Gerimis Ringan', isThunderstorm: false, isRain: true, isFog: false, iconName: 'drizzle' };
+      return { label: isEn ? 'Light Drizzle' : 'Gerimis Ringan', isThunderstorm: false, isRain: true, isFog: false, iconName: 'drizzle' };
     case 61:
-      return { label: 'Hujan Ringan', isThunderstorm: false, isRain: true, isFog: false, iconName: 'rain' };
+      return { label: isEn ? 'Light Rain' : 'Hujan Ringan', isThunderstorm: false, isRain: true, isFog: false, iconName: 'rain' };
     case 63:
-      return { label: 'Hujan Sedang', isThunderstorm: false, isRain: true, isFog: false, iconName: 'rain' };
+      return { label: isEn ? 'Moderate Rain' : 'Hujan Sedang', isThunderstorm: false, isRain: true, isFog: false, iconName: 'rain' };
     case 65:
-      return { label: 'Hujan Lebat Tropis', isThunderstorm: false, isRain: true, isFog: false, iconName: 'heavy-rain' };
+      return { label: isEn ? 'Heavy Tropical Rain' : 'Hujan Lebat Tropis', isThunderstorm: false, isRain: true, isFog: false, iconName: 'heavy-rain' };
     case 80:
     case 81:
     case 82:
-      return { label: 'Hujan Lokal Airfield', isThunderstorm: false, isRain: true, isFog: false, iconName: 'rain' };
+      return { label: isEn ? 'Local Airfield Rain' : 'Hujan Lokal Airfield', isThunderstorm: false, isRain: true, isFog: false, iconName: 'rain' };
     case 95:
-      return { label: 'Badai Petir (Thunderstorm)', isThunderstorm: true, isRain: true, isFog: false, iconName: 'thunderstorm' };
+      return { label: isEn ? 'Thunderstorm' : 'Badai Petir (Thunderstorm)', isThunderstorm: true, isRain: true, isFog: false, iconName: 'thunderstorm' };
     case 96:
     case 99:
-      return { label: 'Badai Petir & Angin Kencang', isThunderstorm: true, isRain: true, isFog: false, iconName: 'thunderstorm' };
+      return { label: isEn ? 'Thunderstorm & Gusts' : 'Badai Petir & Angin Kencang', isThunderstorm: true, isRain: true, isFog: false, iconName: 'thunderstorm' };
     default:
-      return { label: 'Kondisi Cuaca Umum', isThunderstorm: false, isRain: false, isFog: false, iconName: 'cloud' };
+      return { label: isEn ? 'General Weather Conditions' : 'Kondisi Cuaca Umum', isThunderstorm: false, isRain: false, isFog: false, iconName: 'cloud' };
   }
 }

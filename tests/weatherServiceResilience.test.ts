@@ -93,6 +93,15 @@ async function run() {
     assert.equal(rateLimitedCalls, 1, 'Cooldown must prevent hammering upstream during 429 window');
     assert.equal(secondDuringCooldown.meta.isStale, true);
 
+    // Shared cooldown must also block WBWHI Open-Meteo adapter during the same 429 window
+    const { fetchOpenMeteoWiiiAdapter } = await import('../server/services/wbwhi/weatherAdapters');
+    await assert.rejects(
+      () => fetchOpenMeteoWiiiAdapter(),
+      /Open-Meteo cooldown aktif/i,
+      'WBWHI Open-Meteo adapter must respect shared 429 cooldown'
+    );
+    assert.equal(rateLimitedCalls, 1, 'WBWHI adapter must not fire upstream request during active 429 cooldown');
+
     console.log('weatherServiceResilience.test.ts: ALL TESTS PASSED');
   } finally {
     globalThis.fetch = originalFetch;

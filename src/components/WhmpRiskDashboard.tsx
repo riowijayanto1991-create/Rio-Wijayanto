@@ -53,22 +53,39 @@ import {
   getZoneById
 } from '../utils/whmpRiskCalculator';
 import { useAuth } from '../context/AuthContext';
-import { authFetch } from '../utils/apiClient';
+import { authFetch, isJsonApiResponse } from '../utils/apiClient';
+import { useI18n } from '../i18n/I18nContext';
+import {
+  formatSpeciesDisplay,
+  formatZoneDisplayName,
+  getDomainLabel,
+  matchesSpeciesQuery,
+  SpeciesDisplayInput
+} from '../i18n/domainCodes';
+import { formatLocaleNumber } from '../utils/i18nFormat';
+import type { RegulationDoc, SelectedRegulationRef } from '../types/regulations';
+import { RegulationRefSelector } from './regulations/RegulationRefSelector';
 
 interface WhmpRiskDashboardProps {
   patrols: any[];
   occurrences: any[];
   strikes: any[];
   onOpenReportForm?: (type: 'patrol' | 'occurrence' | 'strike') => void;
+  regulations?: RegulationDoc[];
+  staleVerificationMonths?: number;
+  onOpenRegulationDetail?: (regId: string) => void;
 }
 
 export const WhmpRiskDashboard: React.FC<WhmpRiskDashboardProps> = ({
   patrols,
   occurrences,
   strikes,
-  onOpenReportForm
+  regulations = [],
+  staleVerificationMonths = 12,
+  onOpenRegulationDetail
 }) => {
   const { user, isSuperAdmin, isAirportAdmin, isSupervisor, hasPerm } = useAuth();
+  const { lang, t, translateError, speciesOverrides } = useI18n();
   const canEditRiskRules = isSuperAdmin || isAirportAdmin || isSupervisor || hasPerm('RiskRules.Edit');
 
   // Sub-navigation tabs
@@ -117,6 +134,7 @@ export const WhmpRiskDashboard: React.FC<WhmpRiskDashboardProps> = ({
   // Approval remarks for placeholder thresholds
   const [isApproveThresholdModalOpen, setIsApproveThresholdModalOpen] = useState(false);
   const [thresholdApprovalRemarks, setThresholdApprovalRemarks] = useState('');
+  const [isSavingRuleRefs, setIsSavingRuleRefs] = useState(false);
 
   // Flash notification toast helper
   const showToast = (msg: string) => {
@@ -131,7 +149,7 @@ export const WhmpRiskDashboard: React.FC<WhmpRiskDashboardProps> = ({
     try {
       // 1. Config
       const confRes = await authFetch('/api/whmp/config');
-      if (confRes.ok) {
+      if (confRes.ok && isJsonApiResponse(confRes)) {
         const confData = await confRes.json();
         if (confData.likelihoodConfig) {
           setLikelihoodConfig(confData.likelihoodConfig);
@@ -140,7 +158,7 @@ export const WhmpRiskDashboard: React.FC<WhmpRiskDashboardProps> = ({
 
       // 2. Species Catalog
       const spRes = await authFetch('/api/whmp/species');
-      if (spRes.ok) {
+      if (spRes.ok && isJsonApiResponse(spRes)) {
         const spData = await spRes.json();
         if (Array.isArray(spData.species)) {
           setSpeciesCatalog(spData.species);
@@ -149,7 +167,7 @@ export const WhmpRiskDashboard: React.FC<WhmpRiskDashboardProps> = ({
 
       // 3. Proposed Species
       const propRes = await authFetch('/api/whmp/proposed-species');
-      if (propRes.ok) {
+      if (propRes.ok && isJsonApiResponse(propRes)) {
         const propData = await propRes.json();
         if (Array.isArray(propData.proposedSpecies)) {
           setProposedSpeciesList(propData.proposedSpecies);
@@ -175,19 +193,40 @@ export const WhmpRiskDashboard: React.FC<WhmpRiskDashboardProps> = ({
     });
   }, [speciesCatalog, patrols, occurrences, strikes, likelihoodConfig]);
 
+  const toBab2SpeciesInput = (sp: WHMPSpecies): SpeciesDisplayInput => ({
+    id: sp.id,
+    common_name_id: sp.common_name_id,
+    latin_name_as_written: sp.latin_name_as_written,
+    latin_name_corrected: sp.latin_name_corrected,
+    nama_inggris: (sp as any).nama_inggris,
+  });
+
+  const getGroupDisplay = (group: string): string => {
+    switch (group) {
+      case 'Burung (Aves)':
+        return t('whmp.groupBirds');
+      case 'Mamalia':
+        return lang === 'en' ? 'Mammals' : 'Mamalia';
+      case 'Reptil':
+        return lang === 'en' ? 'Reptiles' : 'Reptil';
+      case 'Amfibi':
+        return t('whmp.groupAmphibians');
+      case 'Lainnya':
+        return t('whmp.groupOther');
+      default:
+        return group;
+    }
+  };
+
   // Filtered comparison results
   const filteredComparisons = useMemo(() => {
     return speciesComparisons.filter(item => {
       const sp = item.species;
-      // Search
+      // Search across local name, latin name, and admin-configured English name only
       if (searchQuery.trim()) {
-        const q = searchQuery.toLowerCase().trim();
-        const matches = 
-          sp.common_name_id.toLowerCase().includes(q) ||
-          sp.common_name_en.toLowerCase().includes(q) ||
-          sp.latin_name_as_written.toLowerCase().includes(q) ||
-          sp.latin_name_corrected.toLowerCase().includes(q);
-        if (!matches) return false;
+        if (!matchesSpeciesQuery(toBab2SpeciesInput(sp), searchQuery, speciesOverrides)) {
+          return false;
+        }
       }
       // Tier filter
       if (tierFilter !== 'all' && sp.risk_tier !== tierFilter) {
@@ -207,7 +246,7 @@ export const WhmpRiskDashboard: React.FC<WhmpRiskDashboardProps> = ({
       }
       return true;
     });
-  }, [speciesComparisons, searchQuery, tierFilter, groupFilter, taxonomicFilter, varianceFilter]);
+  }, [speciesComparisons, searchQuery, tierFilter, groupFilter, taxonomicFilter, varianceFilter, speciesOverrides]);
 
   // Stats summaries
   const comparisonStats = useMemo(() => {
@@ -263,21 +302,45 @@ export const WhmpRiskDashboard: React.FC<WhmpRiskDashboardProps> = ({
       const res = await authFetch('/api/whmp/thresholds/approve', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ remarks: thresholdApprovalRemarks })
+        body: JSON.stringify({
+          remarks: thresholdApprovalRemarks,
+          dasarRujukan: likelihoodConfig.dasarRujukan || []
+        })
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Gagal menyetujui ambang batas.');
+      if (!res.ok) throw new Error(translateError(data.errorCode, data.error || t('whmp.toastApproveError')));
       setLikelihoodConfig(data.config);
       setIsApproveThresholdModalOpen(false);
-      showToast('Ambang batas risiko WHMP berhasil disahkan resmi!');
+      showToast(t('whmp.toastApproveSuccess'));
     } catch (err: any) {
-      showToast(`Error: ${err.message}`);
+      showToast(t('whmp.errPrefix', { message: err.message }));
+    }
+  };
+
+  const handleSaveRuleReferences = async (nextRefs: SelectedRegulationRef[]) => {
+    setLikelihoodConfig((prev) => ({ ...prev, dasarRujukan: nextRefs }));
+    if (!canEditRiskRules) return;
+    setIsSavingRuleRefs(true);
+    try {
+      const res = await authFetch('/api/whmp/config/references', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ dasarRujukan: nextRefs })
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(translateError(data.errorCode, data.error || 'Gagal menyimpan dasar rujukan'));
+      if (data.config) setLikelihoodConfig(data.config);
+      showToast('Dasar rujukan aturan risiko WHMP berhasil diperbarui.');
+    } catch (err: any) {
+      showToast(t('whmp.errPrefix', { message: err.message }));
+    } finally {
+      setIsSavingRuleRefs(false);
     }
   };
 
   const handleOpenTaxonomyModal = (sp: WHMPSpecies) => {
     if (!canEditRiskRules) {
-      showToast('Akses ditolak: Hanya Supervisor atau Administrator yang dapat memverifikasi taksonomi.');
+      showToast(t('whmp.toastTaxonomyDenied'));
       return;
     }
     setSelectedSpeciesForTaxonomy(sp);
@@ -300,13 +363,15 @@ export const WhmpRiskDashboard: React.FC<WhmpRiskDashboardProps> = ({
         })
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Gagal memperbarui status taksonomi.');
-      
+      if (!res.ok) throw new Error(translateError(data.errorCode, data.error || t('whmp.toastTaxonomyError')));
+
       setSpeciesCatalog(prev => prev.map(s => s.id === selectedSpeciesForTaxonomy.id ? data.species : s));
       setIsTaxonomyModalOpen(false);
-      showToast(`Status taksonomi ${selectedSpeciesForTaxonomy.common_name_id} berhasil diperbarui.`);
+      showToast(t('whmp.toastTaxonomySuccess', {
+        name: formatSpeciesDisplay(toBab2SpeciesInput(selectedSpeciesForTaxonomy), lang, speciesOverrides)
+      }));
     } catch (err: any) {
-      showToast(`Error: ${err.message}`);
+      showToast(t('whmp.errPrefix', { message: err.message }));
     }
   };
 
@@ -330,18 +395,17 @@ export const WhmpRiskDashboard: React.FC<WhmpRiskDashboardProps> = ({
         })
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Gagal mendaftarkan usulan spesies.');
+      if (!res.ok) throw new Error(translateError(data.errorCode, data.error || t('whmp.toastProposeError')));
       setProposedSpeciesList(prev => [data.proposedSpecies, ...prev]);
       setIsProposedModalOpen(false);
-      showToast(`Usulan satwa "${newCommonId}" berhasil diajukan untuk ditinjau supervisor.`);
-      // Reset form
+      showToast(t('whmp.toastProposeSuccess', { name: newCommonId }));
       setNewCommonId('');
       setNewCommonEn('');
       setNewLatin('');
       setNewJustification('');
       setNewLocationDesc('');
     } catch (err: any) {
-      showToast(`Error: ${err.message}`);
+      showToast(t('whmp.errPrefix', { message: err.message }));
     }
   };
 
@@ -352,21 +416,21 @@ export const WhmpRiskDashboard: React.FC<WhmpRiskDashboardProps> = ({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           action,
-          review_notes: action === 'APPROVE' ? 'Disetujui dan dimasukkan ke katalog resmi WHMP.' : 'Ditolak / Perlu data konfirmasi tambahan.'
+          review_notes: action === 'APPROVE' ? 'Approved into WHMP catalog.' : 'Rejected / Needs further confirmation.'
         })
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Gagal memproses review spesies.');
+      if (!res.ok) throw new Error(translateError(data.errorCode, data.error || t('whmp.toastReviewError')));
 
       setProposedSpeciesList(prev => prev.map(p => p.id === id ? data.proposed : p));
       if (data.addedToCatalog) {
         setSpeciesCatalog(prev => [...prev, data.addedToCatalog]);
-        showToast(`Spesies baru disetujui & ditambahkan ke katalog aktif WHMP!`);
+        showToast(t('whmp.toastReviewApproved'));
       } else {
         showToast(data.message);
       }
     } catch (err: any) {
-      showToast(`Error: ${err.message}`);
+      showToast(t('whmp.errPrefix', { message: err.message }));
     }
   };
 
@@ -396,7 +460,7 @@ export const WhmpRiskDashboard: React.FC<WhmpRiskDashboardProps> = ({
             <CheckCircle2 className="w-4 h-4" />
           </div>
           <div>
-            <p className="font-bold">Notifikasi Model Risiko WHMP</p>
+            <p className="font-bold">{t('whmp.toastTitle')}</p>
             <p className="text-slate-300 text-[11px]">{toastMessage}</p>
           </div>
         </div>
@@ -409,29 +473,29 @@ export const WhmpRiskDashboard: React.FC<WhmpRiskDashboardProps> = ({
           <div className="space-y-1.5 max-w-2xl">
             <div className="flex items-center gap-2 flex-wrap">
               <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-sky-500/20 text-sky-300 border border-sky-400/30 tracking-wider uppercase">
-                WHMP Chapter II • ICAO Doc 9137 Part 3
+                {t('whmp.badgeChapter')}
               </span>
               <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-purple-500/20 text-purple-300 border border-purple-400/30">
-                Soekarno-Hatta (CGK / WIII)
+                {t('whmp.badgeAirport')}
               </span>
               {likelihoodConfig.isPlaceholder ? (
                 <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/30 text-amber-200 border border-amber-400/40 flex items-center gap-1">
                   <AlertTriangle className="w-3 h-3 text-amber-300" />
-                  <span>Ambang Batas: PLACEHOLDER</span>
+                  <span>{t('whmp.thresholdPlaceholder')}</span>
                 </span>
               ) : (
                 <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/30 text-emerald-200 border border-emerald-400/40 flex items-center gap-1">
                   <CheckCircle2 className="w-3 h-3 text-emerald-300" />
-                  <span>Ambang Batas: DISAHKAN</span>
+                  <span>{t('whmp.thresholdApproved')}</span>
                 </span>
               )}
             </div>
             <h2 className="text-lg sm:text-xl font-bold tracking-tight text-white flex items-center gap-2">
               <ShieldAlert className="w-6 h-6 text-sky-400" />
-              <span>Model Risiko Satwa Liar WHMP (Likelihood A..E &times; Severity 1..5)</span>
+              <span>{t('whmp.title')}</span>
             </h2>
             <p className="text-xs text-slate-300 leading-relaxed">
-              Konfigurasi matriks lookup tabel, zonasi kritis landasan 1-6, komparasi evidensi WHMP baseline vs laporan aktual lapangan, dan alur permohonan satwa baru airside.
+              {t('whmp.subtitle')}
             </p>
           </div>
 
@@ -442,14 +506,14 @@ export const WhmpRiskDashboard: React.FC<WhmpRiskDashboardProps> = ({
               className="px-3.5 py-2 bg-sky-600 hover:bg-sky-500 text-white rounded-xl text-xs font-semibold flex items-center gap-1.5 transition shadow-sm cursor-pointer"
             >
               <Plus className="w-4 h-4" />
-              <span>Ajukan Spesies Baru</span>
+              <span>{t('whmp.proposeBtn')}</span>
             </button>
             <button
               type="button"
               onClick={fetchWhmpData}
               disabled={loading}
               className="p-2 bg-slate-800/80 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded-xl transition cursor-pointer"
-              title="Segarkan Data"
+              title={t('whmp.refreshTitle')}
             >
               <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin text-sky-400' : ''}`} />
             </button>
@@ -463,10 +527,10 @@ export const WhmpRiskDashboard: React.FC<WhmpRiskDashboardProps> = ({
               <AlertOctagon className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
               <div>
                 <p className="font-semibold text-amber-200">
-                  Perhatian Ambang Batas Draf: Tumpang Tindih (Overlap) pada Frekuensi 50
+                  {t('whmp.overlapTitle')}
                 </p>
                 <p className="text-[11px] text-amber-300/90 mt-0.5">
-                  {likelihoodConfig.placeholderNotice}
+                  {t('whmp.overlapDesc')}
                 </p>
               </div>
             </div>
@@ -476,7 +540,7 @@ export const WhmpRiskDashboard: React.FC<WhmpRiskDashboardProps> = ({
                 onClick={() => setIsApproveThresholdModalOpen(true)}
                 className="px-3 py-1.5 bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold rounded-lg text-xs transition shrink-0 cursor-pointer shadow-xs"
               >
-                Sahkan Ambang Batas
+                {t('whmp.approveThresholdBtn')}
               </button>
             )}
           </div>
@@ -495,10 +559,10 @@ export const WhmpRiskDashboard: React.FC<WhmpRiskDashboardProps> = ({
           }`}
         >
           <BookOpen className="w-4 h-4" />
-          <span>WHMP vs Data Aktual ({speciesCatalog.length} Spesies)</span>
+          <span>{t('whmp.tabComparison', { count: formatLocaleNumber(speciesCatalog.length, lang) })}</span>
           {comparisonStats.increased > 0 && (
             <span className="px-1.5 py-0.2 rounded-full bg-rose-500 text-white text-[10px]">
-              {comparisonStats.increased} Eskalasi
+              {t('whmp.escalationBadge', { count: formatLocaleNumber(comparisonStats.increased, lang) })}
             </span>
           )}
         </button>
@@ -513,7 +577,7 @@ export const WhmpRiskDashboard: React.FC<WhmpRiskDashboardProps> = ({
           }`}
         >
           <Layers className="w-4 h-4" />
-          <span>Matriks Risiko WHMP 5&times;5 (Lookup Table)</span>
+          <span>{t('whmp.tabMatrix')}</span>
         </button>
 
         <button
@@ -526,7 +590,7 @@ export const WhmpRiskDashboard: React.FC<WhmpRiskDashboardProps> = ({
           }`}
         >
           <MapPin className="w-4 h-4" />
-          <span>Zonasi Wilayah 1-6 (Zonasi Kritis 1..3)</span>
+          <span>{t('whmp.tabZones')}</span>
         </button>
 
         <button
@@ -539,10 +603,10 @@ export const WhmpRiskDashboard: React.FC<WhmpRiskDashboardProps> = ({
           }`}
         >
           <Plus className="w-4 h-4" />
-          <span>Alur Usulan Spesies Baru</span>
+          <span>{t('whmp.tabProposed')}</span>
           {proposedSpeciesList.filter(p => p.status === 'PROPOSED').length > 0 && (
             <span className="px-1.5 py-0.2 rounded-full bg-amber-500 text-slate-950 text-[10px] font-bold">
-              {proposedSpeciesList.filter(p => p.status === 'PROPOSED').length} Antrean
+              {t('whmp.queueBadge', { count: formatLocaleNumber(proposedSpeciesList.filter(p => p.status === 'PROPOSED').length, lang) })}
             </span>
           )}
         </button>
@@ -554,44 +618,44 @@ export const WhmpRiskDashboard: React.FC<WhmpRiskDashboardProps> = ({
           {/* Top Quick Stats Pill Row */}
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
             <div className="bg-white dark:bg-slate-900 p-3 rounded-xl border border-slate-200 dark:border-slate-800 text-xs">
-              <span className="text-slate-500 text-[11px] block">Katalog Spesies WHMP</span>
-              <span className="text-lg font-bold text-slate-900 dark:text-white">{comparisonStats.total}</span>
-              <span className="text-[10px] text-slate-400 block">Baseline Dokumen</span>
+              <span className="text-slate-500 text-[11px] block">{t('whmp.statCatalog')}</span>
+              <span className="text-lg font-bold text-slate-900 dark:text-white">{formatLocaleNumber(comparisonStats.total, lang)}</span>
+              <span className="text-[10px] text-slate-400 block">{t('whmp.statCatalogSub')}</span>
             </div>
             <div className="bg-white dark:bg-slate-900 p-3 rounded-xl border border-rose-200 dark:border-rose-900/40 text-xs">
               <span className="text-rose-600 dark:text-rose-400 text-[11px] block font-semibold flex items-center gap-1">
-                <TrendingUp className="w-3 h-3" /> Eskalasi Risiko
+                <TrendingUp className="w-3 h-3" /> {t('whmp.statEscalation')}
               </span>
-              <span className="text-lg font-bold text-rose-600 dark:text-rose-400">{comparisonStats.increased}</span>
-              <span className="text-[10px] text-slate-400 block">Frekuensi Naik</span>
+              <span className="text-lg font-bold text-rose-600 dark:text-rose-400">{formatLocaleNumber(comparisonStats.increased, lang)}</span>
+              <span className="text-[10px] text-slate-400 block">{t('whmp.statEscalationSub')}</span>
             </div>
             <div className="bg-white dark:bg-slate-900 p-3 rounded-xl border border-slate-200 dark:border-slate-800 text-xs">
               <span className="text-slate-500 text-[11px] block flex items-center gap-1">
-                <Minus className="w-3 h-3" /> Risiko Stabil
+                <Minus className="w-3 h-3" /> {t('whmp.statStable')}
               </span>
-              <span className="text-lg font-bold text-slate-700 dark:text-slate-300">{comparisonStats.stable}</span>
-              <span className="text-[10px] text-slate-400 block">Sesuai Baseline</span>
+              <span className="text-lg font-bold text-slate-700 dark:text-slate-300">{formatLocaleNumber(comparisonStats.stable, lang)}</span>
+              <span className="text-[10px] text-slate-400 block">{t('whmp.statStableSub')}</span>
             </div>
             <div className="bg-white dark:bg-slate-900 p-3 rounded-xl border border-emerald-200 dark:border-emerald-900/40 text-xs">
               <span className="text-emerald-600 dark:text-emerald-400 text-[11px] block font-semibold flex items-center gap-1">
-                <TrendingDown className="w-3 h-3" /> Risiko Terkendali
+                <TrendingDown className="w-3 h-3" /> {t('whmp.statControlled')}
               </span>
-              <span className="text-lg font-bold text-emerald-600 dark:text-emerald-400">{comparisonStats.decreased}</span>
-              <span className="text-[10px] text-slate-400 block">Aktivitas Rendah</span>
+              <span className="text-lg font-bold text-emerald-600 dark:text-emerald-400">{formatLocaleNumber(comparisonStats.decreased, lang)}</span>
+              <span className="text-[10px] text-slate-400 block">{t('whmp.statControlledSub')}</span>
             </div>
             <div className="bg-white dark:bg-slate-900 p-3 rounded-xl border border-amber-200 dark:border-amber-900/40 text-xs">
               <span className="text-amber-600 dark:text-amber-400 text-[11px] block font-semibold">
-                Review Taksonomi
+                {t('whmp.statTaxonomy')}
               </span>
-              <span className="text-lg font-bold text-amber-600 dark:text-amber-400">{comparisonStats.needsTaxonomy}</span>
-              <span className="text-[10px] text-slate-400 block">Perlu Verifikasi</span>
+              <span className="text-lg font-bold text-amber-600 dark:text-amber-400">{formatLocaleNumber(comparisonStats.needsTaxonomy, lang)}</span>
+              <span className="text-[10px] text-slate-400 block">{t('whmp.statTaxonomySub')}</span>
             </div>
             <div className="bg-white dark:bg-slate-900 p-3 rounded-xl border border-purple-200 dark:border-purple-900/40 text-xs">
               <span className="text-purple-600 dark:text-purple-400 text-[11px] block font-semibold">
-                Anomali Matriks WHMP
+                {t('whmp.statAnomaly')}
               </span>
-              <span className="text-lg font-bold text-purple-600 dark:text-purple-400">{comparisonStats.discrepancies}</span>
-              <span className="text-[10px] text-slate-400 block">Discrepancy Warning</span>
+              <span className="text-lg font-bold text-purple-600 dark:text-purple-400">{formatLocaleNumber(comparisonStats.discrepancies, lang)}</span>
+              <span className="text-[10px] text-slate-400 block">{t('whmp.statAnomalySub')}</span>
             </div>
           </div>
 
@@ -604,7 +668,7 @@ export const WhmpRiskDashboard: React.FC<WhmpRiskDashboardProps> = ({
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Cari nama Indonesia, Inggris, atau Latin..."
+                  placeholder={t('whmp.searchPlaceholder')}
                   className="w-full pl-9 pr-3 py-1.5 border border-slate-300 dark:border-slate-700 rounded-lg bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-sky-500"
                 />
               </div>
@@ -615,12 +679,12 @@ export const WhmpRiskDashboard: React.FC<WhmpRiskDashboardProps> = ({
                   onChange={(e) => setTierFilter(e.target.value)}
                   className="px-2.5 py-1.5 border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 outline-none text-xs"
                 >
-                  <option value="all">Semua Kategori Risiko</option>
-                  <option value="High">High (Merah)</option>
-                  <option value="Moderate to High">Moderate to High (Oranye)</option>
-                  <option value="Moderate">Moderate (Kuning)</option>
-                  <option value="Low to Moderate">Low to Moderate (Hijau Muda)</option>
-                  <option value="Low">Low (Hijau)</option>
+                  <option value="all">{t('whmp.allTiers')}</option>
+                  <option value="High">{t('whmp.tierHighOption')}</option>
+                  <option value="Moderate to High">{t('whmp.tierModHighOption')}</option>
+                  <option value="Moderate">{t('whmp.tierModOption')}</option>
+                  <option value="Low to Moderate">{t('whmp.tierLowModOption')}</option>
+                  <option value="Low">{t('whmp.tierLowOption')}</option>
                 </select>
 
                 <select
@@ -628,10 +692,10 @@ export const WhmpRiskDashboard: React.FC<WhmpRiskDashboardProps> = ({
                   onChange={(e) => setVarianceFilter(e.target.value)}
                   className="px-2.5 py-1.5 border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 outline-none text-xs"
                 >
-                  <option value="all">Semua Tren (WHMP vs Aktual)</option>
-                  <option value="INCREASED">Eskalasi Risiko (Naik)</option>
-                  <option value="STABLE">Stabil (Sesuai WHMP)</option>
-                  <option value="DECREASED">Terkendali (Turun)</option>
+                  <option value="all">{t('whmp.allTrends')}</option>
+                  <option value="INCREASED">{t('whmp.trendIncreased')}</option>
+                  <option value="STABLE">{t('whmp.trendStable')}</option>
+                  <option value="DECREASED">{t('whmp.trendDecreased')}</option>
                 </select>
 
                 <select
@@ -639,9 +703,9 @@ export const WhmpRiskDashboard: React.FC<WhmpRiskDashboardProps> = ({
                   onChange={(e) => setTaxonomicFilter(e.target.value)}
                   className="px-2.5 py-1.5 border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 outline-none text-xs"
                 >
-                  <option value="all">Semua Status Taksonomi</option>
-                  <option value="Needs taxonomic review">Perlu Review Taksonomi</option>
-                  <option value="Verified">Terverifikasi Taksonomi</option>
+                  <option value="all">{t('whmp.allTaxonomy')}</option>
+                  <option value="Needs taxonomic review">{t('whmp.taxNeedsReview')}</option>
+                  <option value="Verified">{t('whmp.taxVerified')}</option>
                 </select>
               </div>
             </div>
@@ -653,31 +717,32 @@ export const WhmpRiskDashboard: React.FC<WhmpRiskDashboardProps> = ({
               <table className="w-full text-left text-xs border-collapse">
                 <thead className="bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 sticky top-0 z-10 select-none">
                   <tr>
-                    <th className="p-3 border-b border-slate-200 dark:border-slate-700 font-semibold w-12 text-center">No</th>
-                    <th className="p-3 border-b border-slate-200 dark:border-slate-700 font-semibold min-w-[200px]">Identitas Spesies Satwa</th>
+                    <th className="p-3 border-b border-slate-200 dark:border-slate-700 font-semibold w-12 text-center">{t('whmp.colNo')}</th>
+                    <th className="p-3 border-b border-slate-200 dark:border-slate-700 font-semibold min-w-[200px]">{t('whmp.colSpecies')}</th>
                     <th className="p-3 border-b border-slate-200 dark:border-slate-700 font-semibold text-center min-w-[150px]">
-                      WHMP Baseline
-                      <span className="block text-[10px] font-normal text-slate-500">Likelihood &bull; Severity &bull; Skor</span>
+                      {t('whmp.colBaseline')}
+                      <span className="block text-[10px] font-normal text-slate-500">{t('whmp.colBaselineSub')}</span>
                     </th>
                     <th className="p-3 border-b border-slate-200 dark:border-slate-700 font-semibold text-center min-w-[170px]">
-                      Data Aktual Lapangan
-                      <span className="block text-[10px] font-normal text-slate-500">Hari Teramati &bull; Insiden Strike</span>
+                      {t('whmp.colActual')}
+                      <span className="block text-[10px] font-normal text-slate-500">{t('whmp.colActualSub')}</span>
                     </th>
                     <th className="p-3 border-b border-slate-200 dark:border-slate-700 font-semibold text-center min-w-[150px]">
-                      Kalkulasi Aktual
-                      <span className="block text-[10px] font-normal text-slate-500">Likelihood &bull; Skor Matriks</span>
+                      {t('whmp.colComputed')}
+                      <span className="block text-[10px] font-normal text-slate-500">{t('whmp.colComputedSub')}</span>
                     </th>
                     <th className="p-3 border-b border-slate-200 dark:border-slate-700 font-semibold text-center min-w-[130px]">
-                      Variansi &bull; Revisi
-                      <span className="block text-[10px] font-normal text-slate-500">WHMP vs Aktual</span>
+                      {t('whmp.colVariance')}
+                      <span className="block text-[10px] font-normal text-slate-500">{t('whmp.colVarianceSub')}</span>
                     </th>
-                    <th className="p-3 border-b border-slate-200 dark:border-slate-700 font-semibold text-center w-28">Aksi Taksonomi</th>
+                    <th className="p-3 border-b border-slate-200 dark:border-slate-700 font-semibold text-center w-28">{t('whmp.colAction')}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                   {filteredComparisons.map((item, idx) => {
                     const sp = item.species;
                     const disc = evaluateSpeciesDiscrepancy(sp);
+                    const displaySpeciesName = formatSpeciesDisplay(toBab2SpeciesInput(sp), lang, speciesOverrides);
 
                     return (
                       <tr 
@@ -690,21 +755,18 @@ export const WhmpRiskDashboard: React.FC<WhmpRiskDashboardProps> = ({
                         <td className="p-3 space-y-1">
                           <div className="flex items-center gap-1.5 flex-wrap">
                             <span className="font-bold text-slate-900 dark:text-white">
-                              {sp.common_name_id}
-                            </span>
-                            <span className="text-[10px] text-slate-500">
-                              ({sp.common_name_en})
+                              {displaySpeciesName}
                             </span>
                           </div>
 
                           <div className="text-[11px] font-mono space-y-0.5">
                             <div className="text-slate-500">
-                              <span className="text-[10px] text-slate-400 uppercase">Tercatat WHMP:</span>{' '}
+                              <span className="text-[10px] text-slate-400 uppercase">{t('whmp.whmpWrittenLabel')}</span>{' '}
                               <span className="italic">{sp.latin_name_as_written}</span>
                             </div>
                             {sp.latin_name_as_written !== sp.latin_name_corrected && (
                               <div className="text-sky-700 dark:text-sky-400">
-                                <span className="text-[10px] text-sky-500 uppercase">Koreksi Taksonomi:</span>{' '}
+                                <span className="text-[10px] text-sky-500 uppercase">{t('whmp.taxonomyCorrectedLabel')}</span>{' '}
                                 <span className="italic font-semibold">{sp.latin_name_corrected}</span>
                               </div>
                             )}
@@ -713,26 +775,26 @@ export const WhmpRiskDashboard: React.FC<WhmpRiskDashboardProps> = ({
                           {/* Badges */}
                           <div className="flex items-center gap-1.5 flex-wrap pt-0.5">
                             <span className="px-1.5 py-0.2 rounded text-[9px] font-medium bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400">
-                              {sp.group}
+                              {getGroupDisplay(sp.group)}
                             </span>
                             {sp.taxonomic_status === 'Needs taxonomic review' ? (
                               <span className="px-1.5 py-0.2 rounded text-[9px] font-semibold bg-amber-50 dark:bg-amber-950 text-amber-700 dark:text-amber-300 border border-amber-300 dark:border-amber-800 flex items-center gap-1">
                                 <HelpCircle className="w-2.5 h-2.5" />
-                                <span>Needs taxonomic review</span>
+                                <span>{t('whmp.statusNeedsReview')}</span>
                               </span>
                             ) : (
                               <span className="px-1.5 py-0.2 rounded text-[9px] font-semibold bg-emerald-50 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-800 flex items-center gap-1">
                                 <CheckCircle2 className="w-2.5 h-2.5" />
-                                <span>Verified</span>
+                                <span>{t('whmp.statusVerified')}</span>
                               </span>
                             )}
                             {disc.hasDiscrepancy && (
                               <span 
                                 className="px-1.5 py-0.2 rounded text-[9px] font-bold bg-purple-100 text-purple-800 border border-purple-300 flex items-center gap-1 cursor-help"
-                                title={`Peringatan: ${disc.detail}`}
+                                title={t('whmp.discrepancyTitle', { detail: disc.detail })}
                               >
                                 <AlertTriangle className="w-2.5 h-2.5 text-purple-600" />
-                                <span>Discrepancy WHMP</span>
+                                <span>{t('whmp.discrepancyBadge')}</span>
                               </span>
                             )}
                           </div>
@@ -742,17 +804,17 @@ export const WhmpRiskDashboard: React.FC<WhmpRiskDashboardProps> = ({
                         <td className="p-3 text-center">
                           <div className="inline-flex flex-col items-center space-y-1">
                             <div className="flex items-center gap-1">
-                              <span className="px-1.5 py-0.5 rounded font-mono font-bold bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 text-xs border border-slate-300 dark:border-slate-700" title={`Likelihood ${sp.likelihood_level.letter} (Nilai ${sp.likelihood_level.number})`}>
+                              <span className="px-1.5 py-0.5 rounded font-mono font-bold bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 text-xs border border-slate-300 dark:border-slate-700" title={`Likelihood ${sp.likelihood_level.letter} (${sp.likelihood_level.number})`}>
                                 L: {sp.likelihood_level.letter} ({sp.likelihood_level.number})
                               </span>
                               <span className="text-slate-400">&bull;</span>
-                              <span className="px-1.5 py-0.5 rounded font-mono font-bold bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 text-xs border border-slate-300 dark:border-slate-700" title={`Severity Level ${sp.severity_level}`}>
+                              <span className="px-1.5 py-0.5 rounded font-mono font-bold bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 text-xs border border-slate-300 dark:border-slate-700" title={`Severity ${t('whmp.levelPrefix', { level: sp.severity_level })}`}>
                                 S: {sp.severity_level}
                               </span>
                             </div>
                             <div className="flex items-center gap-1">
                               <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${getTierBadgeStyle(sp.risk_tier)}`}>
-                                Skor {sp.risk_score} &bull; {sp.risk_tier}
+                                {t('whmp.scoreLabel', { score: sp.risk_score })} &bull; {sp.risk_tier}
                               </span>
                             </div>
                           </div>
@@ -762,12 +824,12 @@ export const WhmpRiskDashboard: React.FC<WhmpRiskDashboardProps> = ({
                         <td className="p-3 text-center">
                           <div className="inline-flex flex-col items-center space-y-1 text-[11px]">
                             <div className="flex items-center gap-1.5 font-medium text-slate-700 dark:text-slate-300">
-                              <span>{item.actual_days_observed_year} hari teramati</span>
+                              <span>{t('whmp.daysObserved', { count: formatLocaleNumber(item.actual_days_observed_year, lang) })}</span>
                               <span className="text-slate-300">&bull;</span>
-                              <span>{item.actual_total_sightings_count} ekor</span>
+                              <span>{t('whmp.individualsCount', { count: formatLocaleNumber(item.actual_total_sightings_count, lang) })}</span>
                             </div>
                             <div className="text-[10px] text-slate-500">
-                              Strike: <strong className={item.actual_strikes_count > 0 ? 'text-rose-600 font-bold' : 'text-slate-400'}>{item.actual_strikes_count} kejadian</strong>
+                              {t('whmp.strikeLine')} <strong className={item.actual_strikes_count > 0 ? 'text-rose-600 font-bold' : 'text-slate-400'}>{t('whmp.incidentsCount', { count: formatLocaleNumber(item.actual_strikes_count, lang) })}</strong>
                             </div>
                           </div>
                         </td>
@@ -776,7 +838,7 @@ export const WhmpRiskDashboard: React.FC<WhmpRiskDashboardProps> = ({
                         <td className="p-3 text-center">
                           <div className="inline-flex flex-col items-center space-y-1">
                             <div className="flex items-center gap-1">
-                              <span className="px-1.5 py-0.5 rounded font-mono font-bold bg-sky-50 dark:bg-sky-950 text-sky-800 dark:text-sky-200 text-xs border border-sky-300 dark:border-sky-800" title={`Pendekatan 1: ${item.computed_likelihood_approach1} | Pendekatan 2: ${item.computed_likelihood_approach2}`}>
+                              <span className="px-1.5 py-0.5 rounded font-mono font-bold bg-sky-50 dark:bg-sky-950 text-sky-800 dark:text-sky-200 text-xs border border-sky-300 dark:border-sky-800" title={t('whmp.approachTooltip', { a1: item.computed_likelihood_approach1, a2: item.computed_likelihood_approach2 })}>
                                 L: {item.computed_likelihood_adopted}
                               </span>
                               <span className="text-slate-400">&bull;</span>
@@ -785,7 +847,7 @@ export const WhmpRiskDashboard: React.FC<WhmpRiskDashboardProps> = ({
                               </span>
                             </div>
                             <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${getTierBadgeStyle(item.computed_tier)}`}>
-                              Skor {item.computed_score} &bull; {item.computed_tier}
+                              {t('whmp.scoreLabel', { score: item.computed_score })} &bull; {item.computed_tier}
                             </span>
                           </div>
                         </td>
@@ -796,27 +858,27 @@ export const WhmpRiskDashboard: React.FC<WhmpRiskDashboardProps> = ({
                             <div className="inline-flex flex-col items-center gap-0.5">
                               <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-800 border border-rose-300 flex items-center gap-1">
                                 <TrendingUp className="w-3 h-3 text-rose-600" />
-                                <span>+{item.variance_score} (Eskalasi)</span>
+                                <span>{t('whmp.escalationPill', { score: item.variance_score })}</span>
                               </span>
-                              <span className="text-[9px] text-rose-600 dark:text-rose-400">Usul Revisi WHMP &uarr;</span>
+                              <span className="text-[9px] text-rose-600 dark:text-rose-400">{t('whmp.escalationSub')}</span>
                             </div>
                           )}
                           {item.variance_tier === 'DECREASED' && (
                             <div className="inline-flex flex-col items-center gap-0.5">
                               <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300 flex items-center gap-1">
                                 <TrendingDown className="w-3 h-3 text-emerald-600" />
-                                <span>{item.variance_score} (Terkendali)</span>
+                                <span>{t('whmp.controlledPill', { score: item.variance_score })}</span>
                               </span>
-                              <span className="text-[9px] text-emerald-600 dark:text-emerald-400">Mitigasi Efektif</span>
+                              <span className="text-[9px] text-emerald-600 dark:text-emerald-400">{t('whmp.controlledSub')}</span>
                             </div>
                           )}
                           {item.variance_tier === 'STABLE' && (
                             <div className="inline-flex flex-col items-center gap-0.5">
                               <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-700 border border-slate-300 flex items-center gap-1">
                                 <Minus className="w-3 h-3 text-slate-400" />
-                                <span>Stabil</span>
+                                <span>{t('whmp.stablePill')}</span>
                               </span>
-                              <span className="text-[9px] text-slate-400">Sesuai Dokumen</span>
+                              <span className="text-[9px] text-slate-400">{t('whmp.stableSub')}</span>
                             </div>
                           )}
                         </td>
@@ -828,12 +890,12 @@ export const WhmpRiskDashboard: React.FC<WhmpRiskDashboardProps> = ({
                               type="button"
                               onClick={() => handleOpenTaxonomyModal(sp)}
                               className="px-2 py-1 text-[11px] font-medium text-sky-600 dark:text-sky-400 hover:bg-sky-50 dark:hover:bg-sky-950/40 rounded border border-sky-200 dark:border-sky-800 transition cursor-pointer"
-                              title="Tinjau nama taksonomi dan verifikasi"
+                              title={t('whmp.reviewBtnTitle')}
                             >
-                              Review
+                              {t('whmp.reviewBtn')}
                             </button>
                           ) : (
-                            <span className="text-[11px] text-slate-400">Hanya Baca</span>
+                            <span className="text-[11px] text-slate-400">{t('whmp.readOnly')}</span>
                           )}
                         </td>
                       </tr>
@@ -854,18 +916,31 @@ export const WhmpRiskDashboard: React.FC<WhmpRiskDashboardProps> = ({
               <div>
                 <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
                   <Layers className="w-4 h-4 text-sky-600" />
-                  <span>Matriks Risiko Satwa Liar WHMP Chapter II (Tabel Rujukan Baku)</span>
+                  <span>{t('whmp.matrixTitle')}</span>
                 </h3>
                 <p className="text-xs text-slate-500">
-                  Peraturan Sistem: Skor didapatkan melalui pemetaan sel (lookup), bukan melalui operasi perkalian.
+                  {t('whmp.matrixSubtitle')}
                 </p>
               </div>
               <div className="flex items-center gap-2 text-[11px] text-slate-500 font-mono">
-                <span>Kolom: Severity 1..5</span>
+                <span>{t('whmp.matrixCols')}</span>
                 <span>&bull;</span>
-                <span>Baris: Likelihood E..A</span>
+                <span>{t('whmp.matrixRows')}</span>
               </div>
             </div>
+
+            {/* Dasar Rujukan Regulasi Aturan Risiko WHMP */}
+            <RegulationRefSelector
+              regulations={regulations}
+              selectedRefs={likelihoodConfig.dasarRujukan || []}
+              onChange={handleSaveRuleReferences}
+              defaultModuleTag="WHR"
+              staleVerificationMonths={staleVerificationMonths}
+              readOnly={!canEditRiskRules || isSavingRuleRefs}
+              title="Dasar Rujukan Regulasi Matriks & Ambang WHMP"
+              helperText="Rujukan regulasi dari Pustaka Regulasi yang mendasari ambang batas Likelihood, Severity, dan zonasi risiko."
+              onOpenRegulationDetail={onOpenRegulationDetail}
+            />
 
             {/* Matrix Grid 5x5 */}
             <div className="overflow-x-auto">
@@ -873,20 +948,17 @@ export const WhmpRiskDashboard: React.FC<WhmpRiskDashboardProps> = ({
                 <thead>
                   <tr>
                     <th className="p-2 border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-xs font-bold text-slate-700 dark:text-slate-300 w-28">
-                      Likelihood \ Severity
+                      {t('whmp.matrixCorner')}
                     </th>
-                    {[1, 2, 3, 4, 5].map((sev) => {
-                      const sevDef = WHMP_SEVERITY_SCALE[sev as SeverityLevel];
-                      return (
-                        <th 
-                          key={sev}
-                          className="p-2 border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 text-xs font-bold text-slate-800 dark:text-slate-200"
-                        >
-                          <div>Level {sev}</div>
-                          <div className="text-[10px] font-normal text-slate-500 truncate">{sevDef.labelId.split('(')[0]}</div>
-                        </th>
-                      );
-                    })}
+                    {[1, 2, 3, 4, 5].map((sev) => (
+                      <th 
+                        key={sev}
+                        className="p-2 border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 text-xs font-bold text-slate-800 dark:text-slate-200"
+                      >
+                        <div>{t('whmp.levelPrefix', { level: sev })}</div>
+                        <div className="text-[10px] font-normal text-slate-500 truncate">{t(`whmp.severityLabel${sev}`).split('(')[0]}</div>
+                      </th>
+                    ))}
                   </tr>
                 </thead>
                 <tbody>
@@ -900,9 +972,9 @@ export const WhmpRiskDashboard: React.FC<WhmpRiskDashboardProps> = ({
                             <span className="w-5 h-5 rounded bg-sky-600 text-white flex items-center justify-center font-mono text-[11px]">
                               {likLetter}
                             </span>
-                            <span>Level {likInfo.number}</span>
+                            <span>{t('whmp.levelPrefix', { level: likInfo.number })}</span>
                           </div>
-                          <div className="text-[10px] text-slate-500 truncate">{likInfo.labelId.split('(')[0]}</div>
+                          <div className="text-[10px] text-slate-500 truncate">{t(`whmp.likelihoodLabel${likLetter}`).split('(')[0]}</div>
                         </td>
 
                         {/* 5 Severity Columns */}
@@ -940,7 +1012,7 @@ export const WhmpRiskDashboard: React.FC<WhmpRiskDashboardProps> = ({
 
             {/* Legend Tiers */}
             <div className="flex flex-wrap items-center justify-center gap-3 pt-3 border-t border-slate-100 dark:border-slate-800 text-xs">
-              <span className="font-semibold text-slate-500">Tingkatan Risiko (Tiers):</span>
+              <span className="font-semibold text-slate-500">{t('whmp.tiersLegendLabel')}</span>
               <span className="px-2 py-0.5 rounded bg-emerald-600 text-white font-bold text-[10px]">Low (1-2)</span>
               <span className="px-2 py-0.5 rounded bg-lime-600 text-white font-bold text-[10px]">Low to Moderate (3-6)</span>
               <span className="px-2 py-0.5 rounded bg-amber-500 text-white font-bold text-[10px]">Moderate (7-12)</span>
@@ -959,11 +1031,13 @@ export const WhmpRiskDashboard: React.FC<WhmpRiskDashboardProps> = ({
                   </span>
                   <div>
                     <h4 className="text-sm font-bold text-slate-900 dark:text-white">
-                      Detail Sel Matriks: Likelihood {selectedCell.likelihood} &times; Severity {selectedCell.severity}
+                      {t('whmp.cellDetailTitle', { lik: selectedCell.likelihood, sev: selectedCell.severity })}
                     </h4>
                     <p className="text-[11px] text-slate-500">
-                      Skor Baku: <strong className="font-mono text-slate-900 dark:text-white">{WHMP_RISK_MATRIX[selectedCell.likelihood][selectedCell.severity].score}</strong> &bull; 
-                      Kategori: <strong className="text-slate-900 dark:text-white">{WHMP_RISK_MATRIX[selectedCell.likelihood][selectedCell.severity].tier}</strong>
+                      {t('whmp.cellDetailMeta', {
+                        score: WHMP_RISK_MATRIX[selectedCell.likelihood][selectedCell.severity].score,
+                        tier: WHMP_RISK_MATRIX[selectedCell.likelihood][selectedCell.severity].tier
+                      })}
                     </p>
                   </div>
                 </div>
@@ -975,26 +1049,28 @@ export const WhmpRiskDashboard: React.FC<WhmpRiskDashboardProps> = ({
               <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
                 <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-1">
                   <span className="font-bold text-slate-600 dark:text-slate-300 block uppercase tracking-wider text-[10px]">
-                    Frekuensi Teramati (Likelihood {selectedCell.likelihood})
+                    {t('whmp.cellFreqHeading', { lik: selectedCell.likelihood })}
                   </span>
-                  <p className="text-slate-800 dark:text-slate-200 font-semibold">{WHMP_LIKELIHOOD_SCALE[selectedCell.likelihood].labelId}</p>
-                  <p className="text-[11px] text-slate-500">{WHMP_LIKELIHOOD_SCALE[selectedCell.likelihood].labelEn}</p>
+                  <p className="text-slate-800 dark:text-slate-200 font-semibold">{t(`whmp.likelihoodLabel${selectedCell.likelihood}`)}</p>
+                  {lang === 'id' && (
+                    <p className="text-[11px] text-slate-500">{WHMP_LIKELIHOOD_SCALE[selectedCell.likelihood].labelEn}</p>
+                  )}
                 </div>
 
                 <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-1">
                   <span className="font-bold text-slate-600 dark:text-slate-300 block uppercase tracking-wider text-[10px]">
-                    Dampak Pesawat (Severity {selectedCell.severity})
+                    {t('whmp.cellImpactHeading', { sev: selectedCell.severity })}
                   </span>
-                  <p className="text-slate-800 dark:text-slate-200 font-semibold">{WHMP_SEVERITY_SCALE[selectedCell.severity].labelId}</p>
-                  <p className="text-[11px] text-slate-500">{WHMP_SEVERITY_SCALE[selectedCell.severity].criteriaAircraft}</p>
+                  <p className="text-slate-800 dark:text-slate-200 font-semibold">{t(`whmp.severityLabel${selectedCell.severity}`)}</p>
+                  <p className="text-[11px] text-slate-500">{t(`whmp.severityAircraft${selectedCell.severity}`)}</p>
                 </div>
 
                 <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-1">
                   <span className="font-bold text-slate-600 dark:text-slate-300 block uppercase tracking-wider text-[10px]">
-                    Tindakan Mitigasi Standar WHMP
+                    {t('whmp.cellActionHeading')}
                   </span>
                   <p className="text-slate-800 dark:text-slate-200 font-semibold leading-relaxed">
-                    {WHMP_RISK_MATRIX[selectedCell.likelihood][selectedCell.severity].actionRequired}
+                    {t(`whmp.matrixAction${selectedCell.likelihood}${selectedCell.severity}`)}
                   </p>
                 </div>
               </div>
@@ -1009,9 +1085,9 @@ export const WhmpRiskDashboard: React.FC<WhmpRiskDashboardProps> = ({
           <div className="bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900 rounded-xl p-3 text-xs text-amber-900 dark:text-amber-200 flex items-start gap-2.5">
             <Info className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
             <div>
-              <p className="font-bold">Ketentuan Zonasi Peta WHMP (Bandara Soekarno-Hatta)</p>
+              <p className="font-bold">{t('whmp.zonesInfoTitle')}</p>
               <p className="text-[11px] text-amber-800 dark:text-amber-300 mt-0.5 leading-relaxed">
-                Berdasarkan WHMP Dokumen Bab II, <strong>Zona 1, 2, dan 3 berstatus KRITIS (Critical Operational Zones)</strong> karena mencakup landasan pacu aktif, rapid exit taxiway, dan koridor pendekat/lepas landas pesawat di bawah 500 kaki. Setiap laporan patroli, perjumpaan, atau strike di zona ini diprioritaskan dalam evaluasi keselamatan.
+                {t('whmp.zonesInfoBody')}
               </p>
             </div>
           </div>
@@ -1038,7 +1114,7 @@ export const WhmpRiskDashboard: React.FC<WhmpRiskDashboardProps> = ({
                       </span>
                       <div>
                         <h4 className="font-bold text-xs text-slate-900 dark:text-white leading-tight">
-                          {zone.name}
+                          {formatZoneDisplayName(zone.name, lang)}
                         </h4>
                         <span className="text-[10px] text-slate-400 font-mono">{zone.code}</span>
                       </div>
@@ -1047,25 +1123,25 @@ export const WhmpRiskDashboard: React.FC<WhmpRiskDashboardProps> = ({
                     {zone.isCritical ? (
                       <span className="px-2 py-0.5 rounded-full text-[9px] font-bold bg-rose-100 dark:bg-rose-950 text-rose-700 dark:text-rose-300 border border-rose-300 dark:border-rose-800 flex items-center gap-1 shrink-0 animate-pulse">
                         <AlertTriangle className="w-2.5 h-2.5 text-rose-600" />
-                        <span>CRITICAL</span>
+                        <span>{t('whmp.badgeCritical')}</span>
                       </span>
                     ) : (
                       <span className="px-2 py-0.5 rounded-full text-[9px] font-medium bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 shrink-0">
-                        Non-Kritis
+                        {t('whmp.badgeNonCritical')}
                       </span>
                     )}
                   </div>
 
                   <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed mb-3 min-h-[48px]">
-                    {zone.description}
+                    {t(`whmp.zone${zone.zoneNumber}Desc`)}
                   </p>
 
                   <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-xs font-mono">
-                    <span className="text-slate-400 text-[11px]">Aktivitas Laporan:</span>
+                    <span className="text-slate-400 text-[11px]">{t('whmp.zoneActivityLabel')}</span>
                     <div className="flex items-center gap-2">
-                      <span className="text-sky-600" title="Patroli">{countInfo.patrols}P</span>
-                      <span className="text-amber-600" title="Occurrences">{countInfo.occurrences}O</span>
-                      <span className="text-rose-600 font-bold" title="Strikes">{countInfo.strikes}S</span>
+                      <span className="text-sky-600" title="WOR">{countInfo.patrols}P</span>
+                      <span className="text-amber-600" title="WHR">{countInfo.occurrences}O</span>
+                      <span className="text-rose-600 font-bold" title="WSR">{countInfo.strikes}S</span>
                     </div>
                   </div>
                 </div>
@@ -1081,10 +1157,10 @@ export const WhmpRiskDashboard: React.FC<WhmpRiskDashboardProps> = ({
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white dark:bg-slate-900 p-4 rounded-2xl border border-slate-200 dark:border-slate-800">
             <div>
               <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                Daftar Usulan Spesies di Luar 60 Katalog WHMP
+                {t('whmp.proposedHeaderTitle')}
               </h3>
               <p className="text-xs text-slate-500">
-                Mencakup burung non-katalog, mamalia (anjing liar, musang, codot), reptil (biawak, ular), dan satwa liar lainnya yang teramati di airside.
+                {t('whmp.proposedHeaderDesc')}
               </p>
             </div>
             <button
@@ -1093,12 +1169,32 @@ export const WhmpRiskDashboard: React.FC<WhmpRiskDashboardProps> = ({
               className="px-4 py-2 bg-sky-600 hover:bg-sky-500 text-white rounded-xl text-xs font-semibold flex items-center gap-1.5 transition shadow-xs cursor-pointer"
             >
               <Plus className="w-4 h-4" />
-              <span>Usulkan Satwa Baru</span>
+              <span>{t('whmp.proposedAddBtn')}</span>
             </button>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {proposedSpeciesList.map((item) => (
+            {proposedSpeciesList.map((item) => {
+              const proposedDisplayName = formatSpeciesDisplay(
+                {
+                  id: item.id,
+                  common_name_id: item.common_name_id,
+                  latin_name: item.proposed_latin_name,
+                  nama_inggris: item.common_name_en,
+                },
+                lang,
+                speciesOverrides
+              );
+              const statusLabel =
+                item.status === 'APPROVED'
+                  ? t('whmp.approveBtn')
+                  : item.status === 'REJECTED'
+                  ? (lang === 'en' ? 'Rejected' : 'Ditolak')
+                  : item.status === 'UNDER_REVIEW'
+                  ? (lang === 'en' ? 'Under Review' : 'Dalam Tinjauan')
+                  : (lang === 'en' ? 'Proposed' : 'Diusulkan');
+
+              return (
               <div 
                 key={item.id}
                 className="bg-white dark:bg-slate-900 rounded-2xl p-4.5 border border-slate-200 dark:border-slate-800 shadow-xs space-y-3"
@@ -1107,9 +1203,11 @@ export const WhmpRiskDashboard: React.FC<WhmpRiskDashboardProps> = ({
                   <div>
                     <div className="flex items-center gap-1.5 flex-wrap">
                       <h4 className="font-bold text-sm text-slate-900 dark:text-white">
-                        {item.common_name_id}
+                        {proposedDisplayName}
                       </h4>
-                      <span className="text-xs text-slate-400">({item.common_name_en})</span>
+                      {lang === 'id' && item.common_name_en && (
+                        <span className="text-xs text-slate-400">({item.common_name_en})</span>
+                      )}
                     </div>
                     <p className="text-xs font-mono italic text-sky-600 dark:text-sky-400">
                       {item.proposed_latin_name}
@@ -1122,41 +1220,41 @@ export const WhmpRiskDashboard: React.FC<WhmpRiskDashboardProps> = ({
                     item.status === 'UNDER_REVIEW' ? 'bg-purple-50 text-purple-700 border-purple-300' :
                     'bg-amber-50 text-amber-700 border-amber-300'
                   }`}>
-                    {item.status}
+                    {statusLabel}
                   </span>
                 </div>
 
                 <div className="grid grid-cols-2 gap-2 p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 text-xs font-mono">
                   <div>
-                    <span className="text-[10px] text-slate-400 block uppercase">Kelompok:</span>
-                    <span className="font-semibold text-slate-800 dark:text-slate-200">{item.group}</span>
+                    <span className="text-[10px] text-slate-400 block uppercase">{t('whmp.groupLabel')}</span>
+                    <span className="font-semibold text-slate-800 dark:text-slate-200">{getGroupDisplay(item.group)}</span>
                   </div>
                   <div>
-                    <span className="text-[10px] text-slate-400 block uppercase">Severity Usulan:</span>
-                    <span className="font-semibold text-slate-800 dark:text-slate-200">Level {item.proposed_severity}</span>
+                    <span className="text-[10px] text-slate-400 block uppercase">{t('whmp.proposedSeverityLabel')}</span>
+                    <span className="font-semibold text-slate-800 dark:text-slate-200">{t('whmp.levelPrefix', { level: item.proposed_severity })}</span>
                   </div>
                   <div>
-                    <span className="text-[10px] text-slate-400 block uppercase">Perkiraan Likelihood:</span>
-                    <span className="font-semibold text-slate-800 dark:text-slate-200">Level {item.estimated_likelihood}</span>
+                    <span className="text-[10px] text-slate-400 block uppercase">{t('whmp.estimatedLikelihoodLabel')}</span>
+                    <span className="font-semibold text-slate-800 dark:text-slate-200">{t('whmp.levelPrefix', { level: item.estimated_likelihood })}</span>
                   </div>
                   <div>
-                    <span className="text-[10px] text-slate-400 block uppercase">Teramati Pertama:</span>
+                    <span className="text-[10px] text-slate-400 block uppercase">{t('whmp.firstObservedLabel')}</span>
                     <span className="font-semibold text-slate-800 dark:text-slate-200">{item.first_observed_date}</span>
                   </div>
                 </div>
 
                 <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-                  <strong>Justifikasi:</strong> {item.severity_justification}
+                  <strong>{t('whmp.justificationLabel')}</strong> {item.severity_justification}
                 </p>
 
                 {item.first_observed_location_desc && (
                   <p className="text-[11px] text-slate-500">
-                    <strong>Lokasi:</strong> {item.first_observed_location_desc}
+                    <strong>{t('whmp.locationLabel')}</strong> {item.first_observed_location_desc}
                   </p>
                 )}
 
                 <div className="pt-2.5 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-[11px] text-slate-400">
-                  <span>Diusulkan: {item.proposed_by_name}</span>
+                  <span>{t('whmp.proposedByLabel', { name: item.proposed_by_name })}</span>
                   
                   {/* Supervisor Action buttons */}
                   {item.status === 'PROPOSED' && canEditRiskRules && (
@@ -1167,7 +1265,7 @@ export const WhmpRiskDashboard: React.FC<WhmpRiskDashboardProps> = ({
                         className="px-2 py-1 bg-emerald-600 hover:bg-emerald-500 text-white rounded text-[10px] font-bold transition cursor-pointer flex items-center gap-1"
                       >
                         <Check className="w-3 h-3" />
-                        <span>Setujui</span>
+                        <span>{t('whmp.approveBtn')}</span>
                       </button>
                       <button
                         type="button"
@@ -1175,13 +1273,14 @@ export const WhmpRiskDashboard: React.FC<WhmpRiskDashboardProps> = ({
                         className="px-2 py-1 bg-rose-600 hover:bg-rose-500 text-white rounded text-[10px] font-bold transition cursor-pointer flex items-center gap-1"
                       >
                         <X className="w-3 h-3" />
-                        <span>Tolak</span>
+                        <span>{t('whmp.rejectBtn')}</span>
                       </button>
                     </div>
                   )}
                 </div>
               </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       )}
@@ -1196,8 +1295,8 @@ export const WhmpRiskDashboard: React.FC<WhmpRiskDashboardProps> = ({
                   <Plus className="w-5 h-5" />
                 </div>
                 <div>
-                  <h3 className="font-bold text-sm text-white">Usulkan Spesies Satwa Baru</h3>
-                  <p className="text-[11px] text-slate-400">Spesies di Luar 60 Katalog WHMP Chapter II</p>
+                  <h3 className="font-bold text-sm text-white">{t('whmp.modalProposeTitle')}</h3>
+                  <p className="text-[11px] text-slate-400">{t('whmp.modalProposeSub')}</p>
                 </div>
               </div>
               <button
@@ -1212,26 +1311,26 @@ export const WhmpRiskDashboard: React.FC<WhmpRiskDashboardProps> = ({
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                    Nama Indonesia:
+                    {t('whmp.fieldCommonId')}
                   </label>
                   <input
                     type="text"
                     required
                     value={newCommonId}
                     onChange={(e) => setNewCommonId(e.target.value)}
-                    placeholder="Contoh: Musang Rase"
+                    placeholder={t('whmp.fieldCommonIdPlaceholder')}
                     className="w-full px-3 py-2 border border-slate-300 dark:border-slate-700 rounded-xl bg-white dark:bg-slate-800 text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-sky-500"
                   />
                 </div>
                 <div>
                   <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                    Nama Inggris:
+                    {t('whmp.fieldCommonEn')}
                   </label>
                   <input
                     type="text"
                     value={newCommonEn}
                     onChange={(e) => setNewCommonEn(e.target.value)}
-                    placeholder="Contoh: Small Indian Civet"
+                    placeholder={t('whmp.fieldCommonEnPlaceholder')}
                     className="w-full px-3 py-2 border border-slate-300 dark:border-slate-700 rounded-xl bg-white dark:bg-slate-800 text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-sky-500"
                   />
                 </div>
@@ -1240,31 +1339,31 @@ export const WhmpRiskDashboard: React.FC<WhmpRiskDashboardProps> = ({
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                    Nama Latin Ilmiah:
+                    {t('whmp.fieldLatin')}
                   </label>
                   <input
                     type="text"
                     required
                     value={newLatin}
                     onChange={(e) => setNewLatin(e.target.value)}
-                    placeholder="Contoh: Viverricula indica"
+                    placeholder={t('whmp.fieldLatinPlaceholder')}
                     className="w-full px-3 py-2 border border-slate-300 dark:border-slate-700 rounded-xl bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-mono italic outline-none focus:ring-2 focus:ring-sky-500"
                   />
                 </div>
                 <div>
                   <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                    Kelompok Satwa:
+                    {t('whmp.fieldGroup')}
                   </label>
                   <select
                     value={newGroup}
                     onChange={(e) => setNewGroup(e.target.value as any)}
                     className="w-full px-3 py-2 border border-slate-300 dark:border-slate-700 rounded-xl bg-white dark:bg-slate-800 text-slate-900 dark:text-white outline-none"
                   >
-                    <option value="Burung (Aves)">Burung (Aves)</option>
-                    <option value="Mamalia">Mamalia (Anjing, Kucing, Musang, dll)</option>
-                    <option value="Reptil">Reptil (Biawak, Ular, dll)</option>
-                    <option value="Amfibi">Amfibi</option>
-                    <option value="Lainnya">Lainnya</option>
+                    <option value="Burung (Aves)">{t('whmp.groupBirds')}</option>
+                    <option value="Mamalia">{t('whmp.groupMammals')}</option>
+                    <option value="Reptil">{t('whmp.groupReptiles')}</option>
+                    <option value="Amfibi">{t('whmp.groupAmphibians')}</option>
+                    <option value="Lainnya">{t('whmp.groupOther')}</option>
                   </select>
                 </div>
               </div>
@@ -1272,48 +1371,48 @@ export const WhmpRiskDashboard: React.FC<WhmpRiskDashboardProps> = ({
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                    Usulan Severity (1..5):
+                    {t('whmp.fieldSeverity')}
                   </label>
                   <select
                     value={newSeverity}
                     onChange={(e) => setNewSeverity(Number(e.target.value) as any)}
                     className="w-full px-3 py-2 border border-slate-300 dark:border-slate-700 rounded-xl bg-white dark:bg-slate-800 text-slate-900 dark:text-white outline-none"
                   >
-                    <option value={1}>Level 1: Sangat Rendah (Negligible)</option>
-                    <option value={2}>Level 2: Rendah (Minor)</option>
-                    <option value={3}>Level 3: Sedang (Moderate)</option>
-                    <option value={4}>Level 4: Tinggi (Major Damage)</option>
-                    <option value={5}>Level 5: Sangat Tinggi (Catastrophic)</option>
+                    <option value={1}>{t('whmp.sevOpt1')}</option>
+                    <option value={2}>{t('whmp.sevOpt2')}</option>
+                    <option value={3}>{t('whmp.sevOpt3')}</option>
+                    <option value={4}>{t('whmp.sevOpt4')}</option>
+                    <option value={5}>{t('whmp.sevOpt5')}</option>
                   </select>
                 </div>
                 <div>
                   <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                    Perkiraan Likelihood (A..E):
+                    {t('whmp.fieldLikelihood')}
                   </label>
                   <select
                     value={newLikelihood}
                     onChange={(e) => setNewLikelihood(e.target.value as any)}
                     className="w-full px-3 py-2 border border-slate-300 dark:border-slate-700 rounded-xl bg-white dark:bg-slate-800 text-slate-900 dark:text-white outline-none"
                   >
-                    <option value="A">Level A: Sangat Sangat Jarang (&lt; 5 hari)</option>
-                    <option value="B">Level B: Sangat Jarang (5-20 hari)</option>
-                    <option value="C">Level C: Jarang / Sedang (20-50 hari)</option>
-                    <option value="D">Level D: Sering (50-100 hari)</option>
-                    <option value="E">Level E: Sangat Besar (&gt; 100 hari)</option>
+                    <option value="A">{t('whmp.likOptA')}</option>
+                    <option value="B">{t('whmp.likOptB')}</option>
+                    <option value="C">{t('whmp.likOptC')}</option>
+                    <option value="D">{t('whmp.likOptD')}</option>
+                    <option value="E">{t('whmp.likOptE')}</option>
                   </select>
                 </div>
               </div>
 
               <div>
                 <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                  Justifikasi Keparahan &amp; Alasan Bahaya:
+                  {t('whmp.fieldJustification')}
                 </label>
                 <textarea
                   rows={2}
                   required
                   value={newJustification}
                   onChange={(e) => setNewJustification(e.target.value)}
-                  placeholder="Jelaskan estimasi bobot satwa, perilaku bergerombol, atau risiko terhadap pesawat udara..."
+                  placeholder={t('whmp.fieldJustificationPlaceholder')}
                   className="w-full px-3 py-2 border border-slate-300 dark:border-slate-700 rounded-xl bg-white dark:bg-slate-800 text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-sky-500"
                 />
               </div>
@@ -1321,7 +1420,7 @@ export const WhmpRiskDashboard: React.FC<WhmpRiskDashboardProps> = ({
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                    Zona Teramati Pertama:
+                    {t('whmp.fieldZone')}
                   </label>
                   <select
                     value={newZoneId}
@@ -1330,20 +1429,20 @@ export const WhmpRiskDashboard: React.FC<WhmpRiskDashboardProps> = ({
                   >
                     {WHMP_ZONES.map(z => (
                       <option key={z.id} value={z.id}>
-                        {z.name} {z.isCritical ? '⚠️ (KRITIS)' : ''}
+                        {formatZoneDisplayName(z.name, lang)} {z.isCritical ? `⚠️ (${t('whmp.badgeCritical')})` : ''}
                       </option>
                     ))}
                   </select>
                 </div>
                 <div>
                   <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                    Deskripsi Lokasi / Grid:
+                    {t('whmp.fieldLocation')}
                   </label>
                   <input
                     type="text"
                     value={newLocationDesc}
                     onChange={(e) => setNewLocationDesc(e.target.value)}
-                    placeholder="Contoh: Taxiway South C5"
+                    placeholder={t('whmp.fieldLocationPlaceholder')}
                     className="w-full px-3 py-2 border border-slate-300 dark:border-slate-700 rounded-xl bg-white dark:bg-slate-800 text-slate-900 dark:text-white outline-none"
                   />
                 </div>
@@ -1355,13 +1454,13 @@ export const WhmpRiskDashboard: React.FC<WhmpRiskDashboardProps> = ({
                   onClick={() => setIsProposedModalOpen(false)}
                   className="px-4 py-2 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl transition"
                 >
-                  Batal
+                  {t('common.cancel')}
                 </button>
                 <button
                   type="submit"
                   className="px-5 py-2 bg-sky-600 hover:bg-sky-500 text-white font-semibold rounded-xl transition shadow-xs cursor-pointer"
                 >
-                  Kirimkan Usulan
+                  {t('whmp.submitProposalBtn')}
                 </button>
               </div>
             </form>
@@ -1375,8 +1474,10 @@ export const WhmpRiskDashboard: React.FC<WhmpRiskDashboardProps> = ({
           <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 w-full max-w-md overflow-hidden">
             <div className="bg-slate-900 text-white p-4.5 flex items-center justify-between border-b border-slate-800">
               <div>
-                <h3 className="font-bold text-sm text-white">Verifikasi Taksonomi Spesies</h3>
-                <p className="text-[11px] text-slate-400">{selectedSpeciesForTaxonomy.common_name_id}</p>
+                <h3 className="font-bold text-sm text-white">{t('whmp.modalTaxTitle')}</h3>
+                <p className="text-[11px] text-slate-400">
+                  {formatSpeciesDisplay(toBab2SpeciesInput(selectedSpeciesForTaxonomy), lang, speciesOverrides)}
+                </p>
               </div>
               <button
                 onClick={() => setIsTaxonomyModalOpen(false)}
@@ -1388,7 +1489,7 @@ export const WhmpRiskDashboard: React.FC<WhmpRiskDashboardProps> = ({
 
             <div className="p-5 space-y-3.5 text-xs">
               <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-1 font-mono">
-                <span className="text-[10px] text-slate-400 uppercase block">Nama Tertulis di WHMP:</span>
+                <span className="text-[10px] text-slate-400 uppercase block">{t('whmp.taxWrittenWhmp')}</span>
                 <span className="font-bold italic text-slate-800 dark:text-slate-200">
                   {selectedSpeciesForTaxonomy.latin_name_as_written}
                 </span>
@@ -1396,7 +1497,7 @@ export const WhmpRiskDashboard: React.FC<WhmpRiskDashboardProps> = ({
 
               <div>
                 <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                  Nama Latin Terverifikasi (Koreksi):
+                  {t('whmp.taxCorrectedInput')}
                 </label>
                 <input
                   type="text"
@@ -1408,27 +1509,27 @@ export const WhmpRiskDashboard: React.FC<WhmpRiskDashboardProps> = ({
 
               <div>
                 <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                  Status Verifikasi:
+                  {t('whmp.taxStatusInput')}
                 </label>
                 <select
                   value={taxonomyStatusChoice}
                   onChange={(e) => setTaxonomyStatusChoice(e.target.value as any)}
                   className="w-full px-3 py-2 border border-slate-300 dark:border-slate-700 rounded-xl bg-white dark:bg-slate-800 text-slate-900 dark:text-white outline-none"
                 >
-                  <option value="Verified">Verified (Terverifikasi Taksonomi)</option>
-                  <option value="Needs taxonomic review">Needs taxonomic review (Perlu Review)</option>
+                  <option value="Verified">{t('whmp.taxStatusOptVerified')}</option>
+                  <option value="Needs taxonomic review">{t('whmp.taxStatusOptNeedsReview')}</option>
                 </select>
               </div>
 
               <div>
                 <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                  Catatan Referensi Taksonomi (IOC / Burung Indonesia):
+                  {t('whmp.taxNotesInput')}
                 </label>
                 <textarea
                   rows={2}
                   value={taxonomyNotes}
                   onChange={(e) => setTaxonomyNotes(e.target.value)}
-                  placeholder="Contoh: Direvisi berdasarkan IOC World Bird List v13.2..."
+                  placeholder={t('whmp.taxNotesPlaceholder')}
                   className="w-full px-3 py-2 border border-slate-300 dark:border-slate-700 rounded-xl bg-white dark:bg-slate-800 text-slate-900 dark:text-white outline-none"
                 />
               </div>
@@ -1439,14 +1540,14 @@ export const WhmpRiskDashboard: React.FC<WhmpRiskDashboardProps> = ({
                   onClick={() => setIsTaxonomyModalOpen(false)}
                   className="px-4 py-2 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl transition"
                 >
-                  Batal
+                  {t('common.cancel')}
                 </button>
                 <button
                   type="button"
                   onClick={handleSaveTaxonomy}
                   className="px-5 py-2 bg-sky-600 hover:bg-sky-500 text-white font-semibold rounded-xl transition shadow-xs cursor-pointer"
                 >
-                  Simpan Status
+                  {t('whmp.saveStatusBtn')}
                 </button>
               </div>
             </div>
@@ -1460,8 +1561,8 @@ export const WhmpRiskDashboard: React.FC<WhmpRiskDashboardProps> = ({
           <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 w-full max-w-md overflow-hidden">
             <div className="bg-slate-900 text-white p-4.5 flex items-center justify-between border-b border-slate-800">
               <div>
-                <h3 className="font-bold text-sm text-white">Pengesahan Ambang Batas Risiko</h3>
-                <p className="text-[11px] text-slate-400">Persetujuan Otoritas WHMS Hazard Management</p>
+                <h3 className="font-bold text-sm text-white">{t('whmp.modalApproveTitle')}</h3>
+                <p className="text-[11px] text-slate-400">{t('whmp.modalApproveSub')}</p>
               </div>
               <button
                 onClick={() => setIsApproveThresholdModalOpen(false)}
@@ -1473,24 +1574,35 @@ export const WhmpRiskDashboard: React.FC<WhmpRiskDashboardProps> = ({
 
             <div className="p-5 space-y-3.5 text-xs">
               <div className="p-3 bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900 rounded-xl text-amber-900 dark:text-amber-200">
-                <p className="font-bold">Konfirmasi Pengesahan Ambang Batas</p>
+                <p className="font-bold">{t('whmp.approveConfirmHeading')}</p>
                 <p className="text-[11px] mt-0.5 leading-relaxed">
-                  Tindakan ini akan mengubah status ambang batas dari <strong>PLACEHOLDER</strong> menjadi <strong>RESMI (APPROVED)</strong>, mengesahkan pembagian frekuensi hari teramati dan strike tahunan untuk dasar revisi dokumen WHMP.
+                  {t('whmp.approveConfirmBody')}
                 </p>
               </div>
 
               <div>
                 <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                  Catatan Pengesahan / Berita Acara:
+                  {t('whmp.approveRemarksLabel')}
                 </label>
                 <textarea
                   rows={3}
                   value={thresholdApprovalRemarks}
                   onChange={(e) => setThresholdApprovalRemarks(e.target.value)}
-                  placeholder="Contoh: Disetujui oleh Kepala Unit WHU CGK untuk evaluasi kuartal II 2026..."
+                  placeholder={t('whmp.approveRemarksPlaceholder')}
                   className="w-full px-3 py-2 border border-slate-300 dark:border-slate-700 rounded-xl bg-white dark:bg-slate-800 text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-sky-500"
                 />
               </div>
+
+              <RegulationRefSelector
+                regulations={regulations}
+                selectedRefs={likelihoodConfig.dasarRujukan || []}
+                onChange={(nextRefs) => setLikelihoodConfig((prev) => ({ ...prev, dasarRujukan: nextRefs }))}
+                defaultModuleTag="WHR"
+                staleVerificationMonths={staleVerificationMonths}
+                title="Dasar Rujukan Regulasi Pengesahan Ambang"
+                helperText="Pilih dokumen regulasi dari Pustaka Regulasi sebagai dasar pengesahan ambang."
+                onOpenRegulationDetail={onOpenRegulationDetail}
+              />
 
               <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-slate-100 dark:border-slate-800">
                 <button
@@ -1498,7 +1610,7 @@ export const WhmpRiskDashboard: React.FC<WhmpRiskDashboardProps> = ({
                   onClick={() => setIsApproveThresholdModalOpen(false)}
                   className="px-4 py-2 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl transition"
                 >
-                  Batal
+                  {t('common.cancel')}
                 </button>
                 <button
                   type="button"
@@ -1506,7 +1618,7 @@ export const WhmpRiskDashboard: React.FC<WhmpRiskDashboardProps> = ({
                   className="px-5 py-2 bg-emerald-600 hover:bg-emerald-500 text-white font-semibold rounded-xl transition shadow-xs cursor-pointer flex items-center gap-1.5"
                 >
                   <CheckCircle2 className="w-4 h-4" />
-                  <span>Sahkan Sekarang</span>
+                  <span>{t('whmp.approveConfirmBtn')}</span>
                 </button>
               </div>
             </div>

@@ -311,7 +311,7 @@ export const getOfficialStampDataUrl = (
     ctx.font = 'bold 15px "Plus Jakarta Sans", Arial, sans-serif';
     ctx.fillText(statusText, 0, -4);
     ctx.font = '9px monospace';
-    ctx.fillText('AIRSIDE SAFETY DIVISION', 0, 14);
+    ctx.fillText('ARFF DIVISION - WHU', 0, 14);
 
     // Text Bottom Arch
     ctx.font = 'bold 11px "Plus Jakarta Sans", Arial, sans-serif';

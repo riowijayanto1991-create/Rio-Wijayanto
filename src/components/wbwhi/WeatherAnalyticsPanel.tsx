@@ -215,7 +215,7 @@ export const WeatherAnalyticsPanel: React.FC<WeatherAnalyticsPanelProps> = ({
     if (showRadiusRings) {
       const rings: Array<{ radius: number; color: string; dash: string; label: string }> = [
         { radius: 13000, color: '#ea580c', dash: '10,6', label: 'Radius 13.0 km (ICAO Doc 9137 7 NM)' },
-        { radius: 5000, color: '#ca8a04', dash: '8,5', label: 'Radius 5.0 km (Perimeter Airside)' },
+        { radius: 5000, color: '#ca8a04', dash: '8,5', label: 'Radius 5.0 km (Perimeter Operasional)' },
         { radius: 3000, color: '#dc2626', dash: '5,5', label: 'Radius 3.0 km (Zona Kritis Runway)' }
       ];
       for (const r of rings) {
@@ -498,7 +498,7 @@ export const WeatherAnalyticsPanel: React.FC<WeatherAnalyticsPanelProps> = ({
 
           <div>
             <label className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">
-              Cakupan Zona Airside
+              Cakupan Zona Operasional WHU
             </label>
             <select
               value={zoneFilter === 'ALL' ? 'ALL' : String(zoneFilter)}
@@ -510,7 +510,7 @@ export const WeatherAnalyticsPanel: React.FC<WeatherAnalyticsPanelProps> = ({
               <option value="2">Zona 2 (Runway Tengah 07L/25R)</option>
               <option value="3">Zona 3 (Runway Utara 06/24)</option>
               <option value="4">Zona 4 (Taxiway &amp; Apron)</option>
-              <option value="5">Zona 5 (Area Penunjang Airside)</option>
+              <option value="5">Zona 5 (Area Penunjang Operasional)</option>
               <option value="6">Zona 6 (Terminal, Kargo &amp; Buffer)</option>
             </select>
           </div>
@@ -943,7 +943,7 @@ export const WeatherAnalyticsPanel: React.FC<WeatherAnalyticsPanelProps> = ({
       <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-4 sm:p-5 space-y-3">
         <div>
           <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-            Matriks Zona 1–6 Airside terhadap Parameter Meteorologi
+            Matriks Zona 1–6 Operasional WHU terhadap Parameter Meteorologi
           </h3>
           <p className="text-xs text-slate-500 dark:text-slate-400">
             Ringkasan seluruh zona operasional CGK berdasarkan laporan terintegrasi dan snapshot cuaca pada rentang waktu pencocokan ±90 menit.

@@ -82,6 +82,23 @@ service cloud.firestore {
       return isActiveAllowlisted() && currentRole() == 'WildlifeOfficer';
     }
 
+    function isViewer() {
+      return isActiveAllowlisted() && currentRole() == 'Viewer';
+    }
+
+    function isReaderRole() {
+      return isSupervisorOrAdmin() || isViewer();
+    }
+
+    function isDepartmentHead() {
+      return isAdmin() || (
+        isActiveAllowlisted()
+        && 'jabatan' in allowlistData()
+        && allowlistData().jabatan is string
+        && allowlistData().jabatan.lower().matches('.*(department\\s*head|dept\\.?\\s*head|kepala\\s*departemen).*')
+      );
+    }
+
     function isOwnerResource() {
       return isSignedIn() && (
         ('createdByUid' in existing() && existing().createdByUid == request.auth.uid)
@@ -140,6 +157,21 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt;
     }
 
+    function isApprovedLockedResource() {
+      return 'reportStatusCode' in existing() && existing().reportStatusCode == 'VALIDATED';
+    }
+
+    function isFormalRevisionUpdate() {
+      return ('revisionNumber' in incoming() && incoming().revisionNumber is number)
+        && (
+          (!('revisionNumber' in existing()) || existing().revisionNumber == null)
+            ? incoming().revisionNumber == 1
+            : incoming().revisionNumber == existing().revisionNumber + 1
+        )
+        && ('alasanRevisi' in incoming() && isValidString(incoming().alasanRevisi, 3, 1000))
+        && ('revisionHistory' in incoming() && incoming().revisionHistory is list && incoming().revisionHistory.size() >= 1);
+    }
+
     // =========================================================================
     // ENTITY VALIDATION BLUEPRINTS (PILLAR 2: ANTI-UPDATE-GAP)
     // =========================================================================
@@ -147,13 +179,13 @@ service cloud.firestore {
       return data.keys().hasAll(['email', 'fullName', 'role', 'assignedAirports', 'isActive', 'isTestAccount', 'createdAt', 'createdBy', 'updatedAt', 'updatedBy'])
         && data.keys().hasOnly([
           'email', 'fullName', 'role', 'nip', 'jabatan', 'pleton',
-          'assignedAirports', 'isActive', 'isTestAccount',
+          'assignedAirports', 'isActive', 'isTestAccount', 'bahasa',
           'createdAt', 'createdBy', 'updatedAt', 'updatedBy'
         ])
         && isValidString(data.email, 5, 160)
         && data.email == data.email.lower()
         && isValidString(data.fullName, 2, 160)
-        && data.role in ['SuperAdmin', 'AirportAdmin', 'DataReviewer', 'WildlifeOfficer']
+        && data.role in ['SuperAdmin', 'AirportAdmin', 'DataReviewer', 'WildlifeOfficer', 'Viewer']
         && isOptionalString(data, 'nip', 64)
         && isOptionalString(data, 'jabatan', 160)
         && isOptionalString(data, 'pleton', 64)
@@ -163,6 +195,7 @@ service cloud.firestore {
         && data.assignedAirports[0] is string
         && data.isActive is bool
         && data.isTestAccount is bool
+        && (!('bahasa' in data) || data.bahasa == null || data.bahasa in ['id', 'en'])
         && isValidString(data.createdAt, 10, 64)
         && isValidString(data.createdBy, 2, 160)
         && isValidString(data.updatedAt, 10, 64)
@@ -185,18 +218,39 @@ service cloud.firestore {
         && data.createdAt == request.time;
     }
 
+    function isValidReportCounter(data) {
+      return data.keys().hasAll(['id', 'type', 'year', 'month', 'lastSeq', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'type', 'year', 'month', 'lastSeq', 'updatedAt', 'updatedBy'])
+        && isValidString(data.id, 3, 64)
+        && isValidString(data.type, 2, 16)
+        && data.year is number
+        && data.year >= 2020
+        && data.year <= 2100
+        && isValidString(data.month, 2, 8)
+        && data.lastSeq is number
+        && data.lastSeq >= 0
+        && isValidString(data.updatedAt, 10, 64)
+        && isOptionalString(data, 'updatedBy', 160);
+    }
+
     function isValidPatrolReport(data) {
       return data.keys().hasAll(['id', 'reportNumber', 'createdAt', 'hariTanggal', 'pleton', 'dinas'])
         && data.keys().hasOnly([
           'id', 'reportNumber', 'createdAt', 'updatedAt', 'isDraft', 'draftSavedAt',
           'createdByUid', 'createdByEmail', 'createdByName', 'createdByPleton', 'isTestData',
-          'hariTanggal', 'pleton', 'dinas', 'pod', 'waktuPatroli', 'durasi', 'cuaca', 'suhu', 'situasiOperasional',
+          'hariTanggal', 'pleton', 'pletonCode', 'dinas', 'dinasCode',
+          'periodePatroli', 'kendaraanId', 'kendaraanKode', 'kendaraanPlat', 'pod',
+          'waktuPatroli', 'durasi', 'cuaca', 'cuacaCode', 'suhu',
+          'arahAngin', 'variasiArahAngin', 'kecepatanAngin', 'visibilitas', 'awan', 'fenomenaCuaca', 'sumberCuaca', 'jamMetar',
+          'sapaanWhatsApp', 'situasiOperasional',
           'rutePatroli', 'ruteZonaIds', 'gridLocation', 'whmpZoneId', 'whmpZoneName', 'whmpZoneIsCritical',
-          'coordinates', 'kkopInfo', 'zoneConfigVersion', 'zoneConfigSnapshot', 'zoneEntries', 'zoneFindings',
+          'coordinates', 'kkopInfo', 'patrolTrack', 'zoneConfigVersion', 'zoneConfigSnapshot', 'zoneEntries', 'zoneFindings',
           'temuanSatwa', 'totalPopulasiTeramati',
           'kondisiVegetasi', 'kondisiDrainase', 'potensiAttractant', 'habitatManagement', 'areaPerhatian',
           'nonLethal', 'selectiveLethal', 'kesimpulan', 'mitigasi',
-          'keteranganDokumentasi', 'fotos', 'signatures'
+          'keteranganDokumentasi', 'fotos', 'signatures',
+          'reportStatusCode', 'validatedBy', 'validatedByNip', 'validatedAt',
+          'revisionNumber', 'alasanRevisi', 'revisionHistory', 'aiGeneratedReport', '_migrationMeta'
         ])
         && isValidString(data.id, 3, 128)
         && isValidString(data.reportNumber, 1, 64)
@@ -209,9 +263,32 @@ service cloud.firestore {
         && isOptionalString(data, 'createdByName', 160)
         && isOptionalString(data, 'createdByPleton', 80)
         && isOptionalBool(data, 'isTestData')
-        && isValidString(data.hariTanggal, 1, 64)
-        && isValidString(data.pleton, 1, 64)
-        && isValidString(data.dinas, 1, 64)
+        && isValidString(data.hariTanggal, ('isDraft' in data && data.isDraft == true) ? 0 : 1, 64)
+        && isValidString(data.pleton, ('isDraft' in data && data.isDraft == true) ? 0 : 1, 64)
+        && isValidString(data.dinas, ('isDraft' in data && data.isDraft == true) ? 0 : 1, 64)
+        && isOptionalString(data, 'periodePatroli', 16)
+        && isOptionalString(data, 'kendaraanId', 64)
+        && isOptionalString(data, 'kendaraanKode', 64)
+        && isOptionalString(data, 'kendaraanPlat', 64)
+        && isOptionalString(data, 'arahAngin', 64)
+        && isOptionalString(data, 'variasiArahAngin', 64)
+        && isOptionalString(data, 'kecepatanAngin', 64)
+        && isOptionalString(data, 'visibilitas', 64)
+        && isOptionalString(data, 'awan', 300)
+        && isOptionalString(data, 'fenomenaCuaca', 300)
+        && isOptionalString(data, 'sumberCuaca', 200)
+        && isOptionalString(data, 'jamMetar', 100)
+        && isOptionalString(data, 'sapaanWhatsApp', 300)
+        && isOptionalString(data, 'reportStatusCode', 32)
+        && (!('reportStatusCode' in data) || data.reportStatusCode == null || data.reportStatusCode in ['DRAFT', 'PENDING_VERIFICATION', 'VALIDATED'])
+        && isOptionalString(data, 'validatedBy', 200)
+        && isOptionalString(data, 'validatedByNip', 64)
+        && isOptionalString(data, 'validatedAt', 64)
+        && isOptionalNumber(data, 'revisionNumber')
+        && isOptionalString(data, 'alasanRevisi', 1000)
+        && isOptionalList(data, 'revisionHistory', 100)
+        && isOptionalMap(data, 'aiGeneratedReport')
+        && isOptionalMap(data, 'patrolTrack')
         && isOptionalList(data, 'pod', 30)
         && isOptionalList(data, 'fotos', 10)
         && isOptionalList(data, 'kesimpulan', 50)
@@ -225,13 +302,19 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'id', 'reportNumber', 'createdAt', 'updatedAt', 'isDraft', 'draftSavedAt',
           'createdByUid', 'createdByEmail', 'createdByName', 'createdByPleton', 'isTestData',
-          'hariTanggal', 'waktuKejadian', 'pleton', 'dinas', 'pod', 'lokasi', 'gridLocation',
+          'linkedWorId', 'linkedWorNumber', 'sumberInformasi',
+          'hariTanggal', 'waktuKejadian', 'pleton', 'pletonCode', 'dinas', 'dinasCode', 'pod', 'lokasi', 'gridLocation',
           'runwayTaxiwayArea', 'whmpZoneId', 'whmpZoneName', 'whmpZoneIsCritical',
-          'jenisOccurrence', 'coordinates', 'kkopInfo', 'kronologi',
-          'jenisSatwa', 'jumlahSatwa', 'kondisiSatwa', 'aktivitasPergerakan',
-          'cuaca', 'suhu', 'visibility', 'kondisiRunwayTaxiway', 'aktivitasPergerakanPesawat',
-          'jenisPotensiHazard', 'potensiDampakOperasi', 'tindakan', 'hasilPenanganan', 'status',
-          'rekomendasiMitigasi', 'fotoVideoAda', 'keteranganDokumentasi', 'fotoUrl', 'fotos', 'signatures'
+          'jenisOccurrence', 'coordinates', 'koordinatDeskripsi', 'kkopInfo', 'kronologi',
+          'jenisSatwa', 'jumlahSatwa', 'kondisiSatwa', 'kondisiSatwaCode', 'aktivitasPergerakan',
+          'perilakuSatwa', 'frekuensiKemunculan', 'durasiKeberadaan',
+          'cuaca', 'cuacaCode', 'suhu', 'visibility', 'kondisiRunwayTaxiway', 'aktivitasPergerakanPesawat',
+          'jenisPotensiHazard', 'potensiDampakOperasi', 'hazardFactors', 'riskAssessment', 'operationalExposure',
+          'tindakan', 'hasilPenanganan', 'status', 'statusCode',
+          'rekomendasiMitigasi', 'mitigationPlan', 'monitoringPlan', 'conclusionAndRecommendations', 'aiGeneratedReport',
+          'fotoVideoAda', 'keteranganDokumentasi', 'fotoUrl', 'fotos', 'signatures',
+          'reportStatusCode', 'validatedBy', 'validatedByNip', 'validatedAt',
+          'revisionNumber', 'alasanRevisi', 'revisionHistory', 'dasarRujukan', '_migrationMeta'
         ])
         && isValidString(data.id, 3, 128)
         && isValidString(data.reportNumber, 1, 64)
@@ -244,9 +327,32 @@ service cloud.firestore {
         && isOptionalString(data, 'createdByName', 160)
         && isOptionalString(data, 'createdByPleton', 80)
         && isOptionalBool(data, 'isTestData')
-        && isValidString(data.hariTanggal, 1, 64)
-        && isValidString(data.waktuKejadian, 1, 64)
-        && isValidString(data.lokasi, 1, 500)
+        && isOptionalString(data, 'linkedWorId', 128)
+        && isOptionalString(data, 'linkedWorNumber', 64)
+        && isOptionalString(data, 'sumberInformasi', 200)
+        && isOptionalString(data, 'koordinatDeskripsi', 240)
+        && isOptionalString(data, 'perilakuSatwa', 500)
+        && isOptionalString(data, 'frekuensiKemunculan', 160)
+        && isOptionalString(data, 'durasiKeberadaan', 160)
+        && isOptionalString(data, 'monitoringPlan', 2000)
+        && isOptionalString(data, 'conclusionAndRecommendations', 3000)
+        && isOptionalMap(data, 'hazardFactors')
+        && isOptionalMap(data, 'riskAssessment')
+        && isOptionalMap(data, 'operationalExposure')
+        && isOptionalList(data, 'mitigationPlan', 60)
+        && isOptionalMap(data, 'aiGeneratedReport')
+        && isOptionalString(data, 'reportStatusCode', 32)
+        && (!('reportStatusCode' in data) || data.reportStatusCode == null || data.reportStatusCode in ['DRAFT', 'PENDING_VERIFICATION', 'VALIDATED'])
+        && isOptionalString(data, 'validatedBy', 200)
+        && isOptionalString(data, 'validatedByNip', 64)
+        && isOptionalString(data, 'validatedAt', 64)
+        && isOptionalNumber(data, 'revisionNumber')
+        && isOptionalString(data, 'alasanRevisi', 1000)
+        && isOptionalList(data, 'revisionHistory', 100)
+        && isOptionalList(data, 'dasarRujukan', 40)
+        && isValidString(data.hariTanggal, ('isDraft' in data && data.isDraft == true) ? 0 : 1, 64)
+        && isValidString(data.waktuKejadian, ('isDraft' in data && data.isDraft == true) ? 0 : 1, 64)
+        && isValidString(data.lokasi, ('isDraft' in data && data.isDraft == true) ? 0 : 1, 500)
         && isOptionalList(data, 'fotos', 10)
         && isOptionalList(data, 'rekomendasiMitigasi', 50)
         && isOptionalMap(data, 'signatures')
@@ -258,16 +364,26 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'id', 'reportNumber', 'createdAt', 'updatedAt', 'isDraft', 'draftSavedAt',
           'createdByUid', 'createdByEmail', 'createdByName', 'createdByPleton', 'isTestData',
-          'hariTanggal', 'waktuKejadian', 'pleton', 'dinas', 'pod', 'lokasi', 'gridLocation',
+          'linkedWorId', 'linkedWorNumber', 'linkedWhrId', 'linkedWhrNumber',
+          'hariTanggal', 'waktuKejadian', 'waktuPenerimaanLaporan', 'waktuInvestigasi',
+          'pleton', 'pletonCode', 'dinas', 'dinasCode', 'pod', 'lokasi', 'gridLocation',
           'runwayTaxiway', 'whmpZoneId', 'whmpZoneName', 'whmpZoneIsCritical',
-          'coordinates', 'kkopInfo', 'sumberInformasi', 'sumberInformasiLainnya',
+          'coordinates', 'kkopInfo', 'sumberInformasi', 'sumberInformasiCode', 'sumberInformasiLainnya',
+          'cctvInfo', 'weatherCondition',
           'operatorAirline', 'flightNumber', 'aircraftType', 'registration', 'origin', 'destination', 'posisiPesawat',
-          'jenisWildlife', 'jumlahWildlife', 'identifikasi', 'kondisiWildlife',
-          'kronologiStrike', 'fasePenerbangan', 'fasePenerbanganLainnya', 'bagianPesawatTerdampak',
-          'indikasiKerusakan', 'bagianKerusakan', 'dampakPenerbangan', 'keteranganDampak',
-          'tindakanUnit', 'investigasiAwal', 'mitigasi', 'rekomendasi',
+          'jenisWildlife', 'jumlahWildlife', 'identifikasi', 'identifikasiCode', 'kondisiWildlife', 'kondisiWildlifeCode', 'wildlifeDetails',
+          'kronologiStrike', 'chronologyBySource', 'fasePenerbangan', 'fasePenerbanganCode', 'fasePenerbanganLainnya', 'bagianPesawatTerdampak',
+          'indikasiKerusakan', 'indikasiKerusakanCode', 'operationalImpactStatus',
+          'damageStatus', 'damageConfirmationSource', 'damageConfirmationDate', 'damageConfirmationNote',
+          'damagedComponents', 'engineeringInspectionRef', 'operationalDelayMinutes', 'operationalCancelled',
+          'damageAuditHistory', 'strikeCost',
+          'bagianKerusakan', 'dampakPenerbangan', 'keteranganDampak',
+          'tindakanUnit', 'evidenceRegister', 'investigasiAwal', 'investigationAnalysis',
+          'incidentClassification', 'mitigasi', 'rekomendasi', 'capaActions', 'conclusionAndRecommendations', 'aiGeneratedReport',
           'evidence', 'fotoUrl', 'fotos', 'keteranganDokumentasi',
-          'statusLaporan', 'tindakLanjut', 'keteranganStatus', 'signatures'
+          'statusLaporan', 'statusLaporanCode', 'tindakLanjut', 'keteranganStatus', 'signatures',
+          'reportStatusCode', 'validatedBy', 'validatedByNip', 'validatedAt',
+          'revisionNumber', 'alasanRevisi', 'revisionHistory', 'dasarRujukan', '_migrationMeta'
         ])
         && isValidString(data.id, 3, 128)
         && isValidString(data.reportNumber, 1, 64)
@@ -280,50 +396,106 @@ service cloud.firestore {
         && isOptionalString(data, 'createdByName', 160)
         && isOptionalString(data, 'createdByPleton', 80)
         && isOptionalBool(data, 'isTestData')
-        && isValidString(data.hariTanggal, 1, 64)
-        && isValidString(data.operatorAirline, 1, 200)
-        && isValidString(data.flightNumber, 1, 64)
+        && isOptionalString(data, 'linkedWorId', 128)
+        && isOptionalString(data, 'linkedWorNumber', 64)
+        && isOptionalString(data, 'linkedWhrId', 128)
+        && isOptionalString(data, 'linkedWhrNumber', 64)
+        && isOptionalString(data, 'waktuPenerimaanLaporan', 64)
+        && isOptionalString(data, 'waktuInvestigasi', 64)
+        && isOptionalString(data, 'cctvInfo', 500)
+        && isOptionalString(data, 'weatherCondition', 500)
+        && isOptionalMap(data, 'wildlifeDetails')
+        && isOptionalMap(data, 'chronologyBySource')
+        && isOptionalString(data, 'operationalImpactStatus', 64)
+        && isOptionalMap(data, 'damagedComponents')
+        && isOptionalString(data, 'engineeringInspectionRef', 200)
+        && isOptionalNumber(data, 'operationalDelayMinutes')
+        && isOptionalBool(data, 'operationalCancelled')
+        && isOptionalList(data, 'evidenceRegister', 50)
+        && isOptionalMap(data, 'investigationAnalysis')
+        && isOptionalString(data, 'incidentClassification', 64)
+        && isOptionalList(data, 'capaActions', 60)
+        && isOptionalString(data, 'conclusionAndRecommendations', 3000)
+        && isOptionalMap(data, 'aiGeneratedReport')
+        && isOptionalString(data, 'reportStatusCode', 32)
+        && (!('reportStatusCode' in data) || data.reportStatusCode == null || data.reportStatusCode in ['DRAFT', 'PENDING_VERIFICATION', 'VALIDATED'])
+        && isOptionalString(data, 'validatedBy', 200)
+        && isOptionalString(data, 'validatedByNip', 64)
+        && isOptionalString(data, 'validatedAt', 64)
+        && isOptionalNumber(data, 'revisionNumber')
+        && isOptionalString(data, 'alasanRevisi', 1000)
+        && isOptionalList(data, 'revisionHistory', 100)
+        && isOptionalList(data, 'dasarRujukan', 40)
+        && isValidString(data.hariTanggal, ('isDraft' in data && data.isDraft == true) ? 0 : 1, 64)
+        && isValidString(data.operatorAirline, ('isDraft' in data && data.isDraft == true) ? 0 : 1, 200)
+        && isValidString(data.flightNumber, ('isDraft' in data && data.isDraft == true) ? 0 : 1, 64)
         && isOptionalList(data, 'fotos', 10)
         && isOptionalList(data, 'mitigasi', 50)
+        && isOptionalList(data, 'damageAuditHistory', 100)
         && isOptionalMap(data, 'signatures')
+        && isOptionalMap(data, 'strikeCost')
+        && (!('damageStatus' in data) || data.damageStatus == null || data.damageStatus in ['No Damage', 'Minor Damage', 'Substantial Damage', 'Severe Damage', 'Damage Unknown'])
+        && (!('damageConfirmationSource' in data) || data.damageConfirmationSource == null || data.damageConfirmationSource in ['Operator Pesawat', 'Organisasi Perawatan'])
+        && isOptionalString(data, 'damageConfirmationDate', 64)
+        && isOptionalString(data, 'damageConfirmationNote', 1000)
         && isOptionalNumber(data, 'jumlahWildlife');
     }
 
     function isValidVehicleReport(data) {
       return data.keys().hasAll(['id', 'reportNumber', 'createdAt', 'hariTanggal', 'dinas', 'nomorLambung'])
         && data.keys().hasOnly([
-          'id', 'reportNumber', 'createdAt', 'updatedAt', 'isDraft', 'draftSavedAt',
+          'id', 'reportNumber', 'createdAt', 'updatedAt', 'isDraft', 'isFinal', 'finalizedAt', 'draftSavedAt',
           'createdByUid', 'createdByEmail', 'createdByName', 'createdByPleton', 'isTestData',
-          'hariTanggal', 'dinas', 'waktuPengecekan', 'pleton',
+          'tanggal', 'hari', 'hariTanggal', 'dinas', 'dinasCode', 'waktuPengecekan', 'pleton', 'pletonCode',
           'petugasMenyerahkan', 'petugasMenerima', 'supervisorLead',
-          'nomorLambung', 'platNomor', 'merkModel', 'odometerKM', 'levelBBM',
+          'kendaraanId', 'nomorLambung', 'platNomor', 'merkModel', 'odometerKM', 'bbmPersen', 'levelBBM', 'levelBBMCode',
           'oliMesinCoolant', 'sistemRemTangan', 'kondisiBanTekanan',
           'lampuUtamaJauhDekat', 'lampuRotaryStroboAirside', 'lampuSeinHazardRem',
           'wiperAirPembersih', 'klaksonSirineAirside', 'acKabinKelistrikan', 'kebersihanKendaraan',
           'radioAirsideHT', 'birdScarerSoundMegaphone', 'laserBirdDisperser',
           'pyroFlareGun', 'amunisiFlareButir', 'binokularTeropong', 'senterTaktisSearchlight',
           'jaringNetGunHandling', 'aparKendaraan', 'kotakP3K', 'toolKitDongkrak',
-          'statusKelayakan', 'catatanKerusakanKendala', 'catatanSerahTerima',
-          'fotoKendaraanUrl', 'fotos', 'keteranganDokumentasi', 'signatures'
+          'itemKeterangan', 'statusKelayakan', 'statusKelayakanCode',
+          'temuanKritis', 'temuanNonKritis', 'catatanKerusakanKendala', 'catatanSerahTerima',
+          'fotoKendaraanUrl', 'fotos', 'keteranganDokumentasi', 'signatures',
+          'revisionNumber', 'alasanRevisi', 'revisionHistory',
+          'reportStatusCode', '_migrationMeta'
         ])
         && isValidString(data.id, 3, 128)
         && isValidString(data.reportNumber, 1, 64)
         && isValidString(data.createdAt, 10, 64)
         && isOptionalString(data, 'updatedAt', 64)
         && isOptionalBool(data, 'isDraft')
+        && isOptionalBool(data, 'isFinal')
+        && isOptionalString(data, 'finalizedAt', 64)
         && isOptionalString(data, 'draftSavedAt', 64)
         && isOptionalString(data, 'createdByUid', 128)
         && isOptionalString(data, 'createdByEmail', 160)
         && isOptionalString(data, 'createdByName', 160)
         && isOptionalString(data, 'createdByPleton', 80)
         && isOptionalBool(data, 'isTestData')
-        && isValidString(data.hariTanggal, 1, 64)
-        && isValidString(data.dinas, 1, 64)
-        && isValidString(data.nomorLambung, 1, 64)
-        && isOptionalList(data, 'fotos', 10)
-        && isOptionalMap(data, 'signatures')
+        && isOptionalString(data, 'tanggal', 16)
+        && isOptionalString(data, 'hari', 32)
+        && isValidString(data.hariTanggal, ('isDraft' in data && data.isDraft == true) ? 0 : 1, 64)
+        && isValidString(data.dinas, 0, 64)
+        && isValidString(data.nomorLambung, 0, 64)
+        && isOptionalString(data, 'kendaraanId', 64)
+        && isOptionalString(data, 'platNomor', 64)
+        && isOptionalString(data, 'merkModel', 160)
+        && isOptionalString(data, 'petugasMenyerahkan', 200)
+        && isOptionalString(data, 'petugasMenerima', 200)
+        && isOptionalString(data, 'supervisorLead', 200)
+        && isOptionalString(data, 'alasanRevisi', 1000)
         && isOptionalNumber(data, 'odometerKM')
-        && isOptionalNumber(data, 'amunisiFlareButir');
+        && isOptionalNumber(data, 'bbmPersen')
+        && isOptionalNumber(data, 'amunisiFlareButir')
+        && isOptionalNumber(data, 'revisionNumber')
+        && isOptionalMap(data, 'itemKeterangan')
+        && isOptionalList(data, 'temuanKritis', 30)
+        && isOptionalList(data, 'temuanNonKritis', 30)
+        && isOptionalList(data, 'revisionHistory', 100)
+        && isOptionalList(data, 'fotos', 10)
+        && isOptionalMap(data, 'signatures');
     }
 
     function isValidRecipient(data) {
@@ -425,6 +597,38 @@ service cloud.firestore {
         && isOptionalString(data, 'updatedBy', 160);
     }
 
+    function isValidExecutiveReportConfig(data) {
+      return data.keys().hasAll(['id', 'monthLocks', 'monthlyAircraftMovements', 'targets2027', 'spiDefinitionLabel', 'showIndicativeProjection', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'monthLocks', 'monthlyAircraftMovements',
+          'monthlyMovementDetails', 'periodMovementTotals', 'strikeRateSettings', 'movementAuditHistory',
+          'targets2027', 'spiDefinitionLabel', 'acuanRegulasi', 'kopNamaDivisi',
+          'showIndicativeProjection', 'updatedAt', 'updatedBy'
+        ])
+        && data.id == 'executive_report_config'
+        && data.monthLocks is map
+        && data.monthlyAircraftMovements is map
+        && isOptionalMap(data, 'monthlyMovementDetails')
+        && isOptionalMap(data, 'periodMovementTotals')
+        && isOptionalMap(data, 'strikeRateSettings')
+        && isOptionalList(data, 'movementAuditHistory', 200)
+        && data.targets2027 is map
+        && data.targets2027.keys().hasAll(['strikesTarget', 'damageTarget', 'occurrencesTarget', 'populationTarget', 'movementsTarget', 'strikeRateTarget', 'documentSource'])
+        && data.targets2027.strikesTarget is number
+        && data.targets2027.damageTarget is number
+        && data.targets2027.occurrencesTarget is number
+        && data.targets2027.populationTarget is number
+        && data.targets2027.movementsTarget is number
+        && data.targets2027.strikeRateTarget is number
+        && isValidString(data.targets2027.documentSource, 1, 300)
+        && isValidString(data.spiDefinitionLabel, 1, 1000)
+        && isOptionalString(data, 'acuanRegulasi', 240)
+        && isOptionalString(data, 'kopNamaDivisi', 240)
+        && data.showIndicativeProjection is bool
+        && isValidString(data.updatedAt, 10, 64)
+        && isOptionalString(data, 'updatedBy', 160);
+    }
+
     function isValidZoneConfig(data) {
       return data.keys().hasAll(['id', 'version', 'zones', 'updatedAt'])
         && data.keys().hasOnly(['id', 'version', 'zones', 'updatedAt', 'updatedBy'])
@@ -487,6 +691,156 @@ service cloud.firestore {
         && isOptionalList(data, 'surfacesSummary', 200);
     }
 
+    function isValidUserPreference(data) {
+      return data.keys().hasAll(['uid', 'bahasa', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'bahasa', 'updatedAt'])
+        && isValidString(data.uid, 3, 128)
+        && data.bahasa in ['id', 'en']
+        && isValidString(data.updatedAt, 10, 64);
+    }
+
+    function isValidTranslationOverride(data) {
+      return data.keys().hasAll(['id', 'key', 'updatedAt', 'updatedBy'])
+        && data.keys().hasOnly(['id', 'key', 'idText', 'enText', 'needsReview', 'reviewedBy', 'reviewedAt', 'updatedAt', 'updatedBy'])
+        && isValidString(data.id, 1, 128)
+        && isValidString(data.key, 1, 160)
+        && isOptionalString(data, 'idText', 2000)
+        && isOptionalString(data, 'enText', 2000)
+        && isOptionalBool(data, 'needsReview')
+        && isOptionalString(data, 'reviewedBy', 160)
+        && isOptionalString(data, 'reviewedAt', 64)
+        && isValidString(data.updatedAt, 10, 64)
+        && isValidString(data.updatedBy, 1, 160);
+    }
+
+    function isValidTranslationAuditLog(data) {
+      return data.keys().hasAll(['id', 'key', 'targetType', 'lang', 'oldValue', 'newValue', 'actorUid', 'actorEmail', 'actorName', 'timestamp', 'createdAt'])
+        && data.keys().hasOnly(['id', 'key', 'targetType', 'lang', 'oldValue', 'newValue', 'actorUid', 'actorEmail', 'actorName', 'timestamp', 'createdAt'])
+        && isValidString(data.id, 3, 128)
+        && isValidString(data.key, 1, 160)
+        && data.targetType in ['TRANSLATION_OVERRIDE', 'SPECIES_ENGLISH_NAME']
+        && data.lang in ['id', 'en', 'species']
+        && data.oldValue is string && data.oldValue.size() <= 2000
+        && data.newValue is string && data.newValue.size() <= 2000
+        && isValidString(data.actorUid, 3, 128)
+        && isValidString(data.actorEmail, 5, 160)
+        && isValidString(data.actorName, 1, 160)
+        && isValidString(data.timestamp, 10, 64)
+        && data.createdAt == request.time;
+    }
+
+    function isValidSpeciesOverride(data) {
+      return data.keys().hasAll(['id', 'speciesId', 'nama_inggris', 'updatedAt', 'updatedBy'])
+        && data.keys().hasOnly(['id', 'speciesId', 'nama_inggris', 'updatedAt', 'updatedBy'])
+        && isValidString(data.id, 1, 128)
+        && isValidString(data.speciesId, 1, 128)
+        && data.nama_inggris is string && data.nama_inggris.size() <= 160
+        && isValidString(data.updatedAt, 10, 64)
+        && isValidString(data.updatedBy, 1, 160);
+    }
+
+    function isValidMigrationSnapshot(data) {
+      return data.keys().hasAll(['id', 'actorEmail', 'createdAt', 'summary'])
+        && data.keys().hasOnly(['id', 'actorEmail', 'createdAt', 'summary', 'unknownReport'])
+        && isValidString(data.id, 3, 128)
+        && isValidString(data.actorEmail, 5, 160)
+        && isValidString(data.createdAt, 10, 64)
+        && data.summary is map
+        && isOptionalList(data, 'unknownReport', 200);
+    }
+
+    function isValidDailyReport(data) {
+      return data.keys().hasAll(['id', 'reportNumber', 'createdAt', 'isDraft'])
+        && data.keys().hasOnly([
+          'id', 'reportNumber', 'createdAt', 'updatedAt', 'isDraft',
+          'createdByUid', 'createdByEmail', 'createdByName', 'createdByPleton', 'isTestData',
+          'tanggal', 'hari', 'peleton', 'dinas', 'personel', 'tidakHadir',
+          'timeline', 'patroli', 'pemeriksaanKendaraan', 'statusKendaraan',
+          'kejadianOccurrence', 'catatanOccurrence', 'ringkasan', 'tindakLanjut',
+          'ringkasanDieditManual'
+        ])
+        && isValidString(data.id, 3, 128)
+        && isValidString(data.reportNumber, 1, 64)
+        && isValidString(data.createdAt, 10, 64)
+        && isOptionalString(data, 'updatedAt', 64)
+        && data.isDraft is bool
+        && isOptionalString(data, 'createdByUid', 128)
+        && isOptionalString(data, 'createdByEmail', 160)
+        && isOptionalString(data, 'createdByName', 160)
+        && isOptionalString(data, 'createdByPleton', 80)
+        && isOptionalBool(data, 'isTestData')
+        && isOptionalString(data, 'tanggal', 16)
+        && isOptionalString(data, 'hari', 32)
+        && isOptionalString(data, 'peleton', 64)
+        && (!('dinas' in data) || data.dinas == null || data.dinas in ['', 'Pagi 08.00–20.00', 'Malam 20.00–08.00'])
+        && isOptionalList(data, 'personel', 50)
+        && isOptionalList(data, 'tidakHadir', 50)
+        && isOptionalList(data, 'timeline', 100)
+        && isOptionalList(data, 'patroli', 20)
+        && isOptionalMap(data, 'pemeriksaanKendaraan')
+        && isOptionalList(data, 'statusKendaraan', 20)
+        && (!('kejadianOccurrence' in data) || data.kejadianOccurrence == null || data.kejadianOccurrence in ['', 'Ada', 'Nihil'])
+        && isOptionalString(data, 'catatanOccurrence', 2000)
+        && isOptionalString(data, 'ringkasan', 5000)
+        && isOptionalString(data, 'tindakLanjut', 5000)
+        && isOptionalBool(data, 'ringkasanDieditManual');
+    }
+
+    function isValidDailyMasterConfig(data) {
+      return data.keys().hasAll([
+          'id', 'version', 'updatedAt', 'personel', 'pleton',
+          'kendaraan', 'itemPemeriksaan', 'zona', 'jenisSatwa'
+        ])
+        && data.keys().hasOnly([
+          'id', 'version', 'updatedAt', 'updatedBy',
+          'personel', 'pleton', 'kendaraan', 'itemPemeriksaan', 'zona', 'jenisSatwa'
+        ])
+        && isValidString(data.id, 1, 64)
+        && data.version is number
+        && isValidString(data.updatedAt, 10, 64)
+        && isOptionalString(data, 'updatedBy', 160)
+        && data.personel is list && data.personel.size() <= 150
+        && data.pleton is list && data.pleton.size() <= 30
+        && data.kendaraan is list && data.kendaraan.size() <= 30
+        && data.itemPemeriksaan is list && data.itemPemeriksaan.size() <= 100
+        && data.zona is list && data.zona.size() <= 30
+        && data.jenisSatwa is list && data.jenisSatwa.size() <= 500;
+    }
+
+    function isValidStrikeRateProposal(data) {
+      return data.keys().hasAll([
+          'id', 'type', 'status', 'proposedPayload',
+          'previousSummary', 'proposedSummary', 'reason',
+          'submittedByUid', 'submittedByName', 'submittedByRole', 'submittedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'type', 'status', 'targetYear', 'monthIndex',
+          'strikeReportId', 'strikeReportNumber', 'proposedPayload',
+          'previousSummary', 'proposedSummary', 'reason',
+          'submittedByUid', 'submittedByName', 'submittedByRole', 'submittedAt',
+          'reviewedByUid', 'reviewedByName', 'reviewedAt', 'reviewNote'
+        ])
+        && isValidString(data.id, 3, 128)
+        && data.type in ['AIRCRAFT_MOVEMENT_MONTHLY', 'AIRCRAFT_MOVEMENT_PERIOD', 'STRIKE_DAMAGE_STATUS']
+        && data.status in ['PENDING', 'APPROVED', 'REJECTED']
+        && isOptionalString(data, 'targetYear', 16)
+        && isOptionalNumber(data, 'monthIndex')
+        && isOptionalString(data, 'strikeReportId', 128)
+        && isOptionalString(data, 'strikeReportNumber', 64)
+        && data.proposedPayload is map
+        && isValidString(data.previousSummary, 1, 500)
+        && isValidString(data.proposedSummary, 1, 500)
+        && isValidString(data.reason, 3, 1000)
+        && isValidString(data.submittedByUid, 3, 128)
+        && isValidString(data.submittedByName, 1, 160)
+        && isValidString(data.submittedByRole, 1, 64)
+        && isValidString(data.submittedAt, 10, 64)
+        && isOptionalString(data, 'reviewedByUid', 128)
+        && isOptionalString(data, 'reviewedByName', 160)
+        && isOptionalString(data, 'reviewedAt', 64)
+        && isOptionalString(data, 'reviewNote', 1000);
+    }
+
     // =========================================================================
     // DEFAULT DENY CATCH-ALL (PILLAR 1 SAFETY NET)
     // =========================================================================
@@ -501,7 +855,7 @@ service cloud.firestore {
     }
 
     // =========================================================================
-    // ACCESS CONTROL ALLOWLIST & AUDIT LOGS
+    // ACCESS CONTROL ALLOWLIST, COUNTERS & AUDIT LOGS
     // =========================================================================
     match /user_allowlist/{emailKey} {
       // Users can read only their own allowlist profile; Admins can inspect all
@@ -515,16 +869,28 @@ service cloud.firestore {
         && incoming().email == emailKey
         && (incoming().role != 'SuperAdmin' || isSuperAdmin());
 
-      // Prevent self-role/status modification & protect bootstrapped SuperAdmin
-      allow update: if isAdmin()
-        && isValidEmailId(emailKey)
+      // Prevent self-role/status modification & protect bootstrapped SuperAdmin;
+      // allow owner to update only their own UI language preference (`bahasa` + `updatedAt`)
+      allow update: if isValidEmailId(emailKey)
         && isValidAllowlistEntry(incoming())
         && incoming().email == existing().email
         && incoming().createdAt == existing().createdAt
         && incoming().createdBy == existing().createdBy
-        && (emailKey != authEmail() || (incoming().role == existing().role && incoming().isActive == existing().isActive))
-        && (emailKey != 'riowijayanto1991@gmail.com' || (incoming().role == 'SuperAdmin' && incoming().isActive == true))
-        && ((incoming().role != 'SuperAdmin' && existing().role != 'SuperAdmin') || isSuperAdmin());
+        && (
+          (
+            isSignedIn()
+            && authEmail() == emailKey
+            && existing().isActive == true
+            && incoming().diff(existing()).affectedKeys().hasOnly(['bahasa', 'updatedAt'])
+            && incoming().bahasa in ['id', 'en']
+          )
+          || (
+            isAdmin()
+            && (emailKey != authEmail() || (incoming().role == existing().role && incoming().isActive == existing().isActive))
+            && (emailKey != 'riowijayanto1991@gmail.com' || (incoming().role == 'SuperAdmin' && incoming().isActive == true))
+            && ((incoming().role != 'SuperAdmin' && existing().role != 'SuperAdmin') || isSuperAdmin())
+          )
+        );
 
       allow delete: if isAdmin()
         && isValidEmailId(emailKey)
@@ -532,10 +898,22 @@ service cloud.firestore {
         && emailKey != 'riowijayanto1991@gmail.com';
     }
 
+    match /user_preferences/{uid} {
+      allow get: if isActiveAllowlisted() && isValidId(uid) && (request.auth.uid == uid || isAdmin());
+      allow list: if false;
+      allow create, update: if isActiveAllowlisted()
+        && isValidId(uid)
+        && request.auth.uid == uid
+        && isValidUserPreference(incoming())
+        && incoming().uid == uid;
+      allow delete: if false;
+    }
+
     match /audit_logs/{logId} {
-      allow get: if isAdmin() && isValidId(logId);
-      allow list: if isAdmin();
+      allow get: if (isAdmin() || isViewer()) && isValidId(logId);
+      allow list: if isAdmin() || isViewer();
       allow create: if isActiveAllowlisted()
+        && !isViewer()
         && isValidId(logId)
         && isValidAuditLog(incoming())
         && incoming().actorUid == request.auth.uid
@@ -543,46 +921,92 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
+    match /report_counters/{counterId} {
+      allow get: if isActiveAllowlisted() && isValidId(counterId);
+      allow list: if isActiveAllowlisted();
+      allow create: if (isOfficer() || isSupervisor() || isAdmin())
+        && isValidId(counterId)
+        && isValidReportCounter(incoming())
+        && incoming().id == counterId;
+      allow update: if (isOfficer() || isSupervisor() || isAdmin())
+        && isValidId(counterId)
+        && isValidReportCounter(incoming())
+        && incoming().id == existing().id
+        && incoming().type == existing().type
+        && incoming().year == existing().year
+        && incoming().month == existing().month
+        && incoming().lastSeq >= existing().lastSeq;
+      allow delete: if false;
+    }
+
     // =========================================================================
     // OPERATIONAL WILDLIFE REPORTS (WOR, WHR, WSR, VEHICLE CHECK)
     // Role Isolation:
-    //   - Petugas (WildlifeOfficer): create & read/update OWN reports only
-    //   - Supervisor (DataReviewer): read all unit reports & verify signatures only
-    //   - Administrator (SuperAdmin / AirportAdmin): full access + delete
+    //   - Viewer: strictly read-only across operational reports and logs
+    //   - Petugas (WildlifeOfficer): create & read/update OWN unvalidated reports only
+    //   - Supervisor (DataReviewer): read all unit reports, create/edit OWN reports, verify signatures, formal revision
+    //   - Administrator (SuperAdmin / AirportAdmin): full access + formal revision + delete
     // =========================================================================
     match /patrol_reports/{reportId} {
-      allow get: if isValidId(reportId) && (isSupervisorOrAdmin() || (isOfficer() && isOwnerResource()));
-      allow list: if isSupervisorOrAdmin()
+      allow get: if isValidId(reportId) && (isReaderRole() || (isOfficer() && isOwnerResource()));
+      allow list: if isReaderRole()
         || (isActiveAllowlisted() && (
           ('createdByUid' in existing() && existing().createdByUid == request.auth.uid)
           || ('createdByEmail' in existing() && existing().createdByEmail == authEmail())
         ));
-      allow create: if (isOfficer() || isAdmin())
+      allow create: if (isOfficer() || isSupervisor() || isAdmin())
         && isValidId(reportId)
         && isValidPatrolReport(incoming())
         && incoming().id == reportId
         && incoming().createdByUid == request.auth.uid
         && incoming().createdByEmail == authEmail()
-        && (isAdmin() || supervisorSignatureUnchangedOnCreate(incoming()));
+        && (isAdmin() || supervisorSignatureUnchangedOnCreate(incoming()))
+        && (
+          isDepartmentHead()
+          || (
+            (!('reportStatusCode' in incoming()) || incoming().reportStatusCode != 'VALIDATED')
+            && (!('validatedBy' in incoming()) || incoming().validatedBy == null)
+            && (!('validatedAt' in incoming()) || incoming().validatedAt == null)
+          )
+        );
       allow update: if isValidId(reportId)
         && isValidPatrolReport(incoming())
         && ownershipImmutableOnUpdate()
         && (
           isAdmin()
-          || (isOfficer() && isOwnerResource() && supervisorSignatureUnchangedOnUpdate())
-          || (isSupervisor() && incoming().diff(existing()).affectedKeys().hasOnly(['signatures', 'updatedAt']))
+          || (
+            (isOfficer() || isSupervisor())
+            && isOwnerResource()
+            && !isApprovedLockedResource()
+            && supervisorSignatureUnchangedOnUpdate()
+            && (!('reportStatusCode' in incoming()) || incoming().reportStatusCode != 'VALIDATED' || ('reportStatusCode' in existing() && existing().reportStatusCode == 'VALIDATED'))
+            && (!('validatedBy' in incoming()) || incoming().validatedBy == null || ('validatedBy' in existing() && incoming().validatedBy == existing().validatedBy))
+            && (!('validatedAt' in incoming()) || incoming().validatedAt == null || ('validatedAt' in existing() && incoming().validatedAt == existing().validatedAt))
+          )
+          || (
+            isSupervisor()
+            && isApprovedLockedResource()
+            && isFormalRevisionUpdate()
+            && supervisorSignatureUnchangedOnUpdate()
+          )
+          || (
+            isDepartmentHead()
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'signatures', 'reportStatusCode', 'validatedBy', 'validatedByNip', 'validatedAt', 'updatedAt'
+            ])
+          )
         );
       allow delete: if isAdmin() && isValidId(reportId);
     }
 
     match /occurrence_reports/{reportId} {
-      allow get: if isValidId(reportId) && (isSupervisorOrAdmin() || (isOfficer() && isOwnerResource()));
-      allow list: if isSupervisorOrAdmin()
+      allow get: if isValidId(reportId) && (isReaderRole() || (isOfficer() && isOwnerResource()));
+      allow list: if isReaderRole()
         || (isActiveAllowlisted() && (
           ('createdByUid' in existing() && existing().createdByUid == request.auth.uid)
           || ('createdByEmail' in existing() && existing().createdByEmail == authEmail())
         ));
-      allow create: if (isOfficer() || isAdmin())
+      allow create: if (isOfficer() || isSupervisor() || isAdmin())
         && isValidId(reportId)
         && isValidOccurrenceReport(incoming())
         && incoming().id == reportId
@@ -594,20 +1018,33 @@ service cloud.firestore {
         && ownershipImmutableOnUpdate()
         && (
           isAdmin()
-          || (isOfficer() && isOwnerResource() && supervisorSignatureUnchangedOnUpdate())
-          || (isSupervisor() && incoming().diff(existing()).affectedKeys().hasOnly(['signatures', 'status', 'updatedAt']))
+          || (
+            (isOfficer() || isSupervisor())
+            && isOwnerResource()
+            && !isApprovedLockedResource()
+            && supervisorSignatureUnchangedOnUpdate()
+          )
+          || (
+            isSupervisor()
+            && isApprovedLockedResource()
+            && isFormalRevisionUpdate()
+            && supervisorSignatureUnchangedOnUpdate()
+          )
+          || (isSupervisor() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'signatures', 'status', 'reportStatusCode', 'validatedBy', 'validatedByNip', 'validatedAt', 'updatedAt'
+          ]))
         );
       allow delete: if isAdmin() && isValidId(reportId);
     }
 
     match /strike_reports/{reportId} {
-      allow get: if isValidId(reportId) && (isSupervisorOrAdmin() || (isOfficer() && isOwnerResource()));
-      allow list: if isSupervisorOrAdmin()
+      allow get: if isValidId(reportId) && (isReaderRole() || (isOfficer() && isOwnerResource()));
+      allow list: if isReaderRole()
         || (isActiveAllowlisted() && (
           ('createdByUid' in existing() && existing().createdByUid == request.auth.uid)
           || ('createdByEmail' in existing() && existing().createdByEmail == authEmail())
         ));
-      allow create: if (isOfficer() || isAdmin())
+      allow create: if (isOfficer() || isSupervisor() || isAdmin())
         && isValidId(reportId)
         && isValidStrikeReport(incoming())
         && incoming().id == reportId
@@ -619,20 +1056,37 @@ service cloud.firestore {
         && ownershipImmutableOnUpdate()
         && (
           isAdmin()
-          || (isOfficer() && isOwnerResource() && supervisorSignatureUnchangedOnUpdate())
-          || (isSupervisor() && incoming().diff(existing()).affectedKeys().hasOnly(['signatures', 'statusLaporan', 'keteranganStatus', 'updatedAt']))
+          || (
+            (isOfficer() || isSupervisor())
+            && isOwnerResource()
+            && !isApprovedLockedResource()
+            && supervisorSignatureUnchangedOnUpdate()
+          )
+          || (
+            isSupervisor()
+            && isApprovedLockedResource()
+            && isFormalRevisionUpdate()
+            && supervisorSignatureUnchangedOnUpdate()
+          )
+          || (isSupervisor() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'signatures', 'statusLaporan', 'keteranganStatus',
+            'indikasiKerusakan', 'indikasiKerusakanCode',
+            'damageStatus', 'damageConfirmationSource', 'damageConfirmationDate', 'damageConfirmationNote',
+            'damageAuditHistory', 'strikeCost',
+            'reportStatusCode', 'validatedBy', 'validatedByNip', 'validatedAt', 'updatedAt'
+          ]))
         );
       allow delete: if isAdmin() && isValidId(reportId);
     }
 
     match /vehicle_reports/{reportId} {
-      allow get: if isValidId(reportId) && (isSupervisorOrAdmin() || (isOfficer() && isOwnerResource()));
-      allow list: if isSupervisorOrAdmin()
+      allow get: if isValidId(reportId) && (isReaderRole() || (isOfficer() && isOwnerResource()));
+      allow list: if isReaderRole()
         || (isActiveAllowlisted() && (
           ('createdByUid' in existing() && existing().createdByUid == request.auth.uid)
           || ('createdByEmail' in existing() && existing().createdByEmail == authEmail())
         ));
-      allow create: if (isOfficer() || isAdmin())
+      allow create: if (isOfficer() || isSupervisor() || isAdmin())
         && isValidId(reportId)
         && isValidVehicleReport(incoming())
         && incoming().id == reportId
@@ -644,7 +1098,7 @@ service cloud.firestore {
         && ownershipImmutableOnUpdate()
         && (
           isAdmin()
-          || (isOfficer() && isOwnerResource() && supervisorSignatureUnchangedOnUpdate())
+          || ((isOfficer() || isSupervisor()) && isOwnerResource() && supervisorSignatureUnchangedOnUpdate())
           || (isSupervisor() && incoming().diff(existing()).affectedKeys().hasOnly(['signatures', 'updatedAt']))
         );
       allow delete: if isAdmin() && isValidId(reportId);
@@ -661,10 +1115,10 @@ service cloud.firestore {
     }
 
     match /notification_logs/{logId} {
-      allow get: if isValidId(logId) && (isSupervisorOrAdmin() || (isOfficer() && isOwnerResource()));
-      allow list: if isSupervisorOrAdmin()
+      allow get: if isValidId(logId) && (isReaderRole() || (isOfficer() && isOwnerResource()));
+      allow list: if isReaderRole()
         || (isActiveAllowlisted() && ('createdByUid' in existing() && existing().createdByUid == request.auth.uid));
-      allow create: if isActiveAllowlisted()
+      allow create: if (isOfficer() || isSupervisor() || isAdmin())
         && isValidId(logId)
         && isValidNotificationLog(incoming())
         && incoming().createdByUid == request.auth.uid;
@@ -672,8 +1126,8 @@ service cloud.firestore {
     }
 
     match /monthly_report_documents/{docId} {
-      allow get: if isSupervisorOrAdmin() && isValidId(docId);
-      allow list: if isSupervisorOrAdmin();
+      allow get: if isReaderRole() && isValidId(docId);
+      allow list: if isReaderRole();
       allow create: if isAdmin() && isValidId(docId) && isValidMonthlyDoc(incoming());
       allow update: if isValidId(docId)
         && isValidMonthlyDoc(incoming())
@@ -704,8 +1158,23 @@ service cloud.firestore {
     match /whms_settings/{settingId} {
       allow get: if isActiveAllowlisted() && isValidId(settingId);
       allow list: if isActiveAllowlisted();
-      allow create, update: if isAdmin() && isValidId(settingId) && isValidManualWsrDoc(incoming());
-      allow delete: if isAdmin() && isValidId(settingId);
+      allow create: if isValidId(settingId) && (
+        (settingId == 'executive_report_config' && (isDepartmentHead() || isSupervisor()) && isValidExecutiveReportConfig(incoming()))
+        || (settingId == 'regulation_library_config' && isAdmin() && incoming().keys().hasAll(['id', 'staleVerificationMonths', 'updatedAt']) && incoming().keys().hasOnly(['id', 'staleVerificationMonths', 'updatedAt', 'updatedBy']) && incoming().staleVerificationMonths is number && incoming().staleVerificationMonths >= 1 && incoming().staleVerificationMonths <= 120)
+        || (settingId != 'executive_report_config' && settingId != 'regulation_library_config' && isAdmin() && isValidManualWsrDoc(incoming()))
+      );
+      allow update: if isValidId(settingId) && (
+        (settingId == 'executive_report_config' && isValidExecutiveReportConfig(incoming()) && (
+          isAdmin()
+          || (isDepartmentHead() && incoming().diff(existing()).affectedKeys().hasOnly(['monthLocks', 'updatedAt', 'updatedBy']))
+          || (isSupervisor() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'monthlyAircraftMovements', 'monthlyMovementDetails', 'periodMovementTotals', 'movementAuditHistory', 'updatedAt', 'updatedBy'
+          ]))
+        ))
+        || (settingId == 'regulation_library_config' && isAdmin() && incoming().keys().hasAll(['id', 'staleVerificationMonths', 'updatedAt']) && incoming().keys().hasOnly(['id', 'staleVerificationMonths', 'updatedAt', 'updatedBy']) && incoming().staleVerificationMonths is number && incoming().staleVerificationMonths >= 1 && incoming().staleVerificationMonths <= 120)
+        || (settingId != 'executive_report_config' && settingId != 'regulation_library_config' && isAdmin() && isValidManualWsrDoc(incoming()))
+      );
+      allow delete: if isAdmin() && isValidId(settingId) && settingId != 'executive_report_config' && settingId != 'regulation_library_config';
     }
 
     match /monthly_wsr_manual/{docId} {
@@ -740,6 +1209,244 @@ service cloud.firestore {
       allow get: if isActiveAllowlisted() && isValidId(versionId);
       allow list: if isActiveAllowlisted();
       allow create: if isAdmin() && isValidId(versionId) && isValidKkopVersion(incoming());
+      allow update, delete: if false;
+    }
+
+    // =========================================================================
+    // I18N TRANSLATIONS, SPECIES ENGLISH NAMES & CODE MIGRATION AUDIT
+    // =========================================================================
+    match /i18n_overrides/{keyId} {
+      allow get: if isActiveAllowlisted() && isValidId(keyId);
+      allow list: if isActiveAllowlisted();
+      allow create, update: if isAdmin()
+        && isValidId(keyId)
+        && isValidTranslationOverride(incoming())
+        && incoming().id == keyId;
+      allow delete: if isAdmin() && isValidId(keyId);
+    }
+
+    match /translation_audit_logs/{logId} {
+      allow get: if isAdmin() && isValidId(logId);
+      allow list: if isAdmin();
+      allow create: if isAdmin()
+        && isValidId(logId)
+        && isValidTranslationAuditLog(incoming())
+        && incoming().id == logId
+        && incoming().actorUid == request.auth.uid
+        && incoming().actorEmail == authEmail();
+      allow update, delete: if false;
+    }
+
+    match /species_catalog_overrides/{speciesId} {
+      allow get: if isActiveAllowlisted() && isValidId(speciesId);
+      allow list: if isActiveAllowlisted();
+      allow create, update: if isAdmin()
+        && isValidId(speciesId)
+        && isValidSpeciesOverride(incoming())
+        && incoming().id == speciesId;
+      allow delete: if isAdmin() && isValidId(speciesId);
+    }
+
+    match /migration_snapshots/{docId} {
+      allow get: if isAdmin() && isValidId(docId);
+      allow list: if isAdmin();
+      allow create: if isAdmin()
+        && isValidId(docId)
+        && isValidMigrationSnapshot(incoming())
+        && incoming().id == docId;
+      allow update, delete: if false;
+    }
+
+    // =========================================================================
+    // LAPORAN KEGIATAN HARIAN (DAILY REPORTS) & DATA MASTER HARIAN
+    // =========================================================================
+    match /daily_reports/{reportId} {
+      allow get: if isValidId(reportId) && (isReaderRole() || (isOfficer() && isOwnerResource()));
+      allow list: if isReaderRole()
+        || (isActiveAllowlisted() && (
+          ('createdByUid' in existing() && existing().createdByUid == request.auth.uid)
+          || ('createdByEmail' in existing() && existing().createdByEmail == authEmail())
+        ));
+      allow create: if (isOfficer() || isSupervisor() || isAdmin())
+        && isValidId(reportId)
+        && isValidDailyReport(incoming())
+        && incoming().id == reportId
+        && incoming().createdByUid == request.auth.uid
+        && incoming().createdByEmail == authEmail();
+      allow update: if isValidId(reportId)
+        && isValidDailyReport(incoming())
+        && ownershipImmutableOnUpdate()
+        && (
+          isAdmin()
+          || ((isOfficer() || isSupervisor()) && isOwnerResource())
+        );
+      allow delete: if isAdmin() && isValidId(reportId);
+    }
+
+    match /daily_master_config/{configId} {
+      allow get: if isActiveAllowlisted() && isValidId(configId);
+      allow list: if isActiveAllowlisted();
+      allow create, update: if isAdmin()
+        && isValidId(configId)
+        && isValidDailyMasterConfig(incoming())
+        && incoming().id == configId;
+      allow delete: if false;
+    }
+
+    // =========================================================================
+    // STRIKE RATE PROPOSALS (PETUGAS USULAN -> SUPERVISOR / ADMIN APPROVAL)
+    // =========================================================================
+    match /strike_rate_proposals/{proposalId} {
+      allow get: if isValidId(proposalId) && (
+        isSupervisorOrAdmin()
+        || (isActiveAllowlisted() && 'submittedByUid' in existing() && existing().submittedByUid == request.auth.uid)
+      );
+      allow list: if isSupervisorOrAdmin()
+        || (isActiveAllowlisted() && 'submittedByUid' in existing() && existing().submittedByUid == request.auth.uid);
+      allow create: if (isOfficer() || isSupervisor() || isAdmin())
+        && isValidId(proposalId)
+        && isValidStrikeRateProposal(incoming())
+        && incoming().id == proposalId
+        && incoming().status == 'PENDING'
+        && incoming().submittedByUid == request.auth.uid
+        && (!('reviewedByUid' in incoming()) || incoming().reviewedByUid == null)
+        && (!('reviewedAt' in incoming()) || incoming().reviewedAt == null);
+      allow update: if isSupervisorOrAdmin()
+        && isValidId(proposalId)
+        && isValidStrikeRateProposal(incoming())
+        && incoming().id == existing().id
+        && incoming().submittedByUid == existing().submittedByUid
+        && incoming().submittedAt == existing().submittedAt
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'reviewedByUid', 'reviewedByName', 'reviewedAt', 'reviewNote'
+        ])
+        && incoming().status in ['APPROVED', 'REJECTED'];
+      allow delete: if isAdmin() && isValidId(proposalId);
+    }
+
+    // =========================================================================
+    // PUSTAKA REGULASI (ADMIN KELOLA & VERIFIKASI, PENGGUNA LOGIN BACA & TANYA)
+    // =========================================================================
+    function isValidRegulationDoc(data) {
+      return data.keys().hasAll(['id', 'jenis', 'judulResmi', 'nomor', 'tahun', 'edisiAmandemen', 'penerbit', 'relevansi', 'status', 'textStatus', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'jenis', 'judulResmi', 'nomor', 'tahun', 'edisiAmandemen', 'penerbit',
+          'relevansi', 'status', 'digantikanOleh', 'digantikanOlehId', 'tautanSumberResmi',
+          'berkasPdf', 'hashBerkas', 'pengunggah', 'diverifikasiOleh', 'tanggalVerifikasi',
+          'catatan', 'isLicensedDoc', 'textStatus', 'textQuality', 'totalPages', 'totalChunks',
+          'revisionHistory', 'createdAt', 'updatedAt', 'updatedBy'
+        ])
+        && isValidString(data.id, 3, 128)
+        && data.jenis in ['Nasional', 'Internasional', 'Internal']
+        && isValidString(data.judulResmi, 2, 500)
+        && isValidString(data.nomor, 1, 160)
+        && isValidString(data.tahun, 1, 64)
+        && isValidString(data.edisiAmandemen, 1, 400)
+        && isValidString(data.penerbit, 1, 300)
+        && data.relevansi is list
+        && data.relevansi.size() <= 12
+        && data.status in ['Berlaku', 'Diubah', 'Dicabut', 'Perlu dicek']
+        && data.textStatus in ['Belum diunggah', 'Tersedia']
+        && isOptionalString(data, 'digantikanOleh', 500)
+        && isOptionalString(data, 'digantikanOlehId', 128)
+        && isOptionalString(data, 'tautanSumberResmi', 600)
+        && isOptionalMap(data, 'berkasPdf')
+        && isOptionalString(data, 'hashBerkas', 128)
+        && isOptionalString(data, 'pengunggah', 160)
+        && isOptionalString(data, 'diverifikasiOleh', 160)
+        && isOptionalString(data, 'tanggalVerifikasi', 64)
+        && isOptionalString(data, 'catatan', 2000)
+        && isOptionalBool(data, 'isLicensedDoc')
+        && isOptionalString(data, 'textQuality', 80)
+        && isOptionalNumber(data, 'totalPages')
+        && isOptionalNumber(data, 'totalChunks')
+        && isOptionalList(data, 'revisionHistory', 100)
+        && isValidString(data.createdAt, 10, 64)
+        && isValidString(data.updatedAt, 10, 64)
+        && isOptionalString(data, 'updatedBy', 160);
+    }
+
+    function isValidRegulationChunk(data) {
+      return data.keys().hasAll(['id', 'regId', 'judulResmi', 'pageNumber', 'chunkIndex', 'text', 'charCount', 'createdAt'])
+        && data.keys().hasOnly([
+          'id', 'regId', 'judulResmi', 'nomor', 'tahun', 'edisiAmandemen',
+          'jenis', 'relevansi', 'status', 'pageNumber', 'chunkIndex', 'sectionTitle',
+          'clauseRefs', 'text', 'charCount', 'textQuality', 'isLicensedDoc', 'embedding', 'createdAt'
+        ])
+        && isValidString(data.id, 3, 160)
+        && isValidString(data.regId, 3, 128)
+        && isValidString(data.judulResmi, 2, 500)
+        && isOptionalString(data, 'nomor', 160)
+        && isOptionalString(data, 'tahun', 64)
+        && isOptionalString(data, 'edisiAmandemen', 400)
+        && (!('jenis' in data) || data.jenis in ['Nasional', 'Internasional', 'Internal'])
+        && isOptionalList(data, 'relevansi', 12)
+        && (!('status' in data) || data.status in ['Berlaku', 'Diubah', 'Dicabut', 'Perlu dicek'])
+        && data.pageNumber is number && data.pageNumber >= 1
+        && data.chunkIndex is number && data.chunkIndex >= 0
+        && isOptionalString(data, 'sectionTitle', 400)
+        && isOptionalList(data, 'clauseRefs', 80)
+        && isValidString(data.text, 1, 16000)
+        && data.charCount is number && data.charCount >= 1
+        && isOptionalString(data, 'textQuality', 80)
+        && isOptionalBool(data, 'isLicensedDoc')
+        && isOptionalList(data, 'embedding', 4096)
+        && isValidString(data.createdAt, 10, 64);
+    }
+
+    function isValidRegulationAuditLog(data) {
+      return data.keys().hasAll(['id', 'regId', 'regTitle', 'action', 'actorUid', 'actorEmail', 'timestamp'])
+        && data.keys().hasOnly([
+          'id', 'regId', 'regTitle', 'action', 'actorUid', 'actorEmail', 'actorName', 'actorRole', 'details', 'timestamp'
+        ])
+        && isValidString(data.id, 3, 128)
+        && isValidString(data.regId, 1, 128)
+        && isValidString(data.regTitle, 1, 500)
+        && data.action in [
+          'SEED_CATALOG', 'CREATE_REGULATION', 'UPDATE_REGULATION',
+          'VERIFY_REGULATION', 'UPLOAD_PDF_EXTRACTED', 'DELETE_REGULATION',
+          'UPDATE_CONFIG', 'AI_QA_QUERY'
+        ]
+        && isValidString(data.actorUid, 3, 128)
+        && isValidString(data.actorEmail, 3, 160)
+        && isOptionalString(data, 'actorName', 160)
+        && isOptionalString(data, 'actorRole', 64)
+        && isOptionalString(data, 'details', 1500)
+        && isValidString(data.timestamp, 10, 64);
+    }
+
+    match /regulations/{regId} {
+      allow get: if isActiveAllowlisted() && isValidId(regId);
+      allow list: if isActiveAllowlisted();
+      allow create, update: if isAdmin()
+        && isValidId(regId)
+        && isValidRegulationDoc(incoming())
+        && incoming().id == regId;
+      allow delete: if isAdmin() && isValidId(regId);
+    }
+
+    match /regulation_chunks/{chunkId} {
+      allow get: if isActiveAllowlisted() && isValidId(chunkId);
+      allow list: if isActiveAllowlisted();
+      allow create, update: if isAdmin()
+        && isValidId(chunkId)
+        && isValidRegulationChunk(incoming())
+        && incoming().id == chunkId;
+      allow delete: if isAdmin() && isValidId(chunkId);
+    }
+
+    match /regulation_audit_logs/{logId} {
+      allow get: if isActiveAllowlisted() && isValidId(logId);
+      allow list: if isActiveAllowlisted();
+      allow create: if isValidId(logId)
+        && isValidRegulationAuditLog(incoming())
+        && incoming().id == logId
+        && incoming().actorUid == request.auth.uid
+        && incoming().actorEmail == authEmail()
+        && (
+          isAdmin()
+          || (isActiveAllowlisted() && incoming().action == 'AI_QA_QUERY')
+        );
       allow update, delete: if false;
     }
   }

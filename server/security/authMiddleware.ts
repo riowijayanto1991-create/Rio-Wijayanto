@@ -13,6 +13,7 @@ export interface AuthenticatedRequest extends Request {
   userSession?: UserSession;
   authMethod?: 'firebase' | 'legacy';
   authFailureReason?: string;
+  authFailureCode?: string;
   authFailureStatus?: 401 | 403;
   isTestAccount?: boolean;
 }
@@ -126,13 +127,16 @@ async function fetchAllowlistEntryFromFirestore(
     emailLower
   )}`;
 
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 6000);
   try {
     const resp = await fetch(url, {
       method: 'GET',
       headers: {
         Authorization: `Bearer ${idToken}`,
         Accept: 'application/json'
-      }
+      },
+      signal: controller.signal
     });
 
     if (resp.status === 404 || resp.status === 403) {
@@ -147,6 +151,8 @@ async function fetchAllowlistEntryFromFirestore(
   } catch (err) {
     console.warn('Allowlist REST lookup error:', err);
     return 'ERROR';
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -304,6 +310,7 @@ export function rateLimit(maxRequests = 10, windowMs = 60 * 1000) {
         result: 'DENIED'
       });
       return res.status(429).json({
+        errorCode: 'API_RATE_LIMIT',
         error: 'Terlalu banyak percobaan. Silakan coba lagi dalam beberapa menit.',
         retryAfterSeconds: Math.ceil((record.resetTime - now) / 1000)
       });
@@ -373,6 +380,7 @@ export function checkAiQuotaMiddleware(
   return (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
     if (!req.user) {
       return res.status(401).json({
+        errorCode: 'AUTH_NOT_AUTHENTICATED',
         error: 'Autentikasi Diperlukan',
         message: 'Silakan masuk terlebih dahulu untuk menggunakan fitur analisis AI.'
       });
@@ -385,6 +393,7 @@ export function checkAiQuotaMiddleware(
 
     if (bucket.hourlyCount >= hLimit) {
       const retrySec = Math.max(1, Math.ceil((bucket.hourlyResetAt - now) / 1000));
+      const retryMin = Math.ceil(retrySec / 60);
       securityDb.appendAuditLog({
         actorUserId: req.user.id,
         actorEmail: req.user.email,
@@ -398,8 +407,10 @@ export function checkAiQuotaMiddleware(
       });
       res.setHeader('Retry-After', String(retrySec));
       return res.status(429).json({
+        errorCode: 'AI_HOURLY_QUOTA_EXCEEDED',
+        errorParams: { limit: hLimit, minutes: retryMin },
         error: 'Batas Pemakaian AI Per Jam Tercapai',
-        message: `Penggunaan AI Anda mencapai batas ${hLimit} permintaan/jam (${bucket.hourlyCount}/${hLimit}). Silakan coba lagi dalam ${Math.ceil(retrySec / 60)} menit.`,
+        message: `Penggunaan AI Anda mencapai batas ${hLimit} permintaan/jam (${bucket.hourlyCount}/${hLimit}). Silakan coba lagi dalam ${retryMin} menit.`,
         retryAfterSeconds: retrySec,
         quota: getAiQuotaStatus(req.user.id)
       });
@@ -420,6 +431,8 @@ export function checkAiQuotaMiddleware(
       });
       res.setHeader('Retry-After', String(retrySec));
       return res.status(429).json({
+        errorCode: 'AI_DAILY_QUOTA_EXCEEDED',
+        errorParams: { limit: dLimit },
         error: 'Kuota Harian AI Tercapai',
         message: `Batas pemakaian AI harian Anda (${dLimit} permintaan/hari) telah tercapai. Kuota akan direset otomatis besok.`,
         retryAfterSeconds: retrySec,
@@ -461,10 +474,16 @@ export async function authenticate(
   // 1. Firebase ID Token (3-segment JWT)
   if (token.split('.').length === 3) {
     try {
-      const decoded = await getFirebaseAdminAuth().verifyIdToken(token);
+      const decoded = await Promise.race([
+        getFirebaseAdminAuth().verifyIdToken(token),
+        new Promise<never>((_, reject) =>
+          setTimeout(() => reject(new Error('AUTH_VERIFY_TIMEOUT')), 6000)
+        )
+      ]);
       const resolved = await resolveFirebaseAllowlistUser(decoded, token);
       if (!resolved.user) {
         req.authFailureStatus = 403;
+        req.authFailureCode = 'AUTH_FORBIDDEN';
         req.authFailureReason = resolved.reason || 'Akses ditolak: akun tidak memiliki izin.';
         return next();
       }
@@ -475,11 +494,11 @@ export async function authenticate(
       return next();
     } catch (err: any) {
       const code = err?.code || '';
+      req.authFailureStatus = 401;
+      req.authFailureCode = 'AUTH_SESSION_EXPIRED';
       if (code === 'auth/id-token-expired') {
-        req.authFailureStatus = 401;
         req.authFailureReason = 'Sesi Anda telah kedaluwarsa. Silakan masuk kembali.';
       } else {
-        req.authFailureStatus = 401;
         req.authFailureReason = 'Token sesi tidak valid. Silakan masuk kembali.';
       }
       return next();
@@ -509,6 +528,7 @@ export async function authenticate(
   }
 
   req.authFailureStatus = 401;
+  req.authFailureCode = 'AUTH_SESSION_EXPIRED';
   req.authFailureReason = 'Sesi Anda tidak valid atau telah berakhir. Silakan login kembali.';
   return next();
 }
@@ -519,7 +539,9 @@ export async function authenticate(
 export function requireAuth(req: AuthenticatedRequest, res: Response, next: NextFunction) {
   if (!req.user) {
     const status = req.authFailureStatus || 401;
+    const errorCode = req.authFailureCode || (status === 403 ? 'AUTH_FORBIDDEN' : 'AUTH_NOT_AUTHENTICATED');
     return res.status(status).json({
+      errorCode,
       error: status === 403 ? 'Akses Ditolak' : 'Autentikasi Diperlukan',
       message:
         req.authFailureReason ||
@@ -536,6 +558,7 @@ export function requireRole(...allowedRoles: UserRole[]) {
   return (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
     if (!req.user) {
       return res.status(401).json({
+        errorCode: 'AUTH_NOT_AUTHENTICATED',
         error: 'Autentikasi Diperlukan',
         message: 'Silakan login terlebih dahulu.'
       });
@@ -553,6 +576,7 @@ export function requireRole(...allowedRoles: UserRole[]) {
         result: 'DENIED'
       });
       return res.status(403).json({
+        errorCode: 'AUTH_ROLE_INSUFFICIENT',
         error: 'Akses Ditolak (403 Forbidden)',
         message: `Peran Anda tidak memiliki kewenangan untuk mengakses tindakan ini.`
       });
@@ -569,6 +593,7 @@ export function requirePermission(permission: Permission) {
   return (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
     if (!req.user) {
       return res.status(401).json({
+        errorCode: 'AUTH_NOT_AUTHENTICATED',
         error: 'Autentikasi Diperlukan',
         message: 'Silakan login terlebih dahulu.'
       });
@@ -588,6 +613,7 @@ export function requirePermission(permission: Permission) {
       });
 
       return res.status(403).json({
+        errorCode: 'AUTH_FORBIDDEN',
         error: 'Akses Ditolak (403 Forbidden)',
         message: `Peran Anda (${req.user.role}) tidak memiliki izin kebijakan '${permission}'. Hubungi Administrator bandara.`
       });
@@ -604,6 +630,7 @@ export function requireAirportScope(airportParamKey = 'airportId') {
   return (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
     if (!req.user) {
       return res.status(401).json({
+        errorCode: 'AUTH_NOT_AUTHENTICATED',
         error: 'Autentikasi Diperlukan',
         message: 'Silakan login terlebih dahulu.'
       });
@@ -640,6 +667,8 @@ export function requireAirportScope(airportParamKey = 'airportId') {
       });
 
       return res.status(403).json({
+        errorCode: 'AIRPORT_SCOPE_DENIED',
+        errorParams: { airportId: targetAirport },
         error: 'Akses Bandara Terbatas (403 Forbidden)',
         message: `Akun Anda hanya memiliki hak akses untuk bandara [${req.user.assignedAirports.join(', ')}]. Akses ke bandara ${targetAirport} ditolak.`
       });

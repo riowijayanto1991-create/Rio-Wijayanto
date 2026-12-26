@@ -16,6 +16,7 @@ import {
   CGK_AIRSIDE_ZONES, 
   identifyLocationFromCoordinates 
 } from '../utils/airsideGeoData';
+import { useI18n } from '../i18n/I18nContext';
 
 interface IncidentLocationPickerModalProps {
   isOpen: boolean;
@@ -39,6 +40,7 @@ export const IncidentLocationPickerModal: React.FC<IncidentLocationPickerModalPr
   initialLongitude,
   onSelectLocation
 }) => {
+  const { t } = useI18n();
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
   const mapInstanceRef = useRef<L.Map | null>(null);
   const pinMarkerRef = useRef<L.Marker | null>(null);
@@ -198,10 +200,10 @@ export const IncidentLocationPickerModal: React.FC<IncidentLocationPickerModalPr
             </div>
             <div>
               <h3 className="font-bold text-sm sm:text-base text-white">
-                Tandai Titik &amp; Area Insiden Satwa di Peta
+                {t('maps.picker.title')}
               </h3>
               <p className="text-[11px] text-slate-400">
-                Klik atau seret pin pada peta untuk menentukan posisi runway/taxiway dan koordinat GPS.
+                {t('maps.picker.subtitle')}
               </p>
             </div>
           </div>
@@ -220,7 +222,7 @@ export const IncidentLocationPickerModal: React.FC<IncidentLocationPickerModalPr
           {/* Quick selection overlay banner */}
           <div className="absolute top-3 left-3 z-20 bg-slate-900/85 backdrop-blur text-white px-3 py-1.5 rounded-xl border border-slate-700/80 shadow text-xs flex items-center gap-2">
             <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
-            <span>Klik lokasi pada peta bandara</span>
+            <span>{t('maps.picker.clickHint')}</span>
           </div>
         </div>
 
@@ -228,25 +230,25 @@ export const IncidentLocationPickerModal: React.FC<IncidentLocationPickerModalPr
         <div className="p-4 bg-slate-50 border-t border-slate-200 space-y-3">
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
             <div className="bg-white p-2.5 rounded-xl border border-slate-200">
-              <span className="text-[10px] text-slate-400 block font-medium">Estimasi Runway / Area</span>
+              <span className="text-[10px] text-slate-400 block font-medium">{t('maps.picker.estRunwayArea')}</span>
               <span className="font-bold text-sky-900 truncate block mt-0.5" title={currentCoord.nearestZone}>
                 {currentCoord.nearestZone}
               </span>
             </div>
             <div className="bg-white p-2.5 rounded-xl border border-slate-200">
-              <span className="text-[10px] text-slate-400 block font-medium">Grid Map CGK</span>
+              <span className="text-[10px] text-slate-400 block font-medium">{t('maps.picker.gridMapLabel')}</span>
               <span className="font-mono font-bold text-amber-900 block mt-0.5">
                 {currentCoord.estimatedGrid}
               </span>
             </div>
             <div className="bg-white p-2.5 rounded-xl border border-slate-200">
-              <span className="text-[10px] text-slate-400 block font-medium">Latitude (GPS)</span>
+              <span className="text-[10px] text-slate-400 block font-medium">{t('maps.picker.latLabel')}</span>
               <span className="font-mono font-bold text-slate-900 block mt-0.5">
                 {currentCoord.latitude}°
               </span>
             </div>
             <div className="bg-white p-2.5 rounded-xl border border-slate-200">
-              <span className="text-[10px] text-slate-400 block font-medium">Longitude (GPS)</span>
+              <span className="text-[10px] text-slate-400 block font-medium">{t('maps.picker.lonLabel')}</span>
               <span className="font-mono font-bold text-slate-900 block mt-0.5">
                 {currentCoord.longitude}°
               </span>
@@ -255,7 +257,7 @@ export const IncidentLocationPickerModal: React.FC<IncidentLocationPickerModalPr
 
           <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-1">
             <span className="text-xs text-slate-500">
-              Jarak dari ARP: <strong className="text-slate-800">{currentCoord.distanceFromArpKm} km</strong> ({currentCoord.cardinalDirection})
+              {t('maps.picker.distanceArp')} <strong className="text-slate-800">{currentCoord.distanceFromArpKm} km</strong> ({currentCoord.cardinalDirection})
             </span>
 
             <div className="flex items-center gap-2 w-full sm:w-auto justify-end">
@@ -264,7 +266,7 @@ export const IncidentLocationPickerModal: React.FC<IncidentLocationPickerModalPr
                 onClick={onClose}
                 className="px-4 py-2 border border-slate-300 rounded-xl text-xs font-semibold text-slate-700 hover:bg-slate-100 transition cursor-pointer"
               >
-                Batal
+                {t('common.cancel')}
               </button>
               <button
                 type="button"
@@ -282,7 +284,7 @@ export const IncidentLocationPickerModal: React.FC<IncidentLocationPickerModalPr
                 className="px-5 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow cursor-pointer"
               >
                 <Check className="w-4 h-4" />
-                <span>Gunakan Titik &amp; Area Ini</span>
+                <span>{t('maps.picker.usePointBtn')}</span>
               </button>
             </div>
           </div>

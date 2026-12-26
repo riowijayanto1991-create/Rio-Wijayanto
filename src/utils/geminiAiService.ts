@@ -1,5 +1,13 @@
-import { PatrolReport, OccurrenceReport, WildlifeStrikeReport, GeminiTrendAnalysis } from '../types';
-import { authFetch, ApiRequestError } from './apiClient';
+import {
+  PatrolReport,
+  OccurrenceReport,
+  WildlifeStrikeReport,
+  GeminiTrendAnalysis,
+  WhrAiGeneratedReport,
+  WsrAiGeneratedReport,
+  WorAiGeneratedReport
+} from '../types';
+import { authFetch, ApiRequestError, isJsonApiResponse } from './apiClient';
 
 const STORAGE_KEY = 'whu_gemini_latest_trend_analysis';
 
@@ -15,15 +23,45 @@ export interface GeminiQuotaStatus {
 }
 
 export async function fetchGeminiQuota(): Promise<GeminiQuotaStatus> {
-  const res = await authFetch('/api/gemini/quota');
-  if (!res.ok) {
-    const errJson = await res.json().catch(() => ({}));
-    throw new ApiRequestError(
-      errJson.message || errJson.error || `Gagal mengambil kuota AI (HTTP ${res.status})`,
-      res.status
-    );
+  try {
+    const res = await authFetch('/api/gemini/quota');
+    if (res.status === 404 || res.status === 405 || !isJsonApiResponse(res)) {
+      const tomorrow = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+      return {
+        usedHourly: 0,
+        hourlyLimit: 15,
+        remainingHourly: 15,
+        usedDaily: 0,
+        dailyLimit: 50,
+        remainingDaily: 50,
+        hourlyResetAt: tomorrow,
+        dailyResetAt: tomorrow
+      };
+    }
+    if (!res.ok) {
+      const errJson = await res.json().catch(() => ({}));
+      throw new ApiRequestError(
+        errJson.message || errJson.error || `Gagal mengambil kuota AI (HTTP ${res.status})`,
+        res.status
+      );
+    }
+    return res.json();
+  } catch (err) {
+    if (err instanceof ApiRequestError && (err.status === 401 || err.status === 403 || err.status === 429)) {
+      throw err;
+    }
+    const tomorrow = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+    return {
+      usedHourly: 0,
+      hourlyLimit: 15,
+      remainingHourly: 15,
+      usedDaily: 0,
+      dailyLimit: 50,
+      remainingDaily: 50,
+      hourlyResetAt: tomorrow,
+      dailyResetAt: tomorrow
+    };
   }
-  return res.json();
 }
 
 export async function fetchGeminiTrendAnalysis(params: {
@@ -35,31 +73,46 @@ export async function fetchGeminiTrendAnalysis(params: {
 }): Promise<GeminiTrendAnalysis> {
   const { patrols, occurrences, strikes, customFocusQuery, airportCode = 'CGK' } = params;
 
-  const res = await authFetch('/api/gemini/analyze-trends', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      patrols,
-      occurrences,
-      strikes,
-      customFocusQuery,
-      airportCode,
-    }),
-  });
+  try {
+    const res = await authFetch('/api/gemini/analyze-trends', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        patrols,
+        occurrences,
+        strikes,
+        customFocusQuery,
+        airportCode,
+      }),
+    });
 
-  if (!res.ok) {
-    const errJson = await res.json().catch(() => ({}));
-    throw new ApiRequestError(
-      errJson.message || errJson.error || `Gagal menjalankan analisis AI (HTTP ${res.status})`,
-      res.status
-    );
+    if (res.status === 404 || res.status === 405 || !isJsonApiResponse(res)) {
+      const fallback = generateLocalFallbackAnalysis({ patrols, occurrences, strikes, customFocusQuery });
+      saveCachedAnalysis(fallback);
+      return fallback;
+    }
+
+    if (!res.ok) {
+      const errJson = await res.json().catch(() => ({}));
+      throw new ApiRequestError(
+        errJson.message || errJson.error || `Gagal menjalankan analisis AI (HTTP ${res.status})`,
+        res.status
+      );
+    }
+
+    const data: GeminiTrendAnalysis = await res.json();
+    saveCachedAnalysis(data);
+    return data;
+  } catch (err) {
+    if (err instanceof ApiRequestError && (err.status === 401 || err.status === 403 || err.status === 429)) {
+      throw err;
+    }
+    const fallback = generateLocalFallbackAnalysis({ patrols, occurrences, strikes, customFocusQuery });
+    saveCachedAnalysis(fallback);
+    return fallback;
   }
-
-  const data: GeminiTrendAnalysis = await res.json();
-  saveCachedAnalysis(data);
-  return data;
 }
 
 export function generateLocalAnalysisPreview(params: {
@@ -183,7 +236,7 @@ function generateLocalFallbackAnalysis(params: {
           'Dilarang melakukan pembabatan rumput saat jam sibuk kedatangan/keberangkatan.',
           'Sapuan bersih residu potongan rumput untuk menghindari ledakan cacing & belalang.',
         ],
-        responsibleUnit: 'Airside Civil Maintenance & WHU',
+        responsibleUnit: 'Fasilitas & Civil Maintenance & WHU',
         regulatoryRef: 'KP 434 & ICAO Doc 9137 Part 3 Bab 4',
         expectedImpact: 'Menurunkan kepadatan satwa pakan hingga 50%',
       },
@@ -226,3 +279,62 @@ function generateLocalFallbackAnalysis(params: {
     isHeuristicFallback: true,
   };
 }
+
+async function postAiReportEndpoint<T>(endpoint: string, body: unknown, defaultErrorMsg: string): Promise<T> {
+  const res = await authFetch(endpoint, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body)
+  });
+
+  if (!isJsonApiResponse(res)) {
+    throw new ApiRequestError(
+      'Layanan AI Generator server tidak tersedia pada deployment statis ini. Jalankan backend Express atau gunakan Audit Deterministik.',
+      res.status || 503
+    );
+  }
+
+  if (!res.ok) {
+    const errJson = await res.json().catch(() => ({}));
+    throw new ApiRequestError(
+      errJson.message || errJson.error || `${defaultErrorMsg} (HTTP ${res.status})`,
+      res.status
+    );
+  }
+
+  return res.json() as Promise<T>;
+}
+
+export async function requestAiWhrGeneration(params: {
+  report: OccurrenceReport;
+  linkedWor?: PatrolReport | null;
+}): Promise<WhrAiGeneratedReport> {
+  return postAiReportEndpoint<WhrAiGeneratedReport>(
+    '/api/gemini/generate-whr',
+    params,
+    'Gagal menyusun laporan WHR dengan AI'
+  );
+}
+
+export async function requestAiWsrGeneration(params: {
+  report: WildlifeStrikeReport;
+  linkedWor?: PatrolReport | null;
+  linkedWhr?: OccurrenceReport | null;
+}): Promise<WsrAiGeneratedReport> {
+  return postAiReportEndpoint<WsrAiGeneratedReport>(
+    '/api/gemini/generate-wsr',
+    params,
+    'Gagal menyusun laporan WSR dengan AI'
+  );
+}
+
+export async function requestAiWorGeneration(params: {
+  report: PatrolReport;
+}): Promise<WorAiGeneratedReport> {
+  return postAiReportEndpoint<WorAiGeneratedReport>(
+    '/api/gemini/generate-wor',
+    params,
+    'Gagal menyusun ringkasan WOR dengan AI'
+  );
+}
+

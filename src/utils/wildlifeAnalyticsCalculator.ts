@@ -1,23 +1,34 @@
 import * as XLSX from 'xlsx';
-import { PatrolReport, OccurrenceReport, WildlifeStrikeReport, MonthlyReportDocument } from '../types';
-import { 
-  MonthlyWildlifeMetric, 
-  BirdSpeciesStats, 
-  MONTH_NAMES_INFO, 
-  BASELINE_2025_START_MONTH_INDEX,
-  BASELINE_2025_DATA, 
-  BASELINE_2026_DATA, 
-  BASELINE_2027_DATA, 
-  BIRD_SPECIES_MASTER 
+import {
+  ExecutiveReportConfig,
+  ManualMonthlyWSREntry,
+  MonthlyReportDocument,
+  OccurrenceReport,
+  PatrolReport,
+  WildlifeStrikeReport
+} from '../types';
+import {
+  BirdSpeciesStats,
+  MONTH_NAMES_INFO,
+  MonthlyWildlifeMetric
 } from '../data/wildlifePopulationAnalyticsData';
-import { getNormalizedMonthIndex } from './dateUtils';
-import { toNumber } from './monthlyExcelParser';
+import {
+  buildExecutiveReportDataset,
+  ExecutiveReportDataset
+} from './executiveReportEngine';
+
+import { fmtDec, fmtInt } from './numberFormat';
+import {
+  CANADA_BENCHMARK_DISCLAIMER_ID,
+  PROPOSED_TARGET_STATUS_DEFAULT,
+  STRIKE_RATE_CAVEAT_ID
+} from './strikeRateEngine';
 
 export interface MultiYearAnalyticsResult {
-  timelineData: MonthlyWildlifeMetric[];          // All months in chronological order (2025 - 2026 dst)
-  data2025: MonthlyWildlifeMetric[];              // 12 months of 2025
-  data2026: MonthlyWildlifeMetric[];              // 12 months of 2026
-  data2027: MonthlyWildlifeMetric[];              // 12 months of 2027
+  timelineData: MonthlyWildlifeMetric[]; // All months in chronological order (2025 - 2026 dst)
+  data2025: MonthlyWildlifeMetric[]; // 12 months of 2025
+  data2026: MonthlyWildlifeMetric[]; // 12 months of 2026
+  data2027: MonthlyWildlifeMetric[]; // 12 months of 2027 (Admin SPI Target allocation)
   comparisonByMonth: Array<{
     monthIndex: number;
     monthName: string;
@@ -42,250 +53,147 @@ export interface MultiYearAnalyticsResult {
     seasonLabel: string;
   }>;
   yearlyTotals: {
-    year2025: { strikes: number; occurrences: number; birds: number; damage: number; movements: number; strikeRate: number };
-    year2026: { strikes: number; occurrences: number; birds: number; damage: number; movements: number; strikeRate: number };
+    year2025: {
+      strikes: number;
+      occurrences: number;
+      birds: number;
+      damage: number;
+      confirmedNoDamage: number;
+      damageUnknown: number;
+      movements: number;
+      strikeRate: number;
+      strikeRateDisplay: string;
+      strikeDamageRateDisplay: string;
+      damagePercentageDisplay: string;
+      confirmationCoverageText: string;
+    };
+    year2026: {
+      strikes: number;
+      occurrences: number;
+      birds: number;
+      damage: number;
+      confirmedNoDamage: number;
+      damageUnknown: number;
+      movements: number;
+      strikeRate: number;
+      strikeRateDisplay: string;
+      strikeDamageRateDisplay: string;
+      damagePercentageDisplay: string;
+      confirmationCoverageText: string;
+    };
     year2027: { strikes: number; occurrences: number; birds: number; damage: number; movements: number; strikeRate: number };
   };
   speciesStats: BirdSpeciesStats[];
   dominantSpeciesName: string;
   peakMonthRisk: { monthName: string; year: number; strikes: number; birds: number };
+  executiveDataset: ExecutiveReportDataset;
 }
 
-// Helper to safely parse report dates
-function parseReportDate(dateStr?: string, createdAt?: string): { month: number; year: number } | null {
-  if (createdAt) {
-    const d = new Date(createdAt);
-    if (!isNaN(d.getTime())) {
-      return { month: d.getMonth(), year: d.getFullYear() };
-    }
-  }
-  if (dateStr) {
-    const yMatch = dateStr.match(/\b(20\d{2})\b/);
-    const foundYear = yMatch ? parseInt(yMatch[1], 10) : 2026;
-    const mIdx = getNormalizedMonthIndex(dateStr);
-    if (mIdx !== -1) {
-      return { month: mIdx, year: foundYear };
-    }
-    const isoMatch = dateStr.match(/(\d{4})-(\d{2})-(\d{2})/);
-    if (isoMatch) {
-      return { month: parseInt(isoMatch[2], 10) - 1, year: parseInt(isoMatch[1], 10) };
-    }
-    const dmyMatch = dateStr.match(/(\d{1,2})[/-](\d{1,2})[/-](\d{4})/);
-    if (dmyMatch) {
-      return { month: parseInt(dmyMatch[2], 10) - 1, year: parseInt(dmyMatch[3], 10) };
-    }
-  }
-  return null;
+export interface CompileMultiYearOptions {
+  yearNum?: number;
+  asOfDate?: Date;
+  manualEntries?: Record<number, ManualMonthlyWSREntry>;
+  manualEntries2025?: Record<number, ManualMonthlyWSREntry>;
+  config?: Partial<ExecutiveReportConfig> | null;
+}
+
+function distributeTargetInteger(total: number, index: number): number {
+  const safeTotal = Math.max(0, Math.round(total));
+  const base = Math.floor(safeTotal / 12);
+  const rem = safeTotal % 12;
+  return index < rem ? base + 1 : base;
 }
 
 export function compileMultiYearWildlifeMetrics(
   strikes: WildlifeStrikeReport[] = [],
   occurrences: OccurrenceReport[] = [],
   patrols: PatrolReport[] = [],
-  monthlyDocuments: MonthlyReportDocument[] = []
+  monthlyDocuments: MonthlyReportDocument[] = [],
+  options: CompileMultiYearOptions = {}
 ): MultiYearAnalyticsResult {
-  // 1. Tally live reports per (year, month)
-  interface LiveBucket {
-    strikes: number;
-    damage: number;
-    occurrences: number;
-    birdPop: number;
-    patrols: number;
-    speciesMap: Record<string, number>;
-  }
-
-  const liveMap = new Map<string, LiveBucket>();
-  const getBucket = (year: number, monthIdx: number): LiveBucket => {
-    const key = `${year}-${String(monthIdx + 1).padStart(2, '0')}`;
-    let b = liveMap.get(key);
-    if (!b) {
-      b = { strikes: 0, damage: 0, occurrences: 0, birdPop: 0, patrols: 0, speciesMap: {} };
-      liveMap.set(key, b);
-    }
-    return b;
-  };
-
-  // Process live strikes
-  strikes.forEach(s => {
-    const parsed = parseReportDate(s.hariTanggal, s.createdAt);
-    if (!parsed) return;
-    const bucket = getBucket(parsed.year, parsed.month);
-    bucket.strikes++;
-    if (s.indikasiKerusakan === 'Ada') {
-      bucket.damage++;
-    }
-    if (s.jenisWildlife) {
-      bucket.speciesMap[s.jenisWildlife] = (bucket.speciesMap[s.jenisWildlife] || 0) + (s.jumlahWildlife || 1);
-    }
+  const exec = buildExecutiveReportDataset({
+    yearNum: options.yearNum || 2026,
+    asOfDate: options.asOfDate,
+    strikes,
+    occurrences,
+    patrols,
+    monthlyDocuments,
+    manualEntries: options.manualEntries,
+    manualEntries2025: options.manualEntries2025,
+    config: options.config
   });
 
-  // Process live occurrences
-  occurrences.forEach(o => {
-    const parsed = parseReportDate(o.hariTanggal, o.createdAt);
-    if (!parsed) return;
-    const bucket = getBucket(parsed.year, parsed.month);
-    bucket.occurrences++;
-    if (o.jenisSatwa) {
-      bucket.speciesMap[o.jenisSatwa] = (bucket.speciesMap[o.jenisSatwa] || 0) + (o.jumlahSatwa || 1);
-    }
+  const toMonthlyMetric = (
+    r: typeof exec.monthlyRows[number],
+    dominantOverride?: string
+  ): MonthlyWildlifeMetric => ({
+    year: r.year,
+    monthIndex: r.monthIndex,
+    monthName: r.monthName,
+    monthShort: r.monthShort,
+    periodKey: r.periodKey,
+    label: `${r.monthShort} ${r.year}`,
+    strikes: r.totalStrike,
+    strikesWithDamage: r.strikeWithDamage,
+    strikesNoDamage: r.strikeConfirmedNoDamage,
+    occurrences: r.totalOccurrence,
+    totalBirdPopulation: r.totalSatwa,
+    patrolCount: r.totalPatroli,
+    aircraftMovements: r.aircraftMovements,
+    strikeRatePer10kMovements: r.strikeRatePer10kMovements ?? 0,
+    dominantSpecies: dominantOverride || '-',
+    season: r.season,
+    seasonLabel: r.seasonLabel,
+    weatherRisk: MONTH_NAMES_INFO[r.monthIndex]?.weather || '-',
+    recommendedMitigation: r.recommendedMitigation,
+    isRealData: r.hasOperationalData
   });
 
-  // Process live patrols
-  patrols.forEach(p => {
-    const parsed = parseReportDate(p.hariTanggal, p.createdAt);
-    if (!parsed) return;
-    const bucket = getBucket(parsed.year, parsed.month);
-    bucket.patrols++;
-    bucket.birdPop += (p.totalPopulasiTeramati || 0);
-    p.temuanSatwa.forEach(ts => {
-      if (ts.spesies) {
-        bucket.speciesMap[ts.spesies] = (bucket.speciesMap[ts.spesies] || 0) + (ts.jumlah || 0);
-      }
-    });
+  const topSpecies2026 =
+    exec.speciesRows.find((sp) => !sp.isUnidentifiedBucket && sp.populasi2026 > 0)?.namaIndonesia || '-';
+
+  const data2025: MonthlyWildlifeMetric[] = exec.rows2025.map((r) =>
+    toMonthlyMetric(r, r.hasOperationalData ? 'Sesuai Baseline 2025' : '-')
+  );
+  const data2026: MonthlyWildlifeMetric[] = exec.monthlyRows.map((r) =>
+    toMonthlyMetric(r, r.hasOperationalData ? topSpecies2026 : '-')
+  );
+
+  // 2027 derived strictly from Admin-editable targets2027 config
+  const t27 = exec.sec4Subtotals.targets2027;
+  const data2027: MonthlyWildlifeMetric[] = MONTH_NAMES_INFO.map((mInfo, idx) => {
+    const strikes27 = distributeTargetInteger(t27.strikesTarget, idx);
+    const dmg27 = distributeTargetInteger(t27.damageTarget, idx);
+    const occ27 = distributeTargetInteger(t27.occurrencesTarget, idx);
+    const birds27 = distributeTargetInteger(t27.populationTarget, idx);
+    const mov27 = distributeTargetInteger(t27.movementsTarget, idx);
+    return {
+      year: 2027,
+      monthIndex: idx,
+      monthName: mInfo.full,
+      monthShort: mInfo.short,
+      periodKey: `2027-${String(idx + 1).padStart(2, '0')}`,
+      label: `${mInfo.short} 2027`,
+      strikes: strikes27,
+      strikesWithDamage: dmg27,
+      strikesNoDamage: Math.max(0, strikes27 - dmg27),
+      occurrences: occ27,
+      totalBirdPopulation: birds27,
+      patrolCount: 0,
+      aircraftMovements: mov27,
+      strikeRatePer10kMovements:
+        mov27 > 0 ? Number(((strikes27 / mov27) * 10000).toFixed(2)) : t27.strikeRateTarget,
+      dominantSpecies: '-',
+      season: mInfo.season,
+      seasonLabel: mInfo.seasonLabel,
+      weatherRisk: mInfo.weather,
+      recommendedMitigation: 'Target SPI 2027 (dapat dikonfigurasi Admin WHU).',
+      isRealData: false
+    };
   });
 
-  // Also integrate uploaded monthly documents if available
-  monthlyDocuments.forEach(doc => {
-    // 1. If document has multi-month breakdown (e.g. from uploaded PDF/Excel), integrate all periods!
-    if (doc.monthlyBreakdown && doc.monthlyBreakdown.length > 0) {
-      doc.monthlyBreakdown.forEach(mb => {
-        const mbYear = mb.tahun || 2026;
-        const mbMonthIdx = mb.bulanIndex !== undefined && mb.bulanIndex >= 0 
-          ? mb.bulanIndex 
-          : getNormalizedMonthIndex(mb.bulan);
-        if (mbMonthIdx >= 0 && mbMonthIdx < 12) {
-          const bucket = getBucket(mbYear, mbMonthIdx);
-          if (mb.totalStrike !== undefined) {
-            bucket.strikes = Math.max(bucket.strikes, mb.totalStrike);
-          }
-          if (mb.strikeWithDamage !== undefined) {
-            bucket.damage = Math.max(bucket.damage, mb.strikeWithDamage);
-          }
-          if (mb.totalOccurrence !== undefined) {
-            bucket.occurrences = Math.max(bucket.occurrences, mb.totalOccurrence);
-          }
-          if (mb.totalSatwa !== undefined) {
-            bucket.birdPop = Math.max(bucket.birdPop, mb.totalSatwa);
-          }
-          if (mb.totalPatroli !== undefined) {
-            bucket.patrols = Math.max(bucket.patrols, mb.totalPatroli);
-          }
-        }
-      });
-    }
-
-    // 2. Also integrate bird population species counts if available
-    if (doc.birdPopulationData && doc.birdPopulationData.species?.length > 0) {
-      doc.birdPopulationData.species.forEach(sp => {
-        if (sp.countsByPeriod) {
-          Object.entries(sp.countsByPeriod).forEach(([periodKey, count]) => {
-            const [yStr, mStr] = periodKey.split('-');
-            const y = parseInt(yStr, 10);
-            const m = parseInt(mStr, 10) - 1;
-            if (!isNaN(y) && !isNaN(m) && m >= 0 && m < 12) {
-              const bucket = getBucket(y, m);
-              bucket.speciesMap[sp.namaSpesies] = (bucket.speciesMap[sp.namaSpesies] || 0) + (count || 0);
-            }
-          });
-        }
-      });
-    }
-
-    // 3. Fallback for single-month document declarations
-    // Skip static 2025 seed archive stubs if they do not contain uploaded breakdown/population data
-    // so stale seeded stubs never override the official July-December 2025 baseline.
-    const isStatic2025SeedStub =
-      doc.id === 'monthly-2025-10-003' ||
-      doc.id === 'monthly-2025-11-002' ||
-      doc.id === 'monthly-2025-12-001';
-    const year = Number(doc.periodeTahun) || 2026;
-    const monthIdx = getNormalizedMonthIndex(doc.periodeBulan);
-    if (!isStatic2025SeedStub && monthIdx >= 0 && monthIdx < 12) {
-      const bucket = getBucket(year, monthIdx);
-      if (doc.totalStrikeBulanIni !== undefined && doc.totalStrikeBulanIni > bucket.strikes) {
-        bucket.strikes = doc.totalStrikeBulanIni;
-      }
-      if (doc.strikeWithDamageBulanIni !== undefined && doc.strikeWithDamageBulanIni > bucket.damage) {
-        bucket.damage = doc.strikeWithDamageBulanIni;
-      }
-      if (doc.totalOccurrenceBulanIni !== undefined && doc.totalOccurrenceBulanIni > bucket.occurrences) {
-        bucket.occurrences = doc.totalOccurrenceBulanIni;
-      }
-      if (doc.totalSatwaBulanIni !== undefined && doc.totalSatwaBulanIni > bucket.birdPop) {
-        bucket.birdPop = doc.totalSatwaBulanIni;
-      }
-      if (doc.totalPatroliBulanIni !== undefined && doc.totalPatroliBulanIni > bucket.patrols) {
-        bucket.patrols = doc.totalPatroliBulanIni;
-      }
-    }
-  });
-
-  // 2. Build standardized metrics for 2025, 2026, 2027
-  const buildYearData = (year: number, baseline: typeof BASELINE_2025_DATA): MonthlyWildlifeMetric[] => {
-    return MONTH_NAMES_INFO.map((mInfo, idx) => {
-      const base = baseline[idx];
-      const live = liveMap.get(`${year}-${String(idx + 1).padStart(2, '0')}`);
-      const hasLive = Boolean(live && (live.strikes > 0 || live.occurrences > 0 || live.birdPop > 0 || live.patrols > 0));
-      const isPreBaseline2025 = year === 2025 && idx < BASELINE_2025_START_MONTH_INDEX;
-
-      const strikes = live && live.strikes > 0 ? live.strikes : base.strikes;
-      const strikesWithDamage = live && live.damage > 0 ? live.damage : base.damage;
-      const occurrences = live && live.occurrences > 0 ? live.occurrences : base.occurrences;
-      const totalBirdPopulation = live && live.birdPop > 0 ? live.birdPop : base.birds;
-      const patrolCount =
-        live && live.patrols > 0
-          ? live.patrols
-          : isPreBaseline2025
-          ? 0
-          : 88 + (idx % 4) * 2;
-      const aircraftMovements = base.movements > 0 ? base.movements : hasLive ? 30000 : 0;
-      const strikeRate =
-        aircraftMovements > 0
-          ? Number(((strikes / aircraftMovements) * 10000).toFixed(2))
-          : 0;
-
-      return {
-        year,
-        monthIndex: idx,
-        monthName: mInfo.full,
-        monthShort: mInfo.short,
-        periodKey: `${year}-${String(idx + 1).padStart(2, '0')}`,
-        label: `${mInfo.short} ${year}`,
-        strikes,
-        strikesWithDamage,
-        strikesNoDamage: Math.max(0, strikes - strikesWithDamage),
-        occurrences,
-        totalBirdPopulation,
-        patrolCount,
-        aircraftMovements,
-        strikeRatePer10kMovements: strikeRate,
-        dominantSpecies: isPreBaseline2025 && !hasLive ? '-' : base.dominant,
-        season: mInfo.season,
-        seasonLabel: mInfo.seasonLabel,
-        weatherRisk: mInfo.weather,
-        recommendedMitigation:
-          isPreBaseline2025 && !hasLive
-            ? 'Periode pra-pencatatan (baseline 2025 dimulai Juli 2025).'
-            : idx <= 1 || idx >= 10
-            ? 'Tingkatkan patroli dispersal subuh/senja & pyrotechnics di holding pond (Musim Migrasi EAAF).'
-            : idx >= 2 && idx <= 4
-            ? 'Pemotongan rumput 15-20 cm & mitigasi serangga airside (Musim Pancaroba).'
-            : idx >= 5 && idx <= 7
-            ? 'Inspeksi jaring kolam retensi & water cannon deterrent (Musim Kemarau).'
-            : 'Pembersihan sedimentasi parit drainase & pengawasan approach (Pancaroba Akhir).',
-        isRealData: Boolean(live && (live.strikes > 0 || live.occurrences > 0 || live.birdPop > 0))
-      };
-    });
-  };
-
-  const data2025 = buildYearData(2025, BASELINE_2025_DATA);
-  const data2026 = buildYearData(2026, BASELINE_2026_DATA);
-  const data2027 = buildYearData(2027, BASELINE_2027_DATA);
-
-  // Full chronological continuous timeline
   const timelineData: MonthlyWildlifeMetric[] = [...data2025, ...data2026, ...data2027];
 
-  // 3. Side-by-side Monthly Comparison Matrix (2025 vs 2026 vs 2027)
   const comparisonByMonth = MONTH_NAMES_INFO.map((mInfo, idx) => {
     const s25 = data2025[idx];
     const s26 = data2026[idx];
@@ -322,34 +230,72 @@ export function compileMultiYearWildlifeMetrics(
     };
   });
 
-  // 4. Yearly Totals
-  const calculateYearlyTotal = (list: MonthlyWildlifeMetric[]) => {
-    const strikes = list.reduce((a, b) => a + b.strikes, 0);
-    const occurrences = list.reduce((a, b) => a + b.occurrences, 0);
-    const birds = list.reduce((a, b) => a + b.totalBirdPopulation, 0);
-    const damage = list.reduce((a, b) => a + b.strikesWithDamage, 0);
-    const movements = list.reduce((a, b) => a + b.aircraftMovements, 0);
-    const strikeRate = movements > 0 ? Number(((strikes / movements) * 10000).toFixed(2)) : 0;
-    return { strikes, occurrences, birds, damage, movements, strikeRate };
-  };
-
   const yearlyTotals = {
-    year2025: calculateYearlyTotal(data2025),
-    year2026: calculateYearlyTotal(data2026),
-    year2027: calculateYearlyTotal(data2027)
+    year2025: {
+      strikes: exec.sec4Subtotals.total2025JulDec.strikes,
+      occurrences: exec.sec4Subtotals.total2025JulDec.occurrences,
+      birds: exec.sec4Subtotals.total2025JulDec.birds,
+      damage: exec.sec4Subtotals.total2025JulDec.damage,
+      confirmedNoDamage: exec.sec4Subtotals.total2025JulDec.confirmedNoDamage,
+      damageUnknown: exec.sec4Subtotals.total2025JulDec.damageUnknown,
+      movements: exec.sec4Subtotals.total2025JulDec.movements,
+      strikeRate: exec.sec4Subtotals.total2025JulDec.strikeRatePer10kMovements ?? 0,
+      strikeRateDisplay: exec.sec4Subtotals.total2025JulDec.strikeRateDisplay,
+      strikeDamageRateDisplay: exec.sec4Subtotals.total2025JulDec.strikeDamageRateDisplay,
+      damagePercentageDisplay: exec.sec4Subtotals.total2025JulDec.damagePercentageDisplay,
+      confirmationCoverageText: exec.sec4Subtotals.total2025JulDec.confirmationCoverageText
+    },
+    year2026: {
+      strikes: exec.totalYtd.strikes,
+      occurrences: exec.totalYtd.occurrences,
+      birds: exec.totalYtd.birds,
+      damage: exec.totalYtd.damage,
+      confirmedNoDamage: exec.totalYtd.confirmedNoDamage,
+      damageUnknown: exec.totalYtd.damageUnknown,
+      movements: exec.totalYtd.movements,
+      strikeRate: exec.totalYtd.strikeRatePer10kMovements ?? 0,
+      strikeRateDisplay: exec.totalYtd.strikeRateDisplay,
+      strikeDamageRateDisplay: exec.totalYtd.strikeDamageRateDisplay,
+      damagePercentageDisplay: exec.totalYtd.damagePercentageDisplay,
+      confirmationCoverageText: exec.totalYtd.confirmationCoverageText
+    },
+    year2027: {
+      strikes: t27.strikesTarget,
+      occurrences: t27.occurrencesTarget,
+      birds: t27.populationTarget,
+      damage: t27.damageTarget,
+      movements: t27.movementsTarget,
+      strikeRate: t27.strikeRateTarget
+    }
   };
 
-  // 5. Species Stats
-  const speciesStats: BirdSpeciesStats[] = BIRD_SPECIES_MASTER.map(sp => {
-    // Check if live data recorded sightings for this species
-    return { ...sp };
-  });
+  const speciesStats: BirdSpeciesStats[] = exec.speciesRows.map((sp) => ({
+    id: sp.id,
+    namaIndonesia: sp.namaIndonesia,
+    namaLatin: sp.namaLatin,
+    kategoriRisiko: sp.kategoriRisiko,
+    bobotRataRataGram: sp.bobotRataRataGram,
+    perilakuFlocking: (sp.perilakuFlocking as BirdSpeciesStats['perilakuFlocking']) || 'Soliter',
+    habitatUtama: sp.habitatUtama,
+    populasi2025: sp.populasi2025,
+    populasi2026: sp.populasi2026,
+    populasi2027: distributeTargetInteger(t27.populationTarget, 0),
+    strikes2025: sp.strikes2025,
+    strikes2026: sp.strikes2026,
+    deskripsiMitigasi: sp.deskripsiMitigasi
+  }));
 
-  // Peak month identification across 2025-2026
+  const dominantRow = exec.speciesRows.find((s) => !s.isUnidentifiedBucket) || exec.speciesRows[0];
+  const dominantSpeciesName = dominantRow
+    ? dominantRow.namaLatin && dominantRow.namaLatin !== '-'
+      ? `${dominantRow.namaIndonesia} (${dominantRow.namaLatin})`
+      : dominantRow.namaIndonesia
+    : '-';
+
   let maxStrikes = -1;
-  let peak = { monthName: 'Desember', year: 2025, strikes: 8, birds: 2450 };
-  timelineData.forEach(item => {
-    if (item.year <= 2026 && item.strikes > maxStrikes) {
+  let peak = { monthName: '-', year: 2026, strikes: 0, birds: 0 };
+  [...data2025, ...data2026].forEach((item) => {
+    if (item.strikes > maxStrikes) {
       maxStrikes = item.strikes;
       peak = {
         monthName: item.monthName,
@@ -368,127 +314,191 @@ export function compileMultiYearWildlifeMetrics(
     comparisonByMonth,
     yearlyTotals,
     speciesStats,
-    dominantSpeciesName: 'Burung Kuntul Kerbau (Bubulcus ibis)',
-    peakMonthRisk: peak
+    dominantSpeciesName,
+    peakMonthRisk: peak,
+    executiveDataset: exec
   };
 }
 
 export function exportWildlifeAnalyticsToExcel(analytics: MultiYearAnalyticsResult) {
   const wb = XLSX.utils.book_new();
+  const exec = analytics.executiveDataset;
+  const targetSettings = exec.config.strikeRateSettings;
 
-  // Sheet 1: Linimasa Kontinu 2025 - 2026 dst
-  const timelineSheetData = analytics.timelineData.map((d, idx) => ({
+  // Sheet 1: Linimasa Operasional 2025 & Tahun Aktif (Tanpa 0 kerusakan palsu)
+  const timelineRows = [...exec.rows2025, ...exec.monthlyRows];
+  const timelineSheetData = timelineRows.map((d, idx) => ({
     No: idx + 1,
     Tahun: d.year,
     Bulan: d.monthName,
+    'Status Periode': d.isCurrentPartial ? 'bulan berjalan' : d.status,
     'Kode Periode': d.periodKey,
-    'Total Wildlife Strike': d.strikes,
-    'Strike Ada Kerusakan': d.strikesWithDamage,
-    'Strike Tanpa Kerusakan': d.strikesNoDamage,
-    'Total Occurrence': d.occurrences,
-    'Populasi Burung Teramati (Ekor)': d.totalBirdPopulation,
-    'Jumlah Inspeksi / Patroli': d.patrolCount,
-    'Pergerakan Pesawat Udara': d.aircraftMovements,
-    'Strike Rate / 10.000 Pergerakan': d.strikeRatePer10kMovements,
-    'Spesies Burung Dominan': d.dominantSpecies,
+    'Total Wildlife Strike': d.totalStrike,
+    'Strike Ada Kerusakan (Terkonfirmasi)': d.strikeWithDamage,
+    'Strike No Damage (Terkonfirmasi)': d.strikeConfirmedNoDamage,
+    'Strike Damage Unknown (Belum Terverifikasi)': d.strikeDamageUnknown,
+    'Cakupan Konfirmasi Kerusakan': d.confirmationCoverageText,
+    'Total Occurrence (WHR)': d.totalOccurrence,
+    'Populasi Burung Teramati (Ekor)': d.totalSatwa,
+    'Jumlah Inspeksi / Patroli (WOR)': d.totalPatroli,
+    'Kedatangan Pesawat': d.aircraftArrivals > 0 ? d.aircraftArrivals : '-',
+    'Keberangkatan Pesawat': d.aircraftDepartures > 0 ? d.aircraftDepartures : '-',
+    'Total Pergerakan Pesawat': d.aircraftMovements > 0 ? d.aircraftMovements : '—',
+    'Sumber Data Pergerakan': d.aircraftMovements > 0 ? d.aircraftMovementsSource : '-',
+    'Strike Rate (per 10.000 Pergerakan)': d.strikeRateDisplay,
+    'Strike Damage Rate (per 10.000 Pergerakan)': d.strikeDamageRateDisplay,
+    'Persentase Kerusakan (%)': d.damagePercentageDisplay,
     Musim: d.seasonLabel,
-    'Risiko Cuaca': d.weatherRisk,
     'Rekomendasi Mitigasi': d.recommendedMitigation
   }));
   const wsTimeline = XLSX.utils.json_to_sheet(timelineSheetData);
-  XLSX.utils.book_append_sheet(wb, wsTimeline, 'Linimasa 2025-2026 dst');
+  XLSX.utils.book_append_sheet(wb, wsTimeline, 'Linimasa Operasional');
 
-  // Sheet 2: Perbandingan Bulanan 2025 vs 2026 vs 2027
-  const comparisonSheetData = analytics.comparisonByMonth.map((c, idx) => ({
+  // Sheet 2: Perbandingan Bulanan 2025 vs Tahun Aktif vs 2027
+  const comparisonSheetData = exec.comparisonRows.map((c, idx) => ({
     No: idx + 1,
     Bulan: c.monthName,
-    'Strike 2025': c.strikes2025,
-    'Strike 2026': c.strikes2026,
-    'Delta Strike (26 vs 25)': c.deltaStrikes26vs25,
-    '% Perubahan Strike': `${c.pctStrikes26vs25}%`,
-    'Strike 2027 (Proyeksi)': c.strikes2027,
-    'Occurrence 2025': c.occurrences2025,
-    'Occurrence 2026': c.occurrences2026,
-    'Occurrence 2027': c.occurrences2027,
-    'Populasi Burung 2025': c.birds2025,
-    'Populasi Burung 2026': c.birds2026,
-    'Delta Burung (26 vs 25)': c.deltaBirds26vs25,
-    '% Perubahan Populasi': `${c.pctBirds26vs25}%`,
-    'Populasi Burung 2027': c.birds2027,
-    'Kerusakan Pesawat 2025': c.damage2025,
-    'Kerusakan Pesawat 2026': c.damage2026,
+    [`Status ${exec.yearStr}`]: c.isDec2026Partial ? 'bulan berjalan' : c.status2026,
+    'Strike 2025': c.strikes2025 ?? '-',
+    [`Strike ${exec.yearStr}`]: c.strikes2026,
+    'Delta Strike': c.deltaStrikes26vs25 ?? '-',
+    '% Perubahan Strike': c.pctStrikes26vs25 !== null ? `${fmtDec(c.pctStrikes26vs25, 1, 'id')}%` : '-',
+    'Strike 2027 (Target SPI)': c.strikes2027Target,
+    'Occurrence 2025': c.occurrences2025 ?? '-',
+    [`Occurrence ${exec.yearStr}`]: c.occurrences2026,
+    'Populasi Burung 2025': c.birds2025 ?? '-',
+    [`Populasi Burung ${exec.yearStr}`]: c.birds2026,
+    'Delta Burung': c.deltaBirds26vs25 ?? '-',
+    '% Perubahan Populasi': c.pctBirds26vs25 !== null ? `${fmtDec(c.pctBirds26vs25, 1, 'id')}%` : '-',
+    'Kerusakan Pesawat 2025': c.damage2025 ?? '-',
+    [`Kerusakan Pesawat ${exec.yearStr}`]: c.damage2026,
     Musim: c.seasonLabel
   }));
   const wsComp = XLSX.utils.json_to_sheet(comparisonSheetData);
-  XLSX.utils.book_append_sheet(wb, wsComp, 'Komparasi 2025 vs 2026 dst');
+  XLSX.utils.book_append_sheet(wb, wsComp, `Komparasi 2025 vs ${exec.yearStr}`);
 
-  // Sheet 3: Rekapitulasi Tahunan (Summary)
+  // Sheet 3: Rekapitulasi Tahunan & Strike Rate (Konsisten 100% dengan Dashboard & PDF)
+  const movLabel26 = exec.withoutMonthlyBreakdown
+    ? `${fmtInt(exec.totalYtd.movements, 'id')} (tanpa rincian bulan)`
+    : exec.totalYtd.movements > 0
+    ? fmtInt(exec.totalYtd.movements, 'id')
+    : '—';
   const summarySheetData = [
     {
       Parameter: 'Total Wildlife Strike',
-      'Tahun 2025 (Mulai Jul 2025)': analytics.yearlyTotals.year2025.strikes,
-      'Tahun 2026': analytics.yearlyTotals.year2026.strikes,
-      'Tahun 2027 (Target)': analytics.yearlyTotals.year2027.strikes,
-      'Keterangan & Evaluasi': 'Baseline 2025 dimulai Juli–Desember 2025; tren 2026–2027 dipantau untuk penurunan strike.'
+      'Tahun 2025 (Jul-Des)': exec.sec4Subtotals.total2025JulDec.strikes,
+      'Jul-Nov 2025 (Setara)': exec.sec4Subtotals.julNov2025.strikes,
+      [`Jul-Nov ${exec.yearStr} (Setara)`]: exec.sec4Subtotals.julNov2026.strikes,
+      [exec.periodBadgeText]: exec.totalYtd.strikes,
+      'Tahun 2027 (Target SPI)': exec.sec4Subtotals.targets2027.strikesTarget,
+      Keterangan: exec.reconciliation.matches
+        ? 'Sinkron dengan jumlah WSR berstatus Final'
+        : exec.reconciliation.warningMessage || ''
     },
     {
-      Parameter: 'Strike Berdampak Kerusakan (Substantial)',
-      'Tahun 2025 (Mulai Jul 2025)': analytics.yearlyTotals.year2025.damage,
-      'Tahun 2026': analytics.yearlyTotals.year2026.damage,
-      'Tahun 2027 (Target)': analytics.yearlyTotals.year2027.damage,
-      'Keterangan & Evaluasi': 'Penekanan kerusakan struktural & engine ingestion.'
+      Parameter: 'Strike Ada Kerusakan (Terkonfirmasi)',
+      'Tahun 2025 (Jul-Des)': exec.sec4Subtotals.total2025JulDec.damage,
+      'Jul-Nov 2025 (Setara)': exec.sec4Subtotals.julNov2025.damage,
+      [`Jul-Nov ${exec.yearStr} (Setara)`]: exec.sec4Subtotals.julNov2026.damage,
+      [exec.periodBadgeText]: exec.totalYtd.damage,
+      'Tahun 2027 (Target SPI)': exec.sec4Subtotals.targets2027.damageTarget,
+      Keterangan: `Kategori damaging: ${(targetSettings?.damagingCategories || []).join(', ')}`
     },
     {
-      Parameter: 'Total Occurrence Satwa',
-      'Tahun 2025 (Mulai Jul 2025)': analytics.yearlyTotals.year2025.occurrences,
-      'Tahun 2026': analytics.yearlyTotals.year2026.occurrences,
-      'Tahun 2027 (Target)': analytics.yearlyTotals.year2027.occurrences,
-      'Keterangan & Evaluasi': 'Laporan deteksi dini dan pengusiran di airside (baseline 2025: Jul–Des).'
+      Parameter: 'Strike No Damage (Terkonfirmasi)',
+      'Tahun 2025 (Jul-Des)': exec.sec4Subtotals.total2025JulDec.confirmedNoDamage,
+      'Jul-Nov 2025 (Setara)': exec.sec4Subtotals.julNov2025.confirmedNoDamage,
+      [`Jul-Nov ${exec.yearStr} (Setara)`]: exec.sec4Subtotals.julNov2026.confirmedNoDamage,
+      [exec.periodBadgeText]: exec.totalYtd.confirmedNoDamage,
+      'Tahun 2027 (Target SPI)': '-',
+      Keterangan: 'Hanya kasus dengan bukti/konfirmasi tertulis operator atau organisasi perawatan'
     },
     {
-      Parameter: 'Total Populasi Burung Teramati (Ekor)',
-      'Tahun 2025 (Mulai Jul 2025)': analytics.yearlyTotals.year2025.birds,
-      'Tahun 2026': analytics.yearlyTotals.year2026.birds,
-      'Tahun 2027 (Target)': analytics.yearlyTotals.year2027.birds,
-      'Keterangan & Evaluasi': 'Pengendalian vegetasi menekan kawanan burung pakan (baseline 2025: Jul–Des).'
+      Parameter: 'Strike Damage Unknown (Belum Terverifikasi)',
+      'Tahun 2025 (Jul-Des)': exec.sec4Subtotals.total2025JulDec.damageUnknown,
+      'Jul-Nov 2025 (Setara)': exec.sec4Subtotals.julNov2025.damageUnknown,
+      [`Jul-Nov ${exec.yearStr} (Setara)`]: exec.sec4Subtotals.julNov2026.damageUnknown,
+      [exec.periodBadgeText]: exec.totalYtd.damageUnknown,
+      'Tahun 2027 (Target SPI)': '-',
+      Keterangan: exec.totalYtd.confirmationCoverageText
     },
     {
-      Parameter: 'Pergerakan Pesawat Udara (Trafik)',
-      'Tahun 2025 (Mulai Jul 2025)': analytics.yearlyTotals.year2025.movements,
-      'Tahun 2026': analytics.yearlyTotals.year2026.movements,
-      'Tahun 2027 (Target)': analytics.yearlyTotals.year2027.movements,
-      'Keterangan & Evaluasi': 'Pertumbuhan volume penerbangan komersial (2025 dihitung sejak Juli 2025).'
+      Parameter: 'Total Pergerakan Pesawat (Aircraft Movements)',
+      'Tahun 2025 (Jul-Des)': exec.sec4Subtotals.total2025JulDec.movements,
+      'Jul-Nov 2025 (Setara)': exec.sec4Subtotals.julNov2025.movements,
+      [`Jul-Nov ${exec.yearStr} (Setara)`]: exec.sec4Subtotals.julNov2026.movements,
+      [exec.periodBadgeText]: movLabel26,
+      'Tahun 2027 (Target SPI)': exec.sec4Subtotals.targets2027.movementsTarget,
+      Keterangan: `Sumber: ${exec.totalYtd.movementSource}`
     },
     {
-      Parameter: 'Strike Rate per 10.000 Pergerakan',
-      'Tahun 2025 (Mulai Jul 2025)': analytics.yearlyTotals.year2025.strikeRate,
-      'Tahun 2026': analytics.yearlyTotals.year2026.strikeRate,
-      'Tahun 2027 (Target)': analytics.yearlyTotals.year2027.strikeRate,
-      'Keterangan & Evaluasi': 'Indikator Kinerja Keselamatan ICAO Doc 9137.'
+      Parameter: 'Strike Rate (per 10.000 Pergerakan)',
+      'Tahun 2025 (Jul-Des)': exec.sec4Subtotals.total2025JulDec.strikeRateDisplay,
+      'Jul-Nov 2025 (Setara)': exec.sec4Subtotals.julNov2025.strikeRateDisplay,
+      [`Jul-Nov ${exec.yearStr} (Setara)`]: exec.sec4Subtotals.julNov2026.strikeRateDisplay,
+      [exec.periodBadgeText]: exec.totalYtd.strikeRateDisplay,
+      'Tahun 2027 (Target SPI)': fmtDec(exec.sec4Subtotals.targets2027.strikeRateTarget, 2, 'id'),
+      Keterangan: targetSettings?.showInternalTarget
+        ? `Target internal <= ${fmtDec(targetSettings?.proposedInternalTarget ?? 1, 2, 'id')} (${targetSettings?.proposedInternalTargetStatus || PROPOSED_TARGET_STATUS_DEFAULT}). ${STRIKE_RATE_CAVEAT_ID}`
+        : `Ambang evaluasi: Dalam ambang <= ${fmtDec(targetSettings?.evaluationCategories?.terkendaliMax ?? 2.6, 2, 'id')} | Waspada s.d. ${fmtDec(targetSettings?.evaluationCategories?.warningMax ?? 3.0, 2, 'id')} (status: ${targetSettings?.evaluationCategories?.status || 'Usulan'}). ${STRIKE_RATE_CAVEAT_ID}`
+    },
+    {
+      Parameter: 'Strike Damage Rate (per 10.000 Pergerakan)',
+      'Tahun 2025 (Jul-Des)': exec.sec4Subtotals.total2025JulDec.strikeDamageRateDisplay,
+      'Jul-Nov 2025 (Setara)': exec.sec4Subtotals.julNov2025.strikeDamageRateDisplay,
+      [`Jul-Nov ${exec.yearStr} (Setara)`]: exec.sec4Subtotals.julNov2026.strikeDamageRateDisplay,
+      [exec.periodBadgeText]: exec.totalYtd.strikeDamageRateDisplay,
+      'Tahun 2027 (Target SPI)': '-',
+      Keterangan: exec.totalYtd.confirmationCoverageText
+    },
+    {
+      Parameter: 'Damage Percentage (%)',
+      'Tahun 2025 (Jul-Des)': exec.sec4Subtotals.total2025JulDec.damagePercentageDisplay,
+      'Jul-Nov 2025 (Setara)': exec.sec4Subtotals.julNov2025.damagePercentageDisplay,
+      [`Jul-Nov ${exec.yearStr} (Setara)`]: exec.sec4Subtotals.julNov2026.damagePercentageDisplay,
+      [exec.periodBadgeText]: exec.totalYtd.damagePercentageDisplay,
+      'Tahun 2027 (Target SPI)': '-',
+      Keterangan: `${exec.totalYtd.confirmationCoverageText} | ${CANADA_BENCHMARK_DISCLAIMER_ID}: ${fmtDec(targetSettings?.canadaBenchmarkAvg2010_2014 ?? 2.6, 1, 'id')} & ${fmtDec(targetSettings?.canadaBenchmarkRef ?? 3, 0, 'id')} / 10.000`
+    },
+    {
+      Parameter: 'Total Occurrence Satwa (WHR)',
+      'Tahun 2025 (Jul-Des)': exec.sec4Subtotals.total2025JulDec.occurrences,
+      'Jul-Nov 2025 (Setara)': exec.sec4Subtotals.julNov2025.occurrences,
+      [`Jul-Nov ${exec.yearStr} (Setara)`]: exec.sec4Subtotals.julNov2026.occurrences,
+      [exec.periodBadgeText]: exec.totalYtd.occurrences,
+      'Tahun 2027 (Target SPI)': exec.sec4Subtotals.targets2027.occurrencesTarget,
+      Keterangan: exec.sec4Subtotals.targets2027.documentSource
+    },
+    {
+      Parameter: 'Populasi Teramati (Ekor)',
+      'Tahun 2025 (Jul-Des)': exec.sec4Subtotals.total2025JulDec.birds,
+      'Jul-Nov 2025 (Setara)': exec.sec4Subtotals.julNov2025.birds,
+      [`Jul-Nov ${exec.yearStr} (Setara)`]: exec.sec4Subtotals.julNov2026.birds,
+      [exec.periodBadgeText]: exec.totalYtd.birds,
+      'Tahun 2027 (Target SPI)': exec.sec4Subtotals.targets2027.populationTarget,
+      Keterangan: exec.populationFootnote
     }
   ];
   const wsSummary = XLSX.utils.json_to_sheet(summarySheetData);
   XLSX.utils.book_append_sheet(wb, wsSummary, 'Ringkasan Tahunan');
 
   // Sheet 4: Populasi per Spesies Burung
-  const speciesSheetData = analytics.speciesStats.map((sp, idx) => ({
+  const speciesSheetData = exec.speciesRows.map((sp, idx) => ({
     No: idx + 1,
     'Nama Spesies Burung': sp.namaIndonesia,
     'Nama Ilmiah / Latin': sp.namaLatin,
     'Tingkat Risiko': sp.kategoriRisiko,
-    'Bobot Rata-rata (gram)': sp.bobotRataRataGram,
-    'Karakter Kawanan': sp.perilakuFlocking,
-    'Habitat Utama Bandara': sp.habitatUtama,
-    'Populasi 2025 (Ekor)': sp.populasi2025,
-    'Populasi 2026 (Ekor)': sp.populasi2026,
-    'Populasi 2027 (Ekor)': sp.populasi2027,
+    'Populasi 2025 (Jul-Des)': sp.populasi2025,
+    [`Populasi ${exec.yearStr} (${exec.periodBadgeText})`]: sp.populasi2026,
     'Insiden Strike 2025': sp.strikes2025,
-    'Insiden Strike 2026': sp.strikes2026,
+    [`Insiden Strike ${exec.yearStr}`]: sp.strikes2026,
     'Tindakan Mitigasi Rekomendasi': sp.deskripsiMitigasi
   }));
   const wsSpecies = XLSX.utils.json_to_sheet(speciesSheetData);
   XLSX.utils.book_append_sheet(wb, wsSpecies, 'Populasi per Spesies');
 
-  // Download
-  XLSX.writeFile(wb, `Dashboard_Wildlife_Strike_Occurence_Populasi_Burung_2025-2026_${new Date().toISOString().split('T')[0]}.xlsx`);
+  XLSX.writeFile(
+    wb,
+    `Dashboard_Wildlife_Strike_Occurrence_Populasi_Burung_${exec.yearStr}_${exec.asOfIsoDate}.xlsx`
+  );
 }

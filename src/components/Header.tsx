@@ -1,410 +1,477 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { 
-  Clock, 
-  Menu,
-  FileSpreadsheet, 
-  Bell, 
-  Calendar, 
-  Sun, 
-  Moon, 
-  Sparkles, 
+import {
+  Search,
+  Bell,
+  ChevronDown,
+  Sun,
+  Moon,
+  Sparkles,
+  Scale,
+  Calendar,
+  FileSpreadsheet,
   FileCode,
   ShieldCheck,
-  ShieldAlert,
-  Shield,
-  Lock,
-  ChevronDown,
-  Cloud,
-  CheckCircle2,
-  MoreVertical,
-  Smartphone,
-  Users,
   LogOut,
-  Fingerprint,
-  AlertTriangle
+  Wifi,
+  WifiOff,
+  FlaskConical,
+  Radio,
+  Upload,
+  Menu
 } from 'lucide-react';
 import { getActiveDutyInfo } from '../utils/dutyRosterService';
 import { PWAInstallButton } from './PWAInstallButton';
 import { useAuth } from '../context/AuthContext';
+import { useI18n } from '../i18n/I18nContext';
+import { getDomainLabel } from '../i18n/domainCodes';
+import type { DashboardDataMode } from '../utils/dashboardMetrics';
 import type { AppTab } from './Sidebar';
 
 interface HeaderProps {
   activeTab: AppTab;
   setActiveTab?: (tab: AppTab) => void;
   unreadCount: number;
+  onOpenSearch: () => void;
   onOpenNotifications: () => void;
   onExportAllExcel: () => void;
   isAdmin?: boolean;
-  onOpenAdminAuth?: () => void;
-  onLogoutAdmin?: () => void;
   onOpenDutyRoster?: () => void;
   onOpenUploadRoster?: () => void;
   onOpenGeminiAnalytics?: () => void;
+  onOpenAskRegulation?: () => void;
   onOpenMonthlyDraft?: () => void;
   onOpenSecurityAdmin?: () => void;
-  onOpenLogin?: () => void;
-  onOpenMfaEnrollment?: () => void;
   isDarkMode?: boolean;
   onToggleDarkMode?: () => void;
   onToggleMobileSidebar?: () => void;
   syncStatus?: 'connecting' | 'synced' | 'error';
   lastSyncTime?: string;
+  isOnline?: boolean;
+  dataMode: DashboardDataMode;
+  onToggleDataMode: (mode: DashboardDataMode) => void;
+  simulationCount?: number;
 }
 
 export const Header: React.FC<HeaderProps> = ({
-  activeTab,
-  setActiveTab,
   unreadCount,
+  onOpenSearch,
   onOpenNotifications,
   onExportAllExcel,
-  isAdmin: _isAdminProp = false,
-  onOpenAdminAuth,
-  onLogoutAdmin,
   onOpenDutyRoster,
   onOpenUploadRoster,
   onOpenGeminiAnalytics,
+  onOpenAskRegulation,
   onOpenMonthlyDraft,
   onOpenSecurityAdmin,
-  onOpenLogin,
-  onOpenMfaEnrollment,
   isDarkMode = false,
   onToggleDarkMode,
   onToggleMobileSidebar,
   syncStatus = 'synced',
-  lastSyncTime = 'Terhubung'
+  lastSyncTime = '-',
+  isOnline = true,
+  dataMode,
+  onToggleDataMode,
+  simulationCount = 0
 }) => {
-  const { user, activeSuperAdminCount, logout, isAuthenticated, isAdmin, isSupervisor } = useAuth();
-  const [currentTime, setCurrentTime] = useState<string>('');
+  const { user, logout, isAdmin, isSupervisor } = useAuth();
+  const { lang, setLanguage, t } = useI18n();
   const [activeDuty, setActiveDuty] = useState(() => getActiveDutyInfo());
-  const [isMoreMenuOpen, setIsMoreMenuOpen] = useState<boolean>(false);
-  const [showStatusTooltip, setShowStatusTooltip] = useState<boolean>(false);
-  const moreMenuRef = useRef<HTMLDivElement>(null);
-
-  const roleLabelId =
-    user?.role === 'SuperAdmin'
-      ? 'Administrator Utama'
-      : user?.role === 'AirportAdmin'
-      ? 'Administrator'
-      : user?.role === 'DataReviewer'
-      ? 'Supervisor'
-      : user?.role === 'WildlifeOfficer'
-      ? 'Petugas WHU'
-      : 'Viewer';
+  const [isProfileMenuOpen, setIsProfileMenuOpen] = useState(false);
+  const [isDataMenuOpen, setIsDataMenuOpen] = useState(false);
+  const profileRef = useRef<HTMLDivElement>(null);
+  const dataRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    const updateTime = () => {
-      const now = new Date();
-      setCurrentTime(now.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }) + ' WIB');
-      setActiveDuty(getActiveDutyInfo());
-    };
-    updateTime();
-    const interval = setInterval(updateTime, 1000);
+    const refreshDuty = () => setActiveDuty(getActiveDutyInfo());
+    refreshDuty();
+    const interval = setInterval(refreshDuty, 30000);
     return () => clearInterval(interval);
   }, []);
 
-  // Close "Lainnya" menu on click outside
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
-      if (moreMenuRef.current && !moreMenuRef.current.contains(e.target as Node)) {
-        setIsMoreMenuOpen(false);
+      if (profileRef.current && !profileRef.current.contains(e.target as Node)) {
+        setIsProfileMenuOpen(false);
+      }
+      if (dataRef.current && !dataRef.current.contains(e.target as Node)) {
+        setIsDataMenuOpen(false);
       }
     };
-    if (isMoreMenuOpen) {
-      document.addEventListener('mousedown', handleClickOutside);
-    }
+    document.addEventListener('mousedown', handleClickOutside);
     return () => document.removeEventListener('mousedown', handleClickOutside);
-  }, [isMoreMenuOpen]);
+  }, []);
 
-  const getPletonBadgeClasses = (code: string) => {
-    switch (code) {
-      case 'ALPHA': return 'bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-950/40 dark:text-sky-300 dark:border-sky-800';
-      case 'BRAVO': return 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800';
-      case 'CHARLIE': return 'bg-purple-50 text-purple-700 border-purple-200 dark:bg-purple-950/40 dark:text-purple-300 dark:border-purple-800';
-      case 'DELTA': return 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800';
-      default: return 'bg-slate-100 text-slate-700 border-slate-200 dark:bg-slate-800 dark:text-slate-300';
-    }
-  };
+  const roleLabel = user?.role ? t(`roles.${user.role}`) : t('roles.Viewer');
+  const userPleton = user?.pleton || getDomainLabel('platoon', activeDuty.pletonCode, lang);
+  const initials = (user?.fullName || 'WH')
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((w) => w.charAt(0).toUpperCase())
+    .join('');
 
   return (
-    <header className="no-print h-14 max-h-14 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 border-b border-slate-200 dark:border-slate-800 sticky top-0 z-30 shadow-xs select-none">
-      <div className="w-full h-full px-2.5 sm:px-5 flex items-center justify-between gap-1.5 sm:gap-3">
-        {/* Left: Hamburger & App Title + Live Status */}
-        <div className="flex items-center space-x-2 min-w-0">
-          <button
-            type="button"
-            onClick={onToggleMobileSidebar}
-            className="lg:hidden min-h-[44px] min-w-[44px] -ml-1 flex items-center justify-center rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer shrink-0"
-            aria-label="Buka Menu"
-          >
-            <Menu className="w-5 h-5" />
-          </button>
-
-          <div className="flex items-center space-x-2 min-w-0">
-            <h1 className="text-sm font-bold tracking-tight text-slate-900 dark:text-white truncate">
-              WHU Operational
-            </h1>
-
-            {/* System Status Indicator: 1 Dot with Tooltip */}
-            <div className="relative shrink-0">
-              <button
-                type="button"
-                onMouseEnter={() => setShowStatusTooltip(true)}
-                onMouseLeave={() => setShowStatusTooltip(false)}
-                onClick={() => setShowStatusTooltip(prev => !prev)}
-                className={`flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-semibold border transition cursor-pointer ${
-                  syncStatus === 'error'
-                    ? 'bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800'
-                    : 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800'
-                }`}
-                title="Status Sinkronisasi Sistem"
-              >
-                <span className={`w-1.5 h-1.5 rounded-full ${syncStatus === 'error' ? 'bg-amber-500' : 'bg-emerald-500 animate-pulse'}`}></span>
-                <span className="hidden xs:inline font-mono">{syncStatus === 'error' ? 'Cache' : 'Live'}</span>
-              </button>
-
-              {showStatusTooltip && (
-                <div className="absolute left-0 top-full mt-1.5 z-50 w-64 bg-slate-900 text-white text-[11px] rounded-lg p-2.5 shadow-xl border border-slate-700 space-y-1 animate-in fade-in duration-150">
-                  <div className={`flex items-center gap-1.5 font-bold ${syncStatus === 'error' ? 'text-amber-400' : 'text-emerald-400'}`}>
-                    <Cloud className="w-3.5 h-3.5" />
-                    <span>{syncStatus === 'error' ? 'Mode Cache Lokal (Kuota Cloud Penuh)' : 'Cloud Sync Aktif (Multi-Device)'}</span>
-                  </div>
-                  <p className="text-slate-300 text-[10px]">
-                    Status: {syncStatus === 'synced' ? 'Semua data tersinkronisasi' : syncStatus === 'error' ? 'Batas baca harian Firestore tercapai' : 'Menghubungkan ke cloud...'}
-                  </p>
-                  <p className="text-slate-400 text-[10px] font-mono">
-                    Update Terakhir: {lastSyncTime}
-                  </p>
-                  <p className="text-slate-400 text-[9px] pt-1 border-t border-slate-800">
-                    SOP ICAO Annex 14 &amp; Doc 9137 Part 3
-                  </p>
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-
-        {/* Right: Chip Clock/Shift, Role, AI Gemini, Notifications, Theme, Keluar, More Menu */}
-        <div className="flex items-center space-x-1 sm:space-x-2 shrink-0">
-          {/* Time & Shift Compact Chip */}
-          <div
-            onClick={onOpenDutyRoster}
-            className="hidden xl:flex items-center gap-2 bg-slate-50 dark:bg-slate-800/80 hover:bg-slate-100 dark:hover:bg-slate-800 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-xs cursor-pointer transition"
-            title="Klik untuk membuka Kalender & Roster Dinas"
-          >
-            <Clock className="w-3.5 h-3.5 text-slate-400 dark:text-slate-400" />
-            <span className="font-mono font-medium text-slate-700 dark:text-slate-300 text-[11px]">
-              {currentTime}
-            </span>
-            <span className="text-slate-300 dark:text-slate-600">•</span>
-            <span className={`px-1.5 py-0.2 rounded text-[10px] font-bold border ${getPletonBadgeClasses(activeDuty.pletonCode)}`}>
-              {activeDuty.pleton} ({activeDuty.shiftType === 'PAGI' ? 'APME' : 'APMG'})
-            </span>
-          </div>
-
-          {/* SINGLE PRIMARY BUTTON IN HEADER: "AI Gemini" */}
-          {onOpenGeminiAnalytics && (
+    <header className="no-print h-14 bg-[var(--bg-header)] text-white border-b border-white/10 sticky top-0 z-30 select-none">
+      <div className="w-full h-full px-3 sm:px-5 flex items-center justify-between gap-2">
+        {/* Left: Unit Vector Logo + System Title */}
+        <div className="flex items-center gap-2.5 min-w-0">
+          {onToggleMobileSidebar && (
             <button
               type="button"
-              onClick={onOpenGeminiAnalytics}
-              className="min-h-[38px] flex items-center gap-1.5 bg-violet-600 hover:bg-violet-700 text-white font-semibold px-2.5 py-1.5 rounded-lg text-xs shadow-xs transition cursor-pointer"
-              title="Buka Analisis Risiko & Mitigasi AI Gemini"
+              onClick={onToggleMobileSidebar}
+              className="hidden sm:flex lg:hidden min-h-[40px] min-w-[40px] items-center justify-center rounded-xl text-slate-200 hover:bg-white/10 transition cursor-pointer shrink-0"
+              aria-label="Buka menu navigasi"
             >
-              <Sparkles className="w-3.5 h-3.5 text-violet-200" />
-              <span className="hidden sm:inline">AI Gemini</span>
+              <Menu className="w-5 h-5" />
             </button>
           )}
 
-          {/* RBAC Security Role Badge */}
+          {/* Custom Vector Unit Logo (Runway + Bird Silhouette, no external assets) */}
+          <div
+            className="h-9 w-9 rounded-xl bg-white/10 border border-white/15 flex items-center justify-center shrink-0"
+            aria-hidden="true"
+          >
+            <svg viewBox="0 0 36 36" className="w-6 h-6" fill="none">
+              <path
+                d="M5 27L13 11H23L31 27H5Z"
+                stroke="#2DD4BF"
+                strokeWidth="1.75"
+                strokeLinejoin="round"
+              />
+              <path
+                d="M18 13V25"
+                stroke="#E2E8F0"
+                strokeWidth="1.5"
+                strokeDasharray="2.5 2.5"
+                strokeLinecap="round"
+              />
+              <path
+                d="M9 12C12 9.5 15 10 17 12.5C19.5 9.8 23 9.2 26.5 11.5C23.5 11.5 21 12.6 18 15C15.5 12.8 12.5 12 9 12Z"
+                fill="#5EEAD4"
+              />
+            </svg>
+          </div>
+
+          <div className="min-w-0">
+            <h1 className="text-[13px] sm:text-sm font-bold tracking-tight text-white truncate">
+              WHU Operational · Wildlife Hazard Management
+            </h1>
+          </div>
+        </div>
+
+        {/* Right: Data Mode Marker, Search, Notifications, Profile */}
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          {/* Penanda Mode Data: LIVE vs SIMULASI + Online/Sync indicator */}
+          <div className="relative" ref={dataRef}>
+            <button
+              type="button"
+              data-compact-btn="true"
+              onClick={() => setIsDataMenuOpen((prev) => !prev)}
+              className={`min-h-[36px] px-2.5 py-1 rounded-xl text-xs font-semibold border flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap ${
+                dataMode === 'simulation'
+                  ? 'bg-amber-500/20 text-amber-200 border-amber-400/40 hover:bg-amber-500/30'
+                  : !isOnline || syncStatus === 'error'
+                  ? 'bg-rose-500/20 text-rose-200 border-rose-400/40 hover:bg-rose-500/30'
+                  : 'bg-teal-500/20 text-teal-200 border-teal-400/35 hover:bg-teal-500/30'
+              }`}
+              title={`Mode data: ${dataMode === 'simulation' ? 'SIMULASI / DEMO' : 'LIVE'} · Terakhir sinkron ${lastSyncTime}`}
+              aria-expanded={isDataMenuOpen}
+            >
+              {dataMode === 'simulation' ? (
+                <FlaskConical className="w-3.5 h-3.5 shrink-0" />
+              ) : !isOnline || syncStatus === 'error' ? (
+                <WifiOff className="w-3.5 h-3.5 shrink-0" />
+              ) : (
+                <Radio className="w-3.5 h-3.5 shrink-0" />
+              )}
+              <span className="hidden xs:inline">
+                {dataMode === 'simulation'
+                  ? 'SIMULASI'
+                  : !isOnline
+                  ? 'OFFLINE'
+                  : 'LIVE'}
+              </span>
+              <ChevronDown className="w-3 h-3 opacity-80 hidden sm:inline" />
+            </button>
+
+            {isDataMenuOpen && (
+              <div className="absolute right-0 top-full mt-2 w-64 rounded-2xl bg-[var(--bg-card)] text-[var(--text-primary)] border border-[var(--border-color)] shadow-xl p-3 z-50 space-y-2.5 text-xs">
+                <div className="flex items-center justify-between border-b border-[var(--border-color)] pb-2">
+                  <span className="font-bold text-[var(--text-primary)]">Status & Mode Data</span>
+                  <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--text-secondary)]">
+                    {isOnline && syncStatus === 'synced' ? (
+                      <>
+                        <Wifi className="w-3.5 h-3.5 text-[var(--status-green-text)]" />
+                        <span>Online</span>
+                      </>
+                    ) : (
+                      <>
+                        <WifiOff className="w-3.5 h-3.5 text-[var(--status-yellow-text)]" />
+                        <span>{isOnline ? 'Cache Lokal' : 'Offline'}</span>
+                      </>
+                    )}
+                  </span>
+                </div>
+
+                <p className="text-[11px] text-[var(--text-secondary)] tabular-nums">
+                  Terakhir sinkron: <strong className="text-[var(--text-primary)]">{lastSyncTime}</strong>
+                </p>
+
+                <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-[var(--bg-muted)]">
+                  <button
+                    type="button"
+                    data-compact-btn="true"
+                    onClick={() => {
+                      onToggleDataMode('live');
+                      setIsDataMenuOpen(false);
+                    }}
+                    className={`py-1.5 px-2 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                      dataMode === 'live'
+                        ? 'bg-[var(--accent-primary)] text-white shadow-xs'
+                        : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    Data LIVE
+                  </button>
+                  <button
+                    type="button"
+                    data-compact-btn="true"
+                    onClick={() => {
+                      onToggleDataMode('simulation');
+                      setIsDataMenuOpen(false);
+                    }}
+                    className={`py-1.5 px-2 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                      dataMode === 'simulation'
+                        ? 'bg-amber-600 text-white shadow-xs'
+                        : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    Simulasi ({simulationCount})
+                  </button>
+                </div>
+
+                <p className="text-[11px] text-[var(--text-muted)] leading-relaxed">
+                  Dataset LIVE dan Simulasi/Demo dipisahkan agar data uji tidak pernah tercampur ke statistik operasional.
+                </p>
+              </div>
+            )}
+          </div>
+
+          {/* Search Icon */}
           <button
             type="button"
-            onClick={() => isAdmin && onOpenSecurityAdmin?.()}
-            className={`min-h-[38px] flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition ${
-              isAdmin ? 'cursor-pointer' : 'cursor-default'
-            } ${
-              user?.role === 'SuperAdmin'
-                ? 'bg-purple-50 text-purple-700 border-purple-200 dark:bg-purple-950/40 dark:text-purple-300 dark:border-purple-800'
-                : user?.role === 'AirportAdmin'
-                ? 'bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-950/40 dark:text-sky-300 dark:border-sky-800'
-                : user?.role === 'DataReviewer'
-                ? 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800'
-                : 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800'
-            }`}
-            title={`${user?.fullName || 'Pengguna'} • ${roleLabelId}${user?.isTestAccount ? ' [AKUN UJI]' : ''}`}
+            data-compact-btn="true"
+            onClick={onOpenSearch}
+            className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-xl text-slate-200 hover:text-white hover:bg-white/10 transition cursor-pointer"
+            title="Cari nomor laporan, spesies, atau tanggal"
+            aria-label="Cari laporan"
           >
-            <ShieldCheck className="w-3.5 h-3.5 text-current shrink-0" />
-            <span className="hidden md:inline">{roleLabelId}</span>
-            {user?.isTestAccount && (
-              <span className="px-1.5 py-0.5 rounded bg-amber-500 text-slate-950 text-[9px] font-black tracking-wide">
-                UJI
-              </span>
-            )}
-            {isAdmin && activeSuperAdminCount < 2 && (
-              <span
-                className="w-2 h-2 rounded-full bg-amber-500 animate-pulse shrink-0"
-                title="Peringatan: Terdeteksi < 2 Administrator Utama aktif."
-              />
-            )}
+            <Search className="w-4 h-4" />
           </button>
 
           {/* Notifications Bell */}
           <button
             type="button"
+            data-compact-btn="true"
             onClick={onOpenNotifications}
-            className="relative min-h-[38px] min-w-[38px] flex items-center justify-center text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg transition border border-transparent hover:border-slate-200 dark:hover:border-slate-700 cursor-pointer"
-            title="Broadcast WhatsApp & Log Notifikasi"
+            className="relative min-h-[38px] min-w-[38px] flex items-center justify-center rounded-xl text-slate-200 hover:text-white hover:bg-white/10 transition cursor-pointer"
+            title="Notifikasi & Broadcast"
             aria-label="Notifikasi"
           >
             <Bell className="w-4 h-4" />
             {unreadCount > 0 && (
-              <span className="absolute -top-0.5 -right-0.5 px-1 min-w-[14px] h-3.5 bg-rose-600 text-white font-bold text-[9px] rounded-full flex items-center justify-center">
+              <span className="absolute top-0.5 right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-rose-600 text-white text-[10px] font-bold flex items-center justify-center tabular-nums">
                 {unreadCount > 9 ? '9+' : unreadCount}
               </span>
             )}
           </button>
 
-          {/* Theme Toggle */}
-          <button
-            type="button"
-            onClick={onToggleDarkMode}
-            className="hidden sm:flex min-h-[38px] min-w-[38px] items-center justify-center text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg transition border border-transparent hover:border-slate-200 dark:hover:border-slate-700 cursor-pointer"
-            title={isDarkMode ? 'Beralih ke Tema Cerah (Light Mode)' : 'Beralih ke Tema Gelap (Night Vision)'}
-            aria-label="Toggle Tema"
-          >
-            {isDarkMode ? <Sun className="w-4 h-4 text-amber-400" /> : <Moon className="w-4 h-4 text-slate-600" />}
-          </button>
-
-          {/* Visible Keluar Button */}
-          {isAuthenticated && (
+          {/* Profile Trigger & Dropdown (Nama, Peran, Pleton) */}
+          <div className="relative" ref={profileRef}>
             <button
               type="button"
-              onClick={() => logout()}
-              className="hidden sm:flex min-h-[38px] items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-rose-700 dark:text-rose-300 bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/40 dark:hover:bg-rose-950/70 border border-rose-200 dark:border-rose-800 transition cursor-pointer"
-              title={`Keluar dari akun ${user?.email || ''}`}
+              data-compact-btn="true"
+              onClick={() => setIsProfileMenuOpen((prev) => !prev)}
+              className="min-h-[38px] pl-1.5 pr-2 py-1 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 flex items-center gap-2 transition cursor-pointer"
+              aria-expanded={isProfileMenuOpen}
+              aria-label="Profil Pengguna"
             >
-              <LogOut className="w-3.5 h-3.5" />
-              <span>Keluar</span>
-            </button>
-          )}
-
-          {/* "Lainnya" Dropdown Menu */}
-          <div className="relative" ref={moreMenuRef}>
-            <button
-              type="button"
-              onClick={() => setIsMoreMenuOpen(prev => !prev)}
-              className="min-h-[38px] flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 transition cursor-pointer"
-              title="Menu Lainnya"
-              aria-label="Menu Lainnya"
-            >
-              <MoreVertical className="w-4 h-4 sm:hidden" />
-              <span className="hidden sm:inline">Lainnya</span>
-              <ChevronDown className="hidden sm:inline w-3.5 h-3.5 text-slate-400" />
+              <div className="w-7 h-7 rounded-lg bg-[var(--accent-primary)] text-white text-xs font-bold flex items-center justify-center shrink-0">
+                {initials}
+              </div>
+              <div className="hidden md:block text-left leading-tight max-w-[170px]">
+                <p className="text-xs font-semibold text-white truncate">
+                  {user?.fullName || 'Petugas WHU'}
+                </p>
+                <p className="text-[10px] text-slate-300 truncate">
+                  {roleLabel} · {userPleton}
+                </p>
+              </div>
+              <ChevronDown className="w-3.5 h-3.5 text-slate-300 hidden sm:inline shrink-0" />
             </button>
 
-            {isMoreMenuOpen && (
-              <div className="absolute right-0 top-full mt-1.5 w-64 bg-white dark:bg-slate-900 rounded-xl shadow-xl border border-slate-200 dark:border-slate-800 py-1.5 z-50 text-xs animate-in fade-in duration-150">
-                <div className="px-3 py-2 border-b border-slate-100 dark:border-slate-800">
-                  <p className="font-bold text-slate-900 dark:text-white truncate">{user?.fullName || '-'}</p>
-                  <p className="text-[11px] text-slate-500 truncate">{user?.email || '-'}</p>
+            {isProfileMenuOpen && (
+              <div className="absolute right-0 top-full mt-2 w-72 rounded-2xl bg-[var(--bg-card)] text-[var(--text-primary)] border border-[var(--border-color)] shadow-xl py-2 z-50 text-xs">
+                <div className="px-3.5 py-2.5 border-b border-[var(--border-color)]">
+                  <p className="font-bold text-sm text-[var(--text-primary)] truncate">
+                    {user?.fullName || '-'}
+                  </p>
+                  <p className="text-xs text-[var(--text-secondary)] truncate">
+                    {roleLabel} · {userPleton}
+                  </p>
+                  <p className="text-[11px] text-[var(--text-muted)] truncate mt-0.5">
+                    {user?.email || '-'}
+                  </p>
                 </div>
 
-                {/* Security Admin & RBAC (Admin Only) */}
-                {isAdmin && onOpenSecurityAdmin && (
+                <div className="py-1">
+                  {onOpenAskRegulation && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsProfileMenuOpen(false);
+                        onOpenAskRegulation();
+                      }}
+                      className="w-full min-h-[40px] px-3.5 py-2 text-left flex items-center gap-2.5 hover:bg-[var(--bg-muted)] transition cursor-pointer"
+                    >
+                      <Scale className="w-4 h-4 text-[var(--accent-primary)] shrink-0" />
+                      <span className="font-medium">Tanya Regulasi (AI Sitasi)</span>
+                    </button>
+                  )}
+
+                  {onOpenGeminiAnalytics && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsProfileMenuOpen(false);
+                        onOpenGeminiAnalytics();
+                      }}
+                      className="w-full min-h-[40px] px-3.5 py-2 text-left flex items-center gap-2.5 hover:bg-[var(--bg-muted)] transition cursor-pointer"
+                    >
+                      <Sparkles className="w-4 h-4 text-[var(--accent-primary)] shrink-0" />
+                      <span className="font-medium">Analisis Tren AI Gemini</span>
+                    </button>
+                  )}
+
+                  {onOpenDutyRoster && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsProfileMenuOpen(false);
+                        onOpenDutyRoster();
+                      }}
+                      className="w-full min-h-[40px] px-3.5 py-2 text-left flex items-center gap-2.5 hover:bg-[var(--bg-muted)] transition cursor-pointer"
+                    >
+                      <Calendar className="w-4 h-4 text-[var(--accent-primary)] shrink-0" />
+                      <span className="font-medium">Jadwal Dinas & Roster</span>
+                    </button>
+                  )}
+
+                  {(isAdmin || isSupervisor) && onOpenUploadRoster && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsProfileMenuOpen(false);
+                        onOpenUploadRoster();
+                      }}
+                      className="w-full min-h-[40px] px-3.5 py-2 text-left flex items-center gap-2.5 hover:bg-[var(--bg-muted)] transition cursor-pointer"
+                    >
+                      <Upload className="w-4 h-4 text-[var(--accent-primary)] shrink-0" />
+                      <span className="font-medium">Unggah Jadwal Dinas</span>
+                    </button>
+                  )}
+
+                  {(isAdmin || isSupervisor) && onOpenMonthlyDraft && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsProfileMenuOpen(false);
+                        onOpenMonthlyDraft();
+                      }}
+                      className="w-full min-h-[40px] px-3.5 py-2 text-left flex items-center gap-2.5 hover:bg-[var(--bg-muted)] transition cursor-pointer"
+                    >
+                      <FileCode className="w-4 h-4 text-[var(--accent-primary)] shrink-0" />
+                      <span className="font-medium">Draft Laporan Bulanan</span>
+                    </button>
+                  )}
+
+                  {(isAdmin || isSupervisor) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsProfileMenuOpen(false);
+                        onExportAllExcel();
+                      }}
+                      className="w-full min-h-[40px] px-3.5 py-2 text-left flex items-center gap-2.5 hover:bg-[var(--bg-muted)] transition cursor-pointer"
+                    >
+                      <FileSpreadsheet className="w-4 h-4 text-[var(--accent-primary)] shrink-0" />
+                      <span className="font-medium">Export Semua Excel</span>
+                    </button>
+                  )}
+
+                  {isAdmin && onOpenSecurityAdmin && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsProfileMenuOpen(false);
+                        onOpenSecurityAdmin();
+                      }}
+                      className="w-full min-h-[40px] px-3.5 py-2 text-left flex items-center gap-2.5 hover:bg-[var(--bg-muted)] transition cursor-pointer"
+                    >
+                      <ShieldCheck className="w-4 h-4 text-[var(--accent-primary)] shrink-0" />
+                      <span className="font-medium">Keamanan & RBAC (Admin)</span>
+                    </button>
+                  )}
+
+                  {onToggleDarkMode && (
+                    <button
+                      type="button"
+                      onClick={() => onToggleDarkMode()}
+                      className="w-full min-h-[40px] px-3.5 py-2 text-left flex items-center justify-between hover:bg-[var(--bg-muted)] transition cursor-pointer"
+                    >
+                      <span className="flex items-center gap-2.5 font-medium">
+                        {isDarkMode ? (
+                          <Sun className="w-4 h-4 text-amber-400 shrink-0" />
+                        ) : (
+                          <Moon className="w-4 h-4 text-[var(--text-secondary)] shrink-0" />
+                        )}
+                        <span>{isDarkMode ? 'Mode Terang' : 'Mode Gelap'}</span>
+                      </span>
+                      <span className="text-[11px] text-[var(--text-muted)]">
+                        {isDarkMode ? 'Gelap' : 'Terang'}
+                      </span>
+                    </button>
+                  )}
+
                   <button
                     type="button"
-                    onClick={() => {
-                      onOpenSecurityAdmin();
-                      setIsMoreMenuOpen(false);
-                    }}
-                    className="w-full min-h-[44px] px-3 py-2 text-left flex items-center justify-between text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer font-medium"
+                    onClick={() => setLanguage(lang === 'id' ? 'en' : 'id')}
+                    className="w-full min-h-[40px] px-3.5 py-2 text-left flex items-center justify-between hover:bg-[var(--bg-muted)] transition cursor-pointer"
                   >
-                    <div className="flex items-center gap-2.5">
-                      <ShieldCheck className="w-4 h-4 text-purple-600 dark:text-purple-400" />
-                      <span>Pusat Keamanan &amp; RBAC</span>
-                    </div>
+                    <span className="font-medium">Bahasa Antarmuka</span>
+                    <span className="font-mono font-bold text-[var(--accent-text)]">
+                      {lang === 'id' ? 'ID' : 'EN'}
+                    </span>
                   </button>
-                )}
 
-                {/* Draft JSON (Supervisor & Admin) */}
-                {(isAdmin || isSupervisor) && onOpenMonthlyDraft && (
+                  <PWAInstallButton
+                    variant="menu-item"
+                    onItemClick={() => setIsProfileMenuOpen(false)}
+                  />
+                </div>
+
+                <div className="pt-1 mt-1 border-t border-[var(--border-color)] px-2">
                   <button
                     type="button"
                     onClick={() => {
-                      onOpenMonthlyDraft();
-                      setIsMoreMenuOpen(false);
-                    }}
-                    className="w-full min-h-[44px] px-3 py-2 text-left flex items-center gap-2.5 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
-                  >
-                    <FileCode className="w-4 h-4 text-amber-500" />
-                    <span>Draft JSON Bulanan</span>
-                  </button>
-                )}
-
-                {/* Export Excel (Supervisor & Admin) */}
-                {(isAdmin || isSupervisor) && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onExportAllExcel();
-                      setIsMoreMenuOpen(false);
-                    }}
-                    className="w-full min-h-[44px] px-3 py-2 text-left flex items-center gap-2.5 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
-                  >
-                    <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
-                    <span>Unduh Rekapitulasi Excel</span>
-                  </button>
-                )}
-
-                {/* Duty Roster */}
-                {onOpenDutyRoster && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onOpenDutyRoster();
-                      setIsMoreMenuOpen(false);
-                    }}
-                    className="w-full min-h-[44px] px-3 py-2 text-left flex items-center gap-2.5 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
-                  >
-                    <Calendar className="w-4 h-4 text-sky-600" />
-                    <span>Jadwal Roster 4 Pleton</span>
-                  </button>
-                )}
-
-                {/* Theme Toggle for mobile */}
-                {onToggleDarkMode && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onToggleDarkMode();
-                      setIsMoreMenuOpen(false);
-                    }}
-                    className="sm:hidden w-full min-h-[44px] px-3 py-2 text-left flex items-center gap-2.5 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
-                  >
-                    {isDarkMode ? <Sun className="w-4 h-4 text-amber-400" /> : <Moon className="w-4 h-4 text-slate-600" />}
-                    <span>{isDarkMode ? 'Tema Terang' : 'Tema Gelap (Malam)'}</span>
-                  </button>
-                )}
-
-                {/* Pasang Aplikasi PWA */}
-                <PWAInstallButton
-                  variant="menu-item"
-                  onItemClick={() => setIsMoreMenuOpen(false)}
-                />
-
-                <div className="my-1 border-t border-slate-100 dark:border-slate-800" />
-
-                {isAuthenticated && (
-                  <button
-                    type="button"
-                    onClick={() => {
+                      setIsProfileMenuOpen(false);
                       logout();
-                      setIsMoreMenuOpen(false);
                     }}
-                    className="w-full min-h-[44px] px-3 py-2 text-left flex items-center gap-2.5 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 font-bold transition cursor-pointer"
+                    className="w-full min-h-[40px] px-3 rounded-xl text-left flex items-center gap-2.5 text-[var(--status-red-text)] hover:bg-[var(--status-red-bg)] font-semibold transition cursor-pointer"
                   >
-                    <LogOut className="w-4 h-4" />
+                    <LogOut className="w-4 h-4 shrink-0" />
                     <span>Keluar Sesi</span>
                   </button>
-                )}
+                </div>
               </div>
             )}
           </div>

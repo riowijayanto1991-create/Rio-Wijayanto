@@ -1,10 +1,20 @@
-import React, { useState, useEffect, useRef, Suspense, lazy } from 'react';
+import React, { useState, useEffect, useRef, useMemo, Suspense, lazy } from 'react';
 import { 
   Header 
 } from './components/Header';
 import type { WbwhiSection } from './components/wbwhi/WeatherIntelligenceHub';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { OfflineIndicator } from './components/OfflineIndicator';
+import { MobileBottomNav } from './components/MobileBottomNav';
+import { GlobalSearchModal } from './components/GlobalSearchModal';
+import {
+  LaporanHubBar,
+  AnalitikHubBar,
+  AnalyticsMapWorkspace,
+  SettingsWorkspacePage
+} from './components/WorkspaceHubTabs';
+import { useOnlineStatus } from './hooks/useOnlineStatus';
+import type { DashboardDataMode } from './utils/dashboardMetrics';
 
 const Dashboard = lazy(() => import('./components/Dashboard').then(m => ({ default: m.Dashboard })));
 const PatrolForm = lazy(() => import('./components/PatrolForm').then(m => ({ default: m.PatrolForm })));
@@ -20,6 +30,9 @@ const MonthlyReportDraftModal = lazy(() => import('./components/MonthlyReportDra
 const WildlifeStrikePopulationDashboard = lazy(() => import('./components/WildlifeStrikePopulationDashboard').then(m => ({ default: m.WildlifeStrikePopulationDashboard })));
 const WhmpRiskDashboard = lazy(() => import('./components/WhmpRiskDashboard').then(m => ({ default: m.WhmpRiskDashboard })));
 const WeatherIntelligenceHub = lazy(() => import('./components/wbwhi/WeatherIntelligenceHub').then(m => ({ default: m.WeatherIntelligenceHub })));
+const DailyReportWorkspace = lazy(() => import('./components/daily/DailyReportWorkspace').then(m => ({ default: m.DailyReportWorkspace })));
+const RegulationLibraryPage = lazy(() => import('./components/regulations/RegulationLibraryPage').then(m => ({ default: m.RegulationLibraryPage })));
+const AskRegulationModal = lazy(() => import('./components/regulations/AskRegulationModal').then(m => ({ default: m.AskRegulationModal })));
 import { 
   PatrolReport, 
   OccurrenceReport, 
@@ -31,6 +44,10 @@ import {
   OfficerDigitalSignature,
   GeminiTrendAnalysis
 } from './types';
+import {
+  DailyActivityReport,
+  DailyMasterConfig
+} from './types/dailyReport';
 import { getCachedAnalysis } from './utils/geminiAiService';
 import { exportAllToExcel } from './utils/excelExport';
 import { playNotificationSound } from './utils/notificationService';
@@ -50,6 +67,7 @@ import {
   saveVehicleReportToFirestore,
   saveNotificationLogToFirestore,
   saveRecipientsToFirestore,
+  deleteRecipientFromFirestore,
   saveMonthlyDocumentToFirestore,
   deletePatrolReportFromFirestore,
   deleteOccurrenceReportFromFirestore,
@@ -57,15 +75,25 @@ import {
   deleteVehicleReportFromFirestore,
   deleteMonthlyDocumentFromFirestore,
   subscribeToActiveRosterPersonnel,
-  subscribeToAllowlistUsers
+  subscribeToAllowlistUsers,
+  getLocalDailyMasterConfig,
+  subscribeToDailyMasterConfig,
+  saveDailyMasterConfigToFirestore,
+  subscribeToDailyReports,
+  saveDailyReportToFirestore,
+  deleteDailyReportFromFirestore
 } from './services/firestoreService';
 import { setActiveRosterPersonnel } from './utils/dutyRosterService';
+import { BRAND_BADGE_TEXT } from './utils/corporateTextRules';
 import { recordAuditEvent } from './services/auditService';
 import { authFetch } from './utils/apiClient';
 import {
   enqueueOfflineReport,
+  extractFirestoreErrorText,
   flushOfflineSyncQueue,
-  isLikelyOfflineOrNetworkError
+  isLikelyOfflineOrNetworkError,
+  mergeWithOfflineQueue,
+  removeOfflineQueuedReport
 } from './utils/offlineSyncQueue';
 import {
   getCachedKkopConfig,
@@ -75,18 +103,33 @@ import {
 import { matchReportWithKkop } from './utils/kkopGeoUtils';
 import { KkopConfigDocument, KkopSurface } from './types/kkop';
 import { cloneDefaultKkopConfig } from './config/defaultKkopConfig';
-import { Sidebar } from './components/Sidebar';
+import type {
+  RegulationAuditEntry,
+  RegulationDoc,
+  RegulationLibraryConfig,
+  RegulationModuleTag
+} from './types/regulations';
+import {
+  getCachedRegulationLibraryConfig,
+  subscribeToRegulationAuditLogs,
+  subscribeToRegulationLibraryConfig,
+  subscribeToRegulations
+} from './services/regulationService';
+import { Sidebar, type AppTab } from './components/Sidebar';
 import { LoginPage } from './components/LoginPage';
+import {
+  applyVehicleChecksToDailyReport,
+  extractDateYMDFromReport,
+  normalizeShiftCategory
+} from './utils/vehicleCheckEngine';
 import { useAuth, saveLocalLoginAliases } from './context/AuthContext';
+import { useI18n } from './i18n/I18nContext';
+import { formatLocaleTime } from './utils/i18nFormat';
 
 const UploadMonthlyReportModal = lazy(() => import('./components/UploadMonthlyReportModal').then(m => ({ default: m.UploadMonthlyReportModal })));
 const SecurityAdminModal = lazy(() => import('./components/SecurityAdminModal').then(m => ({ default: m.SecurityAdminModal })));
 import { 
-  CheckCircle2, 
-  Radio, 
-  Cloud,
-  CloudCheck,
-  RefreshCw
+  CheckCircle2
 } from 'lucide-react';
 
 type WorkspaceTab =
@@ -95,8 +138,10 @@ type WorkspaceTab =
   | 'occurrence'
   | 'strike'
   | 'vehicle'
+  | 'daily-report'
   | 'history'
   | 'wildlife-dashboard'
+  | 'analytics-map'
   | 'whmp-risk'
   | 'weather-current'
   | 'weather-metar-taf'
@@ -104,7 +149,9 @@ type WorkspaceTab =
   | 'weather-wind'
   | 'weather-history'
   | 'weather-correlation'
-  | 'weather-analytics';
+  | 'weather-analytics'
+  | 'regulations'
+  | 'settings';
 
 const PATH_TO_TAB: Record<string, WorkspaceTab> = {
   '/dashboard': 'dashboard',
@@ -113,8 +160,12 @@ const PATH_TO_TAB: Record<string, WorkspaceTab> = {
   '/whr': 'occurrence',
   '/wsr': 'strike',
   '/vehicle': 'vehicle',
+  '/laporan-harian': 'daily-report',
   '/analytics': 'wildlife-dashboard',
+  '/analytics/map': 'analytics-map',
   '/whmp-risk': 'whmp-risk',
+  '/pustaka-regulasi': 'regulations',
+  '/settings': 'settings',
   '/weather': 'weather-current',
   '/weather/current': 'weather-current',
   '/weather/metar-taf': 'weather-metar-taf',
@@ -132,9 +183,13 @@ const TAB_TO_PATH: Record<WorkspaceTab, string> = {
   occurrence: '/whr',
   strike: '/wsr',
   vehicle: '/vehicle',
+  'daily-report': '/laporan-harian',
   history: '/reports',
   'wildlife-dashboard': '/analytics',
+  'analytics-map': '/analytics/map',
   'whmp-risk': '/whmp-risk',
+  regulations: '/pustaka-regulasi',
+  settings: '/settings',
   'weather-current': '/weather/current',
   'weather-metar-taf': '/weather/metar-taf',
   'weather-forecast': '/weather/forecast',
@@ -144,24 +199,28 @@ const TAB_TO_PATH: Record<WorkspaceTab, string> = {
   'weather-analytics': '/weather/analytics'
 };
 
-const ROUTE_TITLES: Record<string, string> = {
-  '/login': 'Login | WHU Operational System – PT Angkasa Pura Indonesia',
-  '/dashboard': 'Dashboard | WHU Operational System – PT Angkasa Pura Indonesia',
-  '/reports': 'Laporan Operasional | WHU Operational System – PT Angkasa Pura Indonesia',
-  '/admin': 'Administrasi Pengguna & RBAC | WHU Operational System – PT Angkasa Pura Indonesia',
-  '/wor': 'WOR – Wildlife Observation Report | WHU Operational System',
-  '/whr': 'WHR – Wildlife Hazard Report | WHU Operational System',
-  '/wsr': 'WSR – Wildlife Strike Report | WHU Operational System',
-  '/vehicle': 'Cek Kendaraan Dinas | WHU Operational System',
-  '/analytics': 'Statistik & Input Manual | WHU Operational System',
-  '/whmp-risk': 'Model Risiko WHMP | WHU Operational System',
-  '/weather/current': 'Current Weather WIII | Weather Intelligence – WHU',
-  '/weather/metar-taf': 'METAR / TAF Monitoring WIII | Weather Intelligence – WHU',
-  '/weather/forecast': 'Weather Forecast WIII | Weather Intelligence – WHU',
-  '/weather/wind': 'Wind Monitoring & Wind Rose WIII | Weather Intelligence – WHU',
-  '/weather/history': 'Weather History WIII | Weather Intelligence – WHU',
-  '/weather/correlation': 'Weather & Wildlife Correlation | Weather Intelligence – WHU',
-  '/weather/analytics': 'Weather Analytics WIII | Weather Intelligence – WHU'
+const ROUTE_TITLE_KEYS: Record<string, string> = {
+  '/login': 'routes.login',
+  '/dashboard': 'routes.dashboard',
+  '/reports': 'routes.reports',
+  '/admin': 'routes.admin',
+  '/settings': 'routes.admin',
+  '/wor': 'routes.wor',
+  '/whr': 'routes.whr',
+  '/wsr': 'routes.wsr',
+  '/vehicle': 'routes.vehicle',
+  '/laporan-harian': 'routes.dailyReport',
+  '/analytics': 'routes.analytics',
+  '/analytics/map': 'routes.analytics',
+  '/whmp-risk': 'routes.whmpRisk',
+  '/pustaka-regulasi': 'routes.regulations',
+  '/weather/current': 'routes.weatherCurrent',
+  '/weather/metar-taf': 'routes.weatherMetarTaf',
+  '/weather/forecast': 'routes.weatherForecast',
+  '/weather/wind': 'routes.weatherWind',
+  '/weather/history': 'routes.weatherHistory',
+  '/weather/correlation': 'routes.weatherCorrelation',
+  '/weather/analytics': 'routes.weatherAnalytics'
 };
 
 function normalizeRoutePath(pathname: string): string {
@@ -170,6 +229,7 @@ function normalizeRoutePath(pathname: string): string {
 }
 
 export default function App() {
+  const { lang, t } = useI18n();
   const [currentTab, setCurrentTab] = useState<WorkspaceTab>(() => {
     const path = normalizeRoutePath(typeof window !== 'undefined' ? window.location.pathname : '/');
     return PATH_TO_TAB[path] || 'dashboard';
@@ -181,6 +241,8 @@ export default function App() {
   const [occurrenceReports, setOccurrenceReports] = useState<OccurrenceReport[]>([]);
   const [strikeReports, setStrikeReports] = useState<WildlifeStrikeReport[]>([]);
   const [vehicleReports, setVehicleReports] = useState<VehicleCheckReport[]>([]);
+  const [dailyReports, setDailyReports] = useState<DailyActivityReport[]>([]);
+  const [dailyMasterConfig, setDailyMasterConfig] = useState<DailyMasterConfig>(() => getLocalDailyMasterConfig());
   const [recipients, setRecipients] = useState<ManagementRecipient[]>([]);
   const [notificationLogs, setNotificationLogs] = useState<NotificationLog[]>([]);
   const [monthlyDocuments, setMonthlyDocuments] = useState<MonthlyReportDocument[]>([]);
@@ -192,11 +254,56 @@ export default function App() {
 
   // Enterprise RBAC & Security Context
   const { user, isAuthLoading, isAdmin, isSupervisor, hasPerm } = useAuth();
+  const isOnline = useOnlineStatus();
+  const [isSearchModalOpen, setIsSearchModalOpen] = useState<boolean>(false);
+  const [dataMode, setDataMode] = useState<DashboardDataMode>(() =>
+    user?.isTestAccount ? 'simulation' : 'live'
+  );
   const [isSecurityAdminModalOpen, setIsSecurityAdminModalOpen] = useState<boolean>(false);
   const [securityAdminTab, setSecurityAdminTab] = useState<'users' | 'twoperson' | 'audit' | 'system' | 'zones' | 'kkop'>('users');
   const [kkopSurfaces, setKkopSurfaces] = useState<KkopSurface[]>(() => getCachedKkopSurfaces().surfaces);
   const [kkopConfig, setKkopConfig] = useState<KkopConfigDocument>(() => getCachedKkopConfig() || cloneDefaultKkopConfig());
   const skipNextPushRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    if (!user) return;
+    setDataMode(user.isTestAccount ? 'simulation' : 'live');
+  }, [user?.id, user?.isTestAccount]);
+
+  const simulationCount = useMemo(
+    () =>
+      patrolReports.filter((r) => Boolean(r.isTestData)).length +
+      occurrenceReports.filter((r) => Boolean(r.isTestData)).length +
+      strikeReports.filter((r) => Boolean(r.isTestData)).length +
+      vehicleReports.filter((r) => Boolean(r.isTestData)).length +
+      dailyReports.filter((r) => Boolean(r.isTestData)).length,
+    [patrolReports, occurrenceReports, strikeReports, vehicleReports, dailyReports]
+  );
+
+  // Pustaka Regulasi state
+  const [regulations, setRegulations] = useState<RegulationDoc[]>([]);
+  const [regulationAuditLogs, setRegulationAuditLogs] = useState<RegulationAuditEntry[]>([]);
+  const [regulationLibraryConfig, setRegulationLibraryConfig] = useState<RegulationLibraryConfig>(() =>
+    getCachedRegulationLibraryConfig()
+  );
+  const [isAskRegulationOpen, setIsAskRegulationOpen] = useState<boolean>(false);
+  const [askRegulationFilter, setAskRegulationFilter] = useState<RegulationModuleTag | 'ALL'>('ALL');
+  const [regulationFocusRequest, setRegulationFocusRequest] = useState<{
+    regId?: string;
+    page?: number;
+    key: number;
+  } | null>(null);
+
+  const openRegulationInLibrary = (regId?: string, page?: number) => {
+    setIsAskRegulationOpen(false);
+    setRegulationFocusRequest({ regId, page, key: Date.now() });
+    setCurrentTab('regulations');
+  };
+
+  const openAskRegulation = (moduleFilter: RegulationModuleTag | 'ALL' = 'ALL') => {
+    setAskRegulationFilter(moduleFilter);
+    setIsAskRegulationOpen(true);
+  };
 
   // Edit report state
   const [editingItem, setEditingItem] = useState<{
@@ -214,9 +321,17 @@ export default function App() {
     distanceFromArpKm: number;
   } | null>(null);
 
+  // Unbacked strike reconciliation period prefill state
+  const [prefilledStrikePeriod, setPrefilledStrikePeriod] = useState<{
+    year: number;
+    monthIndex: number;
+    monthName: string;
+    suggestedHariTanggal: string;
+  } | null>(null);
+
   // Cloud multi-device synchronization status
   const [syncStatus, setSyncStatus] = useState<'connecting' | 'synced' | 'error'>('connecting');
-  const [lastSyncTime, setLastSyncTime] = useState<string>('Menghubungkan...');
+  const [lastSyncTime, setLastSyncTime] = useState<string>(() => t('app.connecting'));
 
   // Subscribe to real-time changes across all devices via Firebase Firestore (authenticated only)
   useEffect(() => {
@@ -225,11 +340,12 @@ export default function App() {
       setOccurrenceReports([]);
       setStrikeReports([]);
       setVehicleReports([]);
+      setDailyReports([]);
       setRecipients([]);
       setNotificationLogs([]);
       setMonthlyDocuments([]);
       setSyncStatus('connecting');
-      setLastSyncTime('Menunggu login...');
+      setLastSyncTime(t('app.waitingLogin'));
       return;
     }
 
@@ -237,6 +353,8 @@ export default function App() {
     let unsubOcc = () => {};
     let unsubStrike = () => {};
     let unsubVehicle = () => {};
+    let unsubDaily = () => {};
+    let unsubDailyMaster = () => {};
     let unsubRecipients = () => {};
     let unsubLogs = () => {};
     let unsubMonthly = () => {};
@@ -248,8 +366,8 @@ export default function App() {
       setSyncStatus('error');
       setLastSyncTime(
         typeof navigator !== 'undefined' && !navigator.onLine
-          ? 'Mode Offline (Cache perangkat)'
-          : 'Sinkronisasi tertunda (Mode cache lokal)'
+          ? t('app.offlineModeCache')
+          : t('app.syncDelayedCache')
       );
     };
 
@@ -260,32 +378,42 @@ export default function App() {
           onSyncError();
         } else {
           setSyncStatus('synced');
-          setLastSyncTime(new Date().toLocaleTimeString('id-ID'));
+          setLastSyncTime(formatLocaleTime(new Date(), lang, false));
         }
 
         unsubPatrol = subscribeToPatrolReports((reports) => {
-          setPatrolReports(reports);
+          setPatrolReports(mergeWithOfflineQueue(reports, user.id, 'patrol'));
           setSyncStatus('synced');
-          setLastSyncTime(new Date().toLocaleTimeString('id-ID'));
+          setLastSyncTime(formatLocaleTime(new Date(), lang, false));
         }, onSyncError, scopeUid);
 
         unsubOcc = subscribeToOccurrenceReports((reports) => {
-          setOccurrenceReports(reports);
+          setOccurrenceReports(mergeWithOfflineQueue(reports, user.id, 'occurrence'));
           setSyncStatus('synced');
-          setLastSyncTime(new Date().toLocaleTimeString('id-ID'));
+          setLastSyncTime(formatLocaleTime(new Date(), lang, false));
         }, onSyncError, scopeUid);
 
         unsubStrike = subscribeToStrikeReports((reports) => {
-          setStrikeReports(reports);
+          setStrikeReports(mergeWithOfflineQueue(reports, user.id, 'strike'));
           setSyncStatus('synced');
-          setLastSyncTime(new Date().toLocaleTimeString('id-ID'));
+          setLastSyncTime(formatLocaleTime(new Date(), lang, false));
         }, onSyncError, scopeUid);
 
         unsubVehicle = subscribeToVehicleReports((reports) => {
-          setVehicleReports(reports);
+          setVehicleReports(mergeWithOfflineQueue(reports, user.id, 'vehicle'));
           setSyncStatus('synced');
-          setLastSyncTime(new Date().toLocaleTimeString('id-ID'));
+          setLastSyncTime(formatLocaleTime(new Date(), lang, false));
         }, onSyncError, scopeUid);
+
+        unsubDaily = subscribeToDailyReports((reports) => {
+          setDailyReports(mergeWithOfflineQueue(reports, user.id, 'daily'));
+          setSyncStatus('synced');
+          setLastSyncTime(formatLocaleTime(new Date(), lang, false));
+        }, onSyncError, scopeUid);
+
+        unsubDailyMaster = subscribeToDailyMasterConfig((cfg) => {
+          setDailyMasterConfig(cfg);
+        }, onSyncError, isAdmin);
 
         unsubRecipients = subscribeToManagementRecipients((recs) => {
           if (recs.length > 0) {
@@ -322,6 +450,8 @@ export default function App() {
       unsubOcc();
       unsubStrike();
       unsubVehicle();
+      unsubDaily();
+      unsubDailyMaster();
       unsubRecipients();
       unsubLogs();
       unsubMonthly();
@@ -337,6 +467,29 @@ export default function App() {
       setKkopConfig(snap.config);
     });
     return () => unsubKkop();
+  }, [user?.id]);
+
+  // Subscribe to Pustaka Regulasi catalog, library config, and audit logs
+  useEffect(() => {
+    if (!user?.id) {
+      setRegulations([]);
+      setRegulationAuditLogs([]);
+      return;
+    }
+    const unsubRegs = subscribeToRegulations((docs) => {
+      setRegulations(docs);
+    });
+    const unsubRegConfig = subscribeToRegulationLibraryConfig((cfg) => {
+      setRegulationLibraryConfig(cfg);
+    });
+    const unsubRegAudit = subscribeToRegulationAuditLogs((logs) => {
+      setRegulationAuditLogs(logs);
+    });
+    return () => {
+      unsubRegs();
+      unsubRegConfig();
+      unsubRegAudit();
+    };
   }, [user?.id]);
 
   // Background sync of NIK / Username login aliases when Administrator is active
@@ -387,48 +540,57 @@ export default function App() {
 
   // Dark mode state with persistence (Default: Light Mode as requested)
   const [isDarkMode, setIsDarkMode] = useState<boolean>(() => {
-    // Only enable dark mode if explicitly set by user in the new system
-    const storedV2 = localStorage.getItem('whu_theme_mode_v2');
-    if (storedV2 !== null) {
-      return storedV2 === 'dark';
-    }
-    // Clean up legacy setting that was previously forcing dark mode
     try {
+      const storedV2 = localStorage.getItem('whu_theme_mode_v2');
+      if (storedV2 !== null) {
+        return storedV2 === 'dark';
+      }
       localStorage.removeItem('whu_theme_mode');
-    } catch {}
+    } catch {
+      // ignore storage errors
+    }
     return false; // Always default to Light Mode
   });
 
   // Desktop sidebar collapse state (230px vs 64px icon mode)
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(() => {
-    return localStorage.getItem('whu_sidebar_collapsed') === 'true';
+    try {
+      return localStorage.getItem('whu_sidebar_collapsed') === 'true';
+    } catch {
+      return false;
+    }
   });
 
   const toggleSidebarCollapsed = () => {
     setIsSidebarCollapsed(prev => {
       const next = !prev;
-      localStorage.setItem('whu_sidebar_collapsed', String(next));
+      try {
+        localStorage.setItem('whu_sidebar_collapsed', String(next));
+      } catch {
+        // ignore
+      }
       return next;
     });
   };
 
   useEffect(() => {
-    if (isDarkMode) {
-      document.documentElement.classList.add('dark');
-      localStorage.setItem('whu_theme_mode_v2', 'dark');
-    } else {
-      document.documentElement.classList.remove('dark');
-      localStorage.setItem('whu_theme_mode_v2', 'light');
+    try {
+      if (isDarkMode) {
+        document.documentElement.classList.add('dark');
+        localStorage.setItem('whu_theme_mode_v2', 'dark');
+      } else {
+        document.documentElement.classList.remove('dark');
+        localStorage.setItem('whu_theme_mode_v2', 'light');
+      }
+    } catch {
+      // ignore storage errors
     }
   }, [isDarkMode]);
 
   const toggleDarkMode = () => {
     setIsDarkMode(prev => {
       const next = !prev;
-      showToast(next 
-        ? 'Mode Gelap diaktifkan: Tampilan disesuaikan untuk kenyamanan visual dinas malam & pencahayaan minim.' 
-        : 'Mode Terang diaktifkan.'
-      );
+      showToast(next ? t('app.darkModeOn') : t('app.lightModeOn'));
       return next;
     });
   };
@@ -469,6 +631,7 @@ export default function App() {
           occurrence: saveOccurrenceReportToFirestore,
           strike: saveStrikeReportToFirestore,
           vehicle: saveVehicleReportToFirestore,
+          daily: saveDailyReportToFirestore,
         });
         if (result.syncedCount > 0) {
           const syncedIds = new Set(result.syncedItems.map((i) => i.id));
@@ -484,9 +647,10 @@ export default function App() {
           setVehicleReports((prev) =>
             prev.map((r) => (syncedIds.has(r.id) ? { ...r, syncStatus: 'synced' } : r))
           );
-          showToast(
-            `${result.syncedCount} laporan yang tersimpan di perangkat berhasil terkirim & disinkronkan ke cloud.`
+          setDailyReports((prev) =>
+            prev.map((r) => (syncedIds.has(r.id) ? { ...r, syncStatus: 'synced' } : r))
           );
+          showToast(t('app.syncFlushed', { count: result.syncedCount }));
           void recordAuditEvent({
             action: 'OFFLINE_SYNC_FLUSH',
             entityType: 'SYSTEM',
@@ -509,16 +673,27 @@ export default function App() {
     };
   }, [user?.id, user?.role]);
 
+  // Google Maps Platform Demo Key Quota Defense listener
+  const [isGmpQuotaExceeded, setIsGmpQuotaExceeded] = useState<boolean>(false);
+  useEffect(() => {
+    const onQuotaExceeded = () => setIsGmpQuotaExceeded(true);
+    window.addEventListener('gmp-quota-exceeded', onQuotaExceeded);
+    return () => {
+      window.removeEventListener('gmp-quota-exceeded', onQuotaExceeded);
+    };
+  }, []);
+
   const enrichReportOwnership = <T extends Record<string, any>>(
     raw: T,
     existing?: T | null,
     isEdit = false
   ): T => {
     if (!user) return raw;
+    const rawEmail = isEdit && existing?.createdByEmail ? existing.createdByEmail : user.email;
     return {
       ...raw,
       createdByUid: isEdit && existing?.createdByUid ? existing.createdByUid : user.id,
-      createdByEmail: isEdit && existing?.createdByEmail ? existing.createdByEmail : user.email,
+      createdByEmail: String(rawEmail || '').trim().toLowerCase(),
       createdByName: isEdit && existing?.createdByName ? existing.createdByName : user.fullName,
       createdByPleton: isEdit && existing?.createdByPleton ? existing.createdByPleton : user.pleton,
       isTestData:
@@ -528,21 +703,60 @@ export default function App() {
     };
   };
 
-  // Handlers for saving reports with multi-device cloud persistence + offline sync fallback
-  const handleSavePatrol = async (rawReport: PatrolReport) => {
-    if (!user) {
-      showToast('Sesi login tidak aktif. Silakan masuk terlebih dahulu.');
+  const notifyCloudSaveFailure = (code: string, err: unknown) => {
+    const details = extractFirestoreErrorText(err).toLowerCase();
+    if (details.includes('payload_too_large') || details.includes('exceeds the maximum') || details.includes('document exceeds')) {
+      showToast(`Gagal menyimpan ${code}: ukuran dokumen/foto melebihi batas 1 MB. Kurangi jumlah foto lalu coba lagi.`);
       return;
+    }
+    showToast(t('app.cloudSaveError', { code }));
+  };
+
+  const isReportLockedForOfficer = (report?: {
+    isDraft?: boolean;
+    reportStatusCode?: string;
+    validatedAt?: string;
+    signatures?: { supervisor?: { signedAt?: string } };
+  } | null): boolean => {
+    if (!report || report.isDraft) return false;
+    return (
+      report.reportStatusCode === 'VALIDATED' ||
+      Boolean(report.validatedAt) ||
+      Boolean(report.signatures?.supervisor?.signedAt)
+    );
+  };
+
+  // Handlers for saving reports with verified cloud persistence + offline sync fallback
+  const handleSavePatrol = async (rawReport: PatrolReport): Promise<boolean> => {
+    if (!user) {
+      showToast(t('app.sessionInactive'));
+      return false;
+    }
+    if (user.role === 'Viewer') {
+      showToast('Akun Viewer hanya memiliki akses baca-saja.');
+      return false;
     }
     const existing = patrolReports.find((p) => p.id === rawReport.id);
     const isEdit = !!editingItem && editingItem.type === 'patrol' && editingItem.data.id === rawReport.id;
     if (isEdit && user.role === 'WildlifeOfficer' && existing?.createdByUid && existing.createdByUid !== user.id) {
-      showToast('Akses ditolak: Anda hanya dapat mengubah laporan WOR milik Anda sendiri.');
-      return;
+      showToast(t('app.forbiddenOwnOnly'));
+      return false;
+    }
+    if (isEdit && user.role === 'WildlifeOfficer' && isReportLockedForOfficer(existing)) {
+      showToast('Laporan sudah disahkan (Tervalidasi) dan dikunci. Hubungi Supervisor atau Administrator untuk koreksi.');
+      return false;
     }
 
     const withKkop = attachKkopMetadata(rawReport);
-    const newReport = enrichReportOwnership(withKkop, existing, isEdit);
+    const enriched = enrichReportOwnership(withKkop, existing, isEdit);
+    const newReport: PatrolReport = {
+      ...enriched,
+      reportStatusCode: enriched.isDraft
+        ? 'DRAFT'
+        : existing?.reportStatusCode === 'VALIDATED'
+        ? 'VALIDATED'
+        : 'PENDING_VERIFICATION'
+    };
     const isOfflineNow = typeof navigator !== 'undefined' && !navigator.onLine;
 
     if (isOfflineNow) {
@@ -550,25 +764,23 @@ export default function App() {
       const localPending: PatrolReport = { ...newReport, syncStatus: 'pending_offline' };
       setPatrolReports((prev) => [localPending, ...prev.filter((p) => p.id !== newReport.id)]);
       setEditingItem(null);
-      showToast(
-        `Tidak ada sinyal: WOR ${newReport.reportNumber} tersimpan di perangkat (Menunggu Sinyal) dan akan terkirim otomatis saat online.`
-      );
-      return;
+      showToast(t('app.offlineSaved', { code: 'WOR', number: newReport.reportNumber }));
+      return true;
     }
-
-    setPatrolReports((prev) => [{ ...newReport, syncStatus: 'synced' }, ...prev.filter((p) => p.id !== newReport.id)]);
-    playNotificationSound();
-    setEditingItem(null);
 
     try {
       await savePatrolReportToFirestore(newReport);
+      removeOfflineQueuedReport(user.id, 'patrol', newReport.id);
+      setPatrolReports((prev) => [{ ...newReport, syncStatus: 'synced' }, ...prev.filter((p) => p.id !== newReport.id)]);
+      playNotificationSound();
+      setEditingItem(null);
       if (newReport.isDraft) {
-        showToast(`Draft WOR ${newReport.reportNumber} berhasil disimpan ke cloud.`);
+        showToast(t('app.cloudSavedDraft', { code: 'WOR', number: newReport.reportNumber }));
       } else {
         showToast(
           isEdit
-            ? `Perubahan WOR ${newReport.reportNumber} berhasil diperbarui di cloud database!`
-            : `Laporan WOR (Observasi Satwa) ${newReport.reportNumber} terkirim & disinkronkan.`
+            ? t('app.cloudUpdated', { code: 'WOR', number: newReport.reportNumber })
+            : t('app.cloudCreated', { code: 'WOR', number: newReport.reportNumber })
         );
       }
       void recordAuditEvent({
@@ -578,36 +790,54 @@ export default function App() {
         details: `${newReport.reportNumber}${newReport.isTestData ? ' [DATA UJI]' : ''}`,
         actorRole: user.role,
       });
+      return true;
     } catch (err) {
       console.error('Error saving patrol to Firestore:', err);
       if (isLikelyOfflineOrNetworkError(err)) {
         enqueueOfflineReport(user.id, 'patrol', newReport);
-        setPatrolReports((prev) =>
-          prev.map((p) => (p.id === newReport.id ? { ...p, syncStatus: 'pending_offline' } : p))
-        );
-        showToast(
-          `Koneksi terputus: WOR ${newReport.reportNumber} tersimpan di perangkat (Menunggu Sinyal) & akan dikirim otomatis.`
-        );
-      } else {
-        showToast('Gagal menyimpan laporan WOR ke server. Periksa izin akun atau coba lagi.');
+        setPatrolReports((prev) => [
+          { ...newReport, syncStatus: 'pending_offline' },
+          ...prev.filter((p) => p.id !== newReport.id),
+        ]);
+        setEditingItem(null);
+        showToast(t('app.offlineDisconnectedSaved', { code: 'WOR', number: newReport.reportNumber }));
+        return true;
       }
+      notifyCloudSaveFailure('WOR', err);
+      return false;
     }
   };
 
-  const handleSaveOccurrence = async (rawReport: OccurrenceReport) => {
+  const handleSaveOccurrence = async (rawReport: OccurrenceReport): Promise<boolean> => {
     if (!user) {
-      showToast('Sesi login tidak aktif. Silakan masuk terlebih dahulu.');
-      return;
+      showToast(t('app.sessionInactive'));
+      return false;
+    }
+    if (user.role === 'Viewer') {
+      showToast('Akun Viewer hanya memiliki akses baca-saja.');
+      return false;
     }
     const existing = occurrenceReports.find((o) => o.id === rawReport.id);
     const isEdit = !!editingItem && editingItem.type === 'occurrence' && editingItem.data.id === rawReport.id;
     if (isEdit && user.role === 'WildlifeOfficer' && existing?.createdByUid && existing.createdByUid !== user.id) {
-      showToast('Akses ditolak: Anda hanya dapat mengubah laporan WHR milik Anda sendiri.');
-      return;
+      showToast(t('app.forbiddenOwnOnly'));
+      return false;
+    }
+    if (isEdit && user.role === 'WildlifeOfficer' && isReportLockedForOfficer(existing)) {
+      showToast('Laporan sudah disahkan (Tervalidasi) dan dikunci. Hubungi Supervisor atau Administrator untuk koreksi.');
+      return false;
     }
 
     const withKkop = attachKkopMetadata(rawReport);
-    const newReport = enrichReportOwnership(withKkop, existing, isEdit);
+    const enriched = enrichReportOwnership(withKkop, existing, isEdit);
+    const newReport: OccurrenceReport = {
+      ...enriched,
+      reportStatusCode: enriched.isDraft
+        ? 'DRAFT'
+        : existing?.reportStatusCode === 'VALIDATED'
+        ? 'VALIDATED'
+        : enriched.reportStatusCode || 'PENDING_VERIFICATION'
+    };
     const isOfflineNow = typeof navigator !== 'undefined' && !navigator.onLine;
 
     if (isOfflineNow) {
@@ -618,26 +848,24 @@ export default function App() {
       ]);
       setEditingItem(null);
       setPrefilledLocation(null);
-      showToast(
-        `Tidak ada sinyal: WHR ${newReport.reportNumber} tersimpan di perangkat (Menunggu Sinyal) dan akan terkirim otomatis saat online.`
-      );
-      return;
+      showToast(t('app.offlineSaved', { code: 'WHR', number: newReport.reportNumber }));
+      return true;
     }
-
-    setOccurrenceReports((prev) => [{ ...newReport, syncStatus: 'synced' }, ...prev.filter((o) => o.id !== newReport.id)]);
-    playNotificationSound();
-    setEditingItem(null);
-    setPrefilledLocation(null);
 
     try {
       await saveOccurrenceReportToFirestore(newReport);
+      removeOfflineQueuedReport(user.id, 'occurrence', newReport.id);
+      setOccurrenceReports((prev) => [{ ...newReport, syncStatus: 'synced' }, ...prev.filter((o) => o.id !== newReport.id)]);
+      playNotificationSound();
+      setEditingItem(null);
+      setPrefilledLocation(null);
       if (newReport.isDraft) {
-        showToast(`Draft WHR ${newReport.reportNumber} berhasil disimpan.`);
+        showToast(t('app.cloudSavedDraft', { code: 'WHR', number: newReport.reportNumber }));
       } else {
         showToast(
           isEdit
-            ? `Perubahan WHR ${newReport.reportNumber} berhasil diperbarui di cloud database!`
-            : `Laporan WHR (Hazard Report) ${newReport.reportNumber} terkirim & disinkronkan ke cloud!`
+            ? t('app.cloudUpdated', { code: 'WHR', number: newReport.reportNumber })
+            : t('app.cloudCreated', { code: 'WHR', number: newReport.reportNumber })
         );
       }
       void recordAuditEvent({
@@ -647,36 +875,55 @@ export default function App() {
         details: `${newReport.reportNumber}${newReport.isTestData ? ' [DATA UJI]' : ''}`,
         actorRole: user.role,
       });
+      return true;
     } catch (err) {
       console.error('Error saving occurrence to Firestore:', err);
       if (isLikelyOfflineOrNetworkError(err)) {
         enqueueOfflineReport(user.id, 'occurrence', newReport);
-        setOccurrenceReports((prev) =>
-          prev.map((o) => (o.id === newReport.id ? { ...o, syncStatus: 'pending_offline' } : o))
-        );
-        showToast(
-          `Koneksi terputus: WHR ${newReport.reportNumber} tersimpan di perangkat (Menunggu Sinyal).`
-        );
-      } else {
-        showToast('Gagal menyimpan laporan WHR ke server. Periksa izin akun atau coba lagi.');
+        setOccurrenceReports((prev) => [
+          { ...newReport, syncStatus: 'pending_offline' },
+          ...prev.filter((o) => o.id !== newReport.id),
+        ]);
+        setEditingItem(null);
+        setPrefilledLocation(null);
+        showToast(t('app.offlineDisconnectedSaved', { code: 'WHR', number: newReport.reportNumber }));
+        return true;
       }
+      notifyCloudSaveFailure('WHR', err);
+      return false;
     }
   };
 
-  const handleSaveStrike = async (rawReport: WildlifeStrikeReport) => {
+  const handleSaveStrike = async (rawReport: WildlifeStrikeReport): Promise<boolean> => {
     if (!user) {
-      showToast('Sesi login tidak aktif. Silakan masuk terlebih dahulu.');
-      return;
+      showToast(t('app.sessionInactive'));
+      return false;
+    }
+    if (user.role === 'Viewer') {
+      showToast('Akun Viewer hanya memiliki akses baca-saja.');
+      return false;
     }
     const existing = strikeReports.find((s) => s.id === rawReport.id);
     const isEdit = !!editingItem && editingItem.type === 'strike' && editingItem.data.id === rawReport.id;
     if (isEdit && user.role === 'WildlifeOfficer' && existing?.createdByUid && existing.createdByUid !== user.id) {
-      showToast('Akses ditolak: Anda hanya dapat mengubah laporan WSR milik Anda sendiri.');
-      return;
+      showToast(t('app.forbiddenOwnOnly'));
+      return false;
+    }
+    if (isEdit && user.role === 'WildlifeOfficer' && isReportLockedForOfficer(existing)) {
+      showToast('Laporan sudah disahkan (Tervalidasi) dan dikunci. Hubungi Supervisor atau Administrator untuk koreksi.');
+      return false;
     }
 
     const withKkop = attachKkopMetadata(rawReport);
-    const newReport = enrichReportOwnership(withKkop, existing, isEdit);
+    const enriched = enrichReportOwnership(withKkop, existing, isEdit);
+    const newReport: WildlifeStrikeReport = {
+      ...enriched,
+      reportStatusCode: enriched.isDraft
+        ? 'DRAFT'
+        : existing?.reportStatusCode === 'VALIDATED'
+        ? 'VALIDATED'
+        : enriched.reportStatusCode || 'PENDING_VERIFICATION'
+    };
     const isOfflineNow = typeof navigator !== 'undefined' && !navigator.onLine;
 
     if (isOfflineNow) {
@@ -687,34 +934,34 @@ export default function App() {
       ]);
       setEditingItem(null);
       setPrefilledLocation(null);
-      showToast(
-        `Tidak ada sinyal: WSR ${newReport.reportNumber} tersimpan di perangkat (Menunggu Sinyal) dan akan terkirim otomatis saat online.`
-      );
-      return;
-    }
-
-    setStrikeReports((prev) => [{ ...newReport, syncStatus: 'synced' }, ...prev.filter((s) => s.id !== newReport.id)]);
-    playNotificationSound();
-    setEditingItem(null);
-    setPrefilledLocation(null);
-
-    if (!isEdit && !newReport.isDraft) {
-      setBroadcastReport({
-        type: 'STRIKE',
-        report: newReport
-      });
-      setIsNotifModalOpen(true);
+      showToast(t('app.offlineSaved', { code: 'WSR', number: newReport.reportNumber }));
+      return true;
     }
 
     try {
       await saveStrikeReportToFirestore(newReport);
+      removeOfflineQueuedReport(user.id, 'strike', newReport.id);
+      setStrikeReports((prev) => [{ ...newReport, syncStatus: 'synced' }, ...prev.filter((s) => s.id !== newReport.id)]);
+      playNotificationSound();
+      setEditingItem(null);
+      setPrefilledLocation(null);
+      setPrefilledStrikePeriod(null);
+
+      if (!isEdit && !newReport.isDraft) {
+        setBroadcastReport({
+          type: 'STRIKE',
+          report: newReport
+        });
+        setIsNotifModalOpen(true);
+      }
+
       if (newReport.isDraft) {
-        showToast(`Draft WSR ${newReport.reportNumber} berhasil disimpan.`);
+        showToast(t('app.cloudSavedDraft', { code: 'WSR', number: newReport.reportNumber }));
       } else {
         showToast(
           isEdit
-            ? `Perubahan WSR ${newReport.reportNumber} berhasil diperbarui di cloud database!`
-            : `FLASH: Laporan WSR (Strike Report) ${newReport.reportNumber} terkirim ke cloud!`
+            ? t('app.cloudUpdated', { code: 'WSR', number: newReport.reportNumber })
+            : t('app.cloudCreated', { code: 'WSR', number: newReport.reportNumber })
         );
       }
       void recordAuditEvent({
@@ -724,32 +971,44 @@ export default function App() {
         details: `${newReport.reportNumber}${newReport.isTestData ? ' [DATA UJI]' : ''}`,
         actorRole: user.role,
       });
+      return true;
     } catch (err) {
       console.error('Error saving strike to Firestore:', err);
       if (isLikelyOfflineOrNetworkError(err)) {
         enqueueOfflineReport(user.id, 'strike', newReport);
-        setStrikeReports((prev) =>
-          prev.map((s) => (s.id === newReport.id ? { ...s, syncStatus: 'pending_offline' } : s))
-        );
-        showToast(
-          `Koneksi terputus: WSR ${newReport.reportNumber} tersimpan di perangkat (Menunggu Sinyal).`
-        );
-      } else {
-        showToast('Gagal menyimpan laporan WSR ke server. Periksa izin akun atau coba lagi.');
+        setStrikeReports((prev) => [
+          { ...newReport, syncStatus: 'pending_offline' },
+          ...prev.filter((s) => s.id !== newReport.id),
+        ]);
+        setEditingItem(null);
+        setPrefilledLocation(null);
+        showToast(t('app.offlineDisconnectedSaved', { code: 'WSR', number: newReport.reportNumber }));
+        return true;
       }
+      notifyCloudSaveFailure('WSR', err);
+      return false;
     }
   };
 
-  const handleSaveVehicle = async (rawReport: VehicleCheckReport) => {
+  const handleSaveVehicle = async (rawReport: VehicleCheckReport): Promise<boolean> => {
     if (!user) {
-      showToast('Sesi login tidak aktif. Silakan masuk terlebih dahulu.');
-      return;
+      showToast(t('app.sessionInactive'));
+      return false;
+    }
+    if (user.role === 'Viewer') {
+      showToast('Akun Viewer hanya memiliki akses baca-saja.');
+      return false;
     }
     const existing = vehicleReports.find((v) => v.id === rawReport.id);
     const isEdit = !!editingItem && editingItem.type === 'vehicle' && editingItem.data.id === rawReport.id;
+    const isRevision = Boolean(existing && !existing.isDraft && !rawReport.isDraft);
     if (isEdit && user.role === 'WildlifeOfficer' && existing?.createdByUid && existing.createdByUid !== user.id) {
-      showToast('Akses ditolak: Anda hanya dapat mengubah checklist kendaraan milik Anda sendiri.');
-      return;
+      showToast(t('app.forbiddenOwnOnly'));
+      return false;
+    }
+    if (isEdit && user.role === 'WildlifeOfficer' && isReportLockedForOfficer(existing)) {
+      showToast('Laporan sudah disahkan (Tervalidasi) dan dikunci. Hubungi Supervisor atau Administrator untuk koreksi.');
+      return false;
     }
 
     const newReport = enrichReportOwnership(rawReport, existing, isEdit);
@@ -762,51 +1021,211 @@ export default function App() {
         ...prev.filter((v) => v.id !== newReport.id),
       ]);
       setEditingItem(null);
-      showToast(
-        `Tidak ada sinyal: Checklist ${newReport.reportNumber} tersimpan di perangkat (Menunggu Sinyal).`
-      );
-      return;
+      showToast(t('app.offlineSaved', { code: 'VEH', number: newReport.reportNumber }));
+      return true;
     }
-
-    setVehicleReports((prev) => [{ ...newReport, syncStatus: 'synced' }, ...prev.filter((v) => v.id !== newReport.id)]);
-    playNotificationSound();
-    setEditingItem(null);
 
     try {
       await saveVehicleReportToFirestore(newReport);
+      removeOfflineQueuedReport(user.id, 'vehicle', newReport.id);
+      setVehicleReports((prev) => [{ ...newReport, syncStatus: 'synced' }, ...prev.filter((v) => v.id !== newReport.id)]);
+      playNotificationSound();
+      setEditingItem(null);
+
       if (newReport.isDraft) {
-        showToast(`Draft Checklist Kendaraan ${newReport.reportNumber} berhasil disimpan.`);
+        showToast(t('app.cloudSavedDraft', { code: 'VEH', number: newReport.reportNumber }));
       } else {
         showToast(
-          isEdit
-            ? `Perubahan Checklist Kendaraan ${newReport.reportNumber} berhasil diperbarui!`
-            : `Checklist Kendaraan ${newReport.reportNumber} terkirim untuk serah terima tugas dinas.`
+          isRevision
+            ? `Revisi #${newReport.revisionNumber || 1} dokumen ${newReport.reportNumber} tersimpan.`
+            : isEdit
+            ? t('app.cloudUpdated', { code: 'VEH', number: newReport.reportNumber })
+            : t('app.cloudCreated', { code: 'VEH', number: newReport.reportNumber })
         );
       }
       void recordAuditEvent({
-        action: isEdit ? 'UPDATE_VEHICLE_REPORT' : newReport.isDraft ? 'SAVE_VEHICLE_DRAFT' : 'CREATE_VEHICLE_REPORT',
+        action: isRevision
+          ? 'REVISE_VEHICLE_REPORT'
+          : isEdit
+          ? 'UPDATE_VEHICLE_REPORT'
+          : newReport.isDraft
+          ? 'SAVE_VEHICLE_DRAFT'
+          : 'CREATE_VEHICLE_REPORT',
         entityType: 'VEHICLE_REPORT',
         entityId: newReport.id,
-        details: `${newReport.reportNumber}${newReport.isTestData ? ' [DATA UJI]' : ''}`,
+        details: `${newReport.reportNumber}${newReport.alasanRevisi ? ` | Alasan: ${newReport.alasanRevisi}` : ''}${newReport.isTestData ? ' [DATA UJI]' : ''}`,
         actorRole: user.role,
       });
+
+      // Auto-sync finalized VehicleCheckReport into matching DailyActivityReport(s) for same date + shift
+      if (!newReport.isDraft) {
+        try {
+          const targetDate = extractDateYMDFromReport(newReport);
+          const targetShift = normalizeShiftCategory(newReport.dinas);
+          if (targetDate && targetShift) {
+            const updatedVehicleList = [newReport, ...vehicleReports.filter((v) => v.id !== newReport.id)];
+            const matchingDaily = dailyReports.filter(
+              (dr) => dr.tanggal === targetDate && normalizeShiftCategory(dr.dinas) === targetShift
+            );
+            for (const dr of matchingDaily) {
+              const shiftVehicles = updatedVehicleList.filter(
+                (v) => !v.isDraft && extractDateYMDFromReport(v) === dr.tanggal && normalizeShiftCategory(v.dinas) === targetShift
+              );
+              const { updated, syncedUnits } = applyVehicleChecksToDailyReport(dr, shiftVehicles, dailyMasterConfig);
+              if (syncedUnits.length > 0) {
+                const stamped = { ...updated, updatedAt: new Date().toISOString() };
+                await saveDailyReportToFirestore(stamped);
+                setDailyReports((prev) => prev.map((d) => (d.id === stamped.id ? stamped : d)));
+              }
+            }
+          }
+        } catch (syncDailyErr) {
+          console.warn('Vehicle saved, but auto-sync into Daily Report skipped:', syncDailyErr);
+        }
+      }
+      return true;
     } catch (err) {
       console.error('Error saving vehicle report to Firestore:', err);
       if (isLikelyOfflineOrNetworkError(err)) {
         enqueueOfflineReport(user.id, 'vehicle', newReport);
-        setVehicleReports((prev) =>
-          prev.map((v) => (v.id === newReport.id ? { ...v, syncStatus: 'pending_offline' } : v))
-        );
-        showToast(
-          `Koneksi terputus: Checklist ${newReport.reportNumber} tersimpan di perangkat (Menunggu Sinyal).`
-        );
-      } else {
-        showToast('Gagal menyimpan checklist kendaraan ke server.');
+        setVehicleReports((prev) => [
+          { ...newReport, syncStatus: 'pending_offline' },
+          ...prev.filter((v) => v.id !== newReport.id),
+        ]);
+        setEditingItem(null);
+        showToast(t('app.offlineDisconnectedSaved', { code: 'VEH', number: newReport.reportNumber }));
+        return true;
       }
+      notifyCloudSaveFailure('VEH', err);
+      return false;
     }
   };
 
-  // Handler for saving digital signature / Supervisor sign-off
+  const handleSaveDailyReport = async (rawReport: DailyActivityReport, isEdit: boolean): Promise<boolean> => {
+    if (!user) {
+      showToast(t('app.sessionInactive'));
+      return false;
+    }
+    if (user.role === 'Viewer') {
+      showToast('Akun Viewer hanya memiliki akses baca-saja.');
+      return false;
+    }
+    const existing = dailyReports.find((r) => r.id === rawReport.id);
+    if (isEdit && user.role === 'WildlifeOfficer' && existing?.createdByUid && existing.createdByUid !== user.id) {
+      showToast(t('app.forbiddenOwnOnly'));
+      return false;
+    }
+
+    const newReport = enrichReportOwnership(
+      { ...rawReport, updatedAt: new Date().toISOString() },
+      existing,
+      isEdit
+    );
+    const isOfflineNow = typeof navigator !== 'undefined' && !navigator.onLine;
+
+    if (isOfflineNow) {
+      enqueueOfflineReport(user.id, 'daily', newReport);
+      setDailyReports((prev) => [
+        { ...newReport, syncStatus: 'pending_offline' },
+        ...prev.filter((d) => d.id !== newReport.id),
+      ]);
+      showToast(t('app.offlineSaved', { code: 'LKH', number: newReport.reportNumber }));
+      return true;
+    }
+
+    try {
+      await saveDailyReportToFirestore(newReport);
+      removeOfflineQueuedReport(user.id, 'daily', newReport.id);
+      setDailyReports((prev) => [
+        { ...newReport, syncStatus: 'synced' },
+        ...prev.filter((d) => d.id !== newReport.id),
+      ]);
+      playNotificationSound();
+      if (newReport.isDraft) {
+        showToast(t('app.cloudSavedDraft', { code: 'LKH', number: newReport.reportNumber }));
+      } else {
+        showToast(
+          isEdit
+            ? t('app.cloudUpdated', { code: 'LKH', number: newReport.reportNumber })
+            : t('app.cloudCreated', { code: 'LKH', number: newReport.reportNumber })
+        );
+      }
+      void recordAuditEvent({
+        action: isEdit ? 'UPDATE_DAILY_REPORT' : newReport.isDraft ? 'SAVE_DAILY_DRAFT' : 'CREATE_DAILY_REPORT',
+        entityType: 'DAILY_REPORT',
+        entityId: newReport.id,
+        details: `${newReport.reportNumber}${newReport.isTestData ? ' [DATA UJI]' : ''}`,
+        actorRole: user.role,
+      });
+      return true;
+    } catch (err) {
+      console.error('Error saving daily report to Firestore:', err);
+      if (isLikelyOfflineOrNetworkError(err)) {
+        enqueueOfflineReport(user.id, 'daily', newReport);
+        setDailyReports((prev) => [
+          { ...newReport, syncStatus: 'pending_offline' },
+          ...prev.filter((d) => d.id !== newReport.id),
+        ]);
+        showToast(t('app.offlineDisconnectedSaved', { code: 'LKH', number: newReport.reportNumber }));
+        return true;
+      }
+      notifyCloudSaveFailure('LKH', err);
+      return false;
+    }
+  };
+
+  const handleDeleteDailyReport = async (id: string, reportNumber: string) => {
+    if (!user || !isAdmin) {
+      showToast(t('app.deleteAdminOnly'));
+      return;
+    }
+    try {
+      setDailyReports((prev) => prev.filter((d) => d.id !== id));
+      await deleteDailyReportFromFirestore(id);
+      void recordAuditEvent({
+        action: 'DELETE_DAILY_REPORT',
+        entityType: 'DAILY_REPORT',
+        entityId: id,
+        details: `Hapus laporan harian ${reportNumber}`,
+        actorRole: user.role,
+      });
+      showToast(t('app.deleteSuccess', { number: reportNumber }));
+      playNotificationSound();
+    } catch (error) {
+      console.error('Error deleting daily report:', error);
+      showToast(
+        t('app.deleteFailed', {
+          number: reportNumber,
+          detail: error instanceof Error ? error.message : t('errors.UNKNOWN_ERROR'),
+        })
+      );
+    }
+  };
+
+  const handleSaveDailyMasterConfig = async (nextConfig: DailyMasterConfig) => {
+    if (!user || !isAdmin) {
+      showToast(t('app.dailyMasterForbidden'));
+      return;
+    }
+    try {
+      const saved = await saveDailyMasterConfigToFirestore(nextConfig, user.fullName || user.email);
+      setDailyMasterConfig(saved);
+      void recordAuditEvent({
+        action: 'UPDATE_DAILY_MASTER_CONFIG',
+        entityType: 'DAILY_MASTER_CONFIG',
+        entityId: saved.id,
+        details: `Perbarui Data Master Laporan Harian v${saved.version}`,
+        actorRole: user.role,
+      });
+      showToast(t('app.dailyMasterSaved', { version: saved.version }));
+      playNotificationSound();
+    } catch (err) {
+      console.error('Error saving daily master config:', err);
+      showToast(t('app.dailyMasterError'));
+    }
+  };
+
+  // Handler for saving digital signature / Supervisor / Department Head sign-off
   const handleSaveReportSignature = async (
     type: 'patrol' | 'occurrence' | 'strike' | 'vehicle',
     reportId: string,
@@ -814,41 +1233,92 @@ export default function App() {
     signature: OfficerDigitalSignature
   ) => {
     if (!user) return;
-    if (roleKey === 'supervisor' && !isAdmin && !isSupervisor) {
-      showToast('Akses ditolak: Pengesahan Supervisor hanya untuk Supervisor / Pleton Commander atau Administrator.');
-      return;
+    const isDeptHeadActor =
+      isAdmin || /department\s*head|dept\.?\s*head|kepala\s*departemen/i.test(user.jabatan || '');
+
+    if (roleKey === 'supervisor') {
+      if (type === 'patrol' && !isDeptHeadActor) {
+        showToast('Validasi WOR ("Tervalidasi") hanya dapat disetujui oleh Department Head.');
+        return;
+      }
+      if (type !== 'patrol' && !isAdmin && !isSupervisor) {
+        showToast(t('app.signatureSupervisorOnly'));
+        return;
+      }
     }
 
     let updatedReport: any = null;
 
-    if (type === 'patrol') {
-      const target = patrolReports.find((p) => p.id === reportId);
-      if (target) {
-        updatedReport = { ...target, signatures: { ...target.signatures, [roleKey]: signature } };
-        setPatrolReports((prev) => prev.map((p) => (p.id === reportId ? updatedReport : p)));
-        savePatrolReportToFirestore(updatedReport).catch(console.error);
+    try {
+      if (type === 'patrol') {
+        const target = patrolReports.find((p) => p.id === reportId);
+        if (target) {
+          updatedReport = {
+            ...target,
+            signatures: { ...target.signatures, [roleKey]: signature },
+            ...(roleKey === 'supervisor'
+              ? {
+                  reportStatusCode: 'VALIDATED' as const,
+                  validatedBy: signature.signerName,
+                  validatedByNip: signature.signerNipp || '',
+                  validatedAt: signature.signedAt,
+                  updatedAt: new Date().toISOString()
+                }
+              : {})
+          };
+          await savePatrolReportToFirestore(updatedReport);
+          setPatrolReports((prev) => prev.map((p) => (p.id === reportId ? updatedReport : p)));
+        }
+      } else if (type === 'occurrence') {
+        const target = occurrenceReports.find((o) => o.id === reportId);
+        if (target) {
+          updatedReport = {
+            ...target,
+            signatures: { ...target.signatures, [roleKey]: signature },
+            ...(roleKey === 'supervisor'
+              ? {
+                  reportStatusCode: 'VALIDATED' as const,
+                  validatedBy: signature.signerName,
+                  validatedByNip: signature.signerNipp || '',
+                  validatedAt: signature.signedAt,
+                  updatedAt: new Date().toISOString()
+                }
+              : {})
+          };
+          await saveOccurrenceReportToFirestore(updatedReport);
+          setOccurrenceReports((prev) => prev.map((o) => (o.id === reportId ? updatedReport : o)));
+        }
+      } else if (type === 'strike') {
+        const target = strikeReports.find((s) => s.id === reportId);
+        if (target) {
+          updatedReport = {
+            ...target,
+            signatures: { ...target.signatures, [roleKey]: signature },
+            ...(roleKey === 'supervisor'
+              ? {
+                  reportStatusCode: 'VALIDATED' as const,
+                  validatedBy: signature.signerName,
+                  validatedByNip: signature.signerNipp || '',
+                  validatedAt: signature.signedAt,
+                  updatedAt: new Date().toISOString()
+                }
+              : {})
+          };
+          await saveStrikeReportToFirestore(updatedReport);
+          setStrikeReports((prev) => prev.map((s) => (s.id === reportId ? updatedReport : s)));
+        }
+      } else if (type === 'vehicle') {
+        const target = vehicleReports.find((v) => v.id === reportId);
+        if (target) {
+          updatedReport = { ...target, signatures: { ...target.signatures, [roleKey]: signature } };
+          await saveVehicleReportToFirestore(updatedReport);
+          setVehicleReports((prev) => prev.map((v) => (v.id === reportId ? updatedReport : v)));
+        }
       }
-    } else if (type === 'occurrence') {
-      const target = occurrenceReports.find((o) => o.id === reportId);
-      if (target) {
-        updatedReport = { ...target, signatures: { ...target.signatures, [roleKey]: signature } };
-        setOccurrenceReports((prev) => prev.map((o) => (o.id === reportId ? updatedReport : o)));
-        saveOccurrenceReportToFirestore(updatedReport).catch(console.error);
-      }
-    } else if (type === 'strike') {
-      const target = strikeReports.find((s) => s.id === reportId);
-      if (target) {
-        updatedReport = { ...target, signatures: { ...target.signatures, [roleKey]: signature } };
-        setStrikeReports((prev) => prev.map((s) => (s.id === reportId ? updatedReport : s)));
-        saveStrikeReportToFirestore(updatedReport).catch(console.error);
-      }
-    } else if (type === 'vehicle') {
-      const target = vehicleReports.find((v) => v.id === reportId);
-      if (target) {
-        updatedReport = { ...target, signatures: { ...target.signatures, [roleKey]: signature } };
-        setVehicleReports((prev) => prev.map((v) => (v.id === reportId ? updatedReport : v)));
-        saveVehicleReportToFirestore(updatedReport).catch(console.error);
-      }
+    } catch (err) {
+      console.error('Error saving signature to Firestore:', err);
+      notifyCloudSaveFailure('TTD', err);
+      return;
     }
 
     if (previewData.isOpen && previewData.data && previewData.data.id === reportId) {
@@ -860,7 +1330,15 @@ export default function App() {
               signatures: {
                 ...prev.data.signatures,
                 [roleKey]: signature
-              }
+              },
+              ...(roleKey === 'supervisor' && (type === 'patrol' || type === 'occurrence' || type === 'strike')
+                ? {
+                    reportStatusCode: 'VALIDATED',
+                    validatedBy: signature.signerName,
+                    validatedByNip: signature.signerNipp || '',
+                    validatedAt: signature.signedAt
+                  }
+                : {})
             }
           : null
       }));
@@ -874,14 +1352,14 @@ export default function App() {
       actorRole: user.role,
     });
 
-    showToast(`Pengesahan digital (${roleKey.toUpperCase()}) berhasil disimpan pada dokumen!`);
+    showToast(t('app.signatureSaved', { role: roleKey.toUpperCase() }));
     playNotificationSound();
   };
 
   // Handlers for monthly report documents archive (PDF & Word) — Supervisor & Admin only
   const handleSaveMonthlyDocument = async (newDoc: MonthlyReportDocument) => {
     if (!user || (!isAdmin && !isSupervisor)) {
-      showToast('Akses ditolak: Hanya Supervisor atau Administrator yang dapat mengarsipkan dokumen bulanan.');
+      showToast(t('app.monthlyArchiveForbidden'));
       return;
     }
     const enrichedDoc: MonthlyReportDocument = {
@@ -890,7 +1368,7 @@ export default function App() {
       isTestData: Boolean(user.isTestAccount),
     };
     setMonthlyDocuments((prev) => [enrichedDoc, ...prev.filter((d) => d.id !== enrichedDoc.id)]);
-    showToast(`Dokumen "${enrichedDoc.title}" (${enrichedDoc.fileName}) berhasil diarsipkan ke database!`);
+    showToast(t('app.monthlyArchived', { title: enrichedDoc.title, fileName: enrichedDoc.fileName }));
     playNotificationSound();
     try {
       await saveMonthlyDocumentToFirestore(enrichedDoc);
@@ -908,11 +1386,11 @@ export default function App() {
 
   const handleDeleteMonthlyDocument = async (id: string, title: string) => {
     if (!user || !isAdmin) {
-      showToast('Akses ditolak: Hanya Administrator yang dapat menghapus arsip dokumen bulanan.');
+      showToast(t('app.monthlyDeleteForbidden'));
       return;
     }
     setMonthlyDocuments((prev) => prev.filter((d) => d.id !== id));
-    showToast(`Dokumen "${title}" telah dihapus dari arsip.`);
+    showToast(t('app.monthlyDeleted', { title }));
     try {
       await deleteMonthlyDocumentFromFirestore(id);
       void recordAuditEvent({
@@ -932,14 +1410,23 @@ export default function App() {
     type: 'patrol' | 'occurrence' | 'strike' | 'vehicle', 
     report: PatrolReport | OccurrenceReport | WildlifeStrikeReport | VehicleCheckReport
   ) => {
+    if (user?.role === 'Viewer') {
+      showToast('Akun Viewer hanya memiliki akses baca-saja.');
+      return;
+    }
+    if (user?.role === 'WildlifeOfficer' && isReportLockedForOfficer(report)) {
+      showToast('Laporan sudah disahkan (Tervalidasi) dan dikunci untuk petugas. Hubungi Supervisor atau Administrator untuk koreksi.');
+      return;
+    }
     setEditingItem({ type, data: report });
     setCurrentTab(type);
-    showToast(`Membuka mode edit untuk dokumen ${report.reportNumber}`);
+    showToast(t('app.openingEditMode', { number: report.reportNumber }));
   };
 
   const handleCancelEdit = () => {
     setEditingItem(null);
     setPrefilledLocation(null);
+    setPrefilledStrikePeriod(null);
   };
 
   const handleCreateReportWithLocation = (type: 'occurrence' | 'strike', locationData: {
@@ -950,10 +1437,37 @@ export default function App() {
     lokasi: string;
     distanceFromArpKm: number;
   }) => {
+    if (user?.role === 'Viewer') {
+      showToast('Akun Viewer hanya memiliki akses baca-saja.');
+      return;
+    }
     setEditingItem(null);
+    setPrefilledStrikePeriod(null);
     setPrefilledLocation(locationData);
     setCurrentTab(type);
-    showToast(`Membuka form ${type === 'occurrence' ? 'WHR — Wildlife Hazard Report' : 'WSR — Wildlife Strike Report'} di ${locationData.runwayTaxiway}`);
+    showToast(
+      t('app.openingFormAtLocation', {
+        formName: type === 'occurrence' ? 'WHR — Wildlife Hazard Report' : 'WSR — Wildlife Strike Report',
+        area: locationData.runwayTaxiway
+      })
+    );
+  };
+
+  const handleCreateStrikeForPeriod = (prefill: {
+    year: number;
+    monthIndex: number;
+    monthName: string;
+    suggestedHariTanggal: string;
+  }) => {
+    if (user?.role === 'Viewer') {
+      showToast('Akun Viewer hanya memiliki akses baca-saja.');
+      return;
+    }
+    setEditingItem(null);
+    setPrefilledLocation(null);
+    setPrefilledStrikePeriod(prefill);
+    setCurrentTab('strike');
+    showToast(`Membuka form WSR untuk melengkapi data bulan ${prefill.monthName} ${prefill.year}`);
   };
 
   // Open Broadcast modal helper
@@ -984,7 +1498,11 @@ export default function App() {
     }
 
     if (foundData) {
-      const seqDocNum = getChronologicalDocNumber(foundData, listForSeq, getReportPrefix(type));
+      const seqDocNum = getChronologicalDocNumber(
+        foundData,
+        listForSeq,
+        type === 'patrol' ? 'WOR' : getReportPrefix(type)
+      );
       setPreviewData({
         isOpen: true,
         type: type as any,
@@ -1019,7 +1537,7 @@ export default function App() {
     reportNumber: string
   ) => {
     if (!user || !isAdmin) {
-      showToast('Akses ditolak: Hanya Administrator yang dapat menghapus laporan operasional.');
+      showToast(t('app.deleteAdminOnly'));
       return;
     }
     try {
@@ -1045,24 +1563,29 @@ export default function App() {
         actorRole: user.role,
       });
 
-      showToast(`Laporan ${reportNumber} berhasil dihapus oleh Admin dari arsip dan cloud database.`);
+      showToast(t('app.deleteSuccess', { number: reportNumber }));
       playNotificationSound();
     } catch (error) {
       console.error('Error deleting report:', error);
-      showToast(`Gagal menghapus laporan ${reportNumber}: ${error instanceof Error ? error.message : 'Terjadi kesalahan'}`);
+      showToast(
+        t('app.deleteFailed', {
+          number: reportNumber,
+          detail: error instanceof Error ? error.message : t('errors.UNKNOWN_ERROR')
+        })
+      );
     }
   };
 
   const handleExportAllExcelGuarded = () => {
     if (!isAdmin && !isSupervisor) {
-      showToast('Akses ditolak: Ekspor seluruh database Excel hanya tersedia untuk Supervisor dan Administrator.');
+      showToast(t('app.exportExcelForbidden'));
       return;
     }
     const cleanPatrols = patrolReports.filter((r) => Boolean(r.isTestData) === Boolean(user?.isTestAccount));
     const cleanOccurrences = occurrenceReports.filter((r) => Boolean(r.isTestData) === Boolean(user?.isTestAccount));
     const cleanStrikes = strikeReports.filter((r) => Boolean(r.isTestData) === Boolean(user?.isTestAccount));
     const cleanVehicles = vehicleReports.filter((r) => Boolean(r.isTestData) === Boolean(user?.isTestAccount));
-    exportAllToExcel(cleanPatrols, cleanOccurrences, cleanStrikes, cleanVehicles);
+    exportAllToExcel(cleanPatrols, cleanOccurrences, cleanStrikes, cleanVehicles, lang);
     if (user) {
       void recordAuditEvent({
         action: 'EXPORT_ALL_EXCEL',
@@ -1077,7 +1600,7 @@ export default function App() {
   // Helper to open /admin safely with RBAC enforcement
   const handleOpenAdminPanel = (tab: 'users' | 'twoperson' | 'audit' | 'system' | 'zones' | 'kkop' = 'users') => {
     if (!hasPerm('Users.Manage')) {
-      showToast('Akses ditolak: halaman Administrasi Pengguna (/admin) hanya untuk Administrator berwenang.');
+      showToast(t('app.adminPanelForbidden'));
       return;
     }
     setSecurityAdminTab(tab);
@@ -1102,7 +1625,7 @@ export default function App() {
       if (currentPath !== '/login') {
         window.history.replaceState({}, '', '/login');
       }
-      document.title = ROUTE_TITLES['/login'];
+      document.title = t(ROUTE_TITLE_KEYS['/login']);
       return;
     }
 
@@ -1130,20 +1653,29 @@ export default function App() {
         if (window.location.pathname !== '/admin') {
           window.history.replaceState({}, '', '/admin');
         }
-        document.title = ROUTE_TITLES['/admin'];
+        document.title = t(ROUTE_TITLE_KEYS['/admin']);
       } else {
-        showToast('Akses ke /admin ditolak: akun Anda tidak memiliki izin Administrator.');
+        showToast(t('errors.AUTH_FORBIDDEN'));
         skipNextPushRef.current = true;
         setIsSecurityAdminModalOpen(false);
         setCurrentTab('dashboard');
         window.history.replaceState({}, '', '/dashboard');
-        document.title = ROUTE_TITLES['/dashboard'];
+        document.title = t(ROUTE_TITLE_KEYS['/dashboard']);
       }
       return;
     }
 
     if (PATH_TO_TAB[targetInitialPath]) {
       const mappedTab = PATH_TO_TAB[targetInitialPath];
+      if (mappedTab === 'settings' && !hasPerm('Users.Manage')) {
+        showToast(t('errors.AUTH_FORBIDDEN'));
+        skipNextPushRef.current = true;
+        setIsSecurityAdminModalOpen(false);
+        setCurrentTab('dashboard');
+        window.history.replaceState({}, '', '/dashboard');
+        document.title = t(ROUTE_TITLE_KEYS['/dashboard']);
+        return;
+      }
       const canonicalPath = TAB_TO_PATH[mappedTab];
       skipNextPushRef.current = true;
       setIsSecurityAdminModalOpen(false);
@@ -1151,7 +1683,7 @@ export default function App() {
       if (window.location.pathname !== canonicalPath) {
         window.history.replaceState({}, '', canonicalPath);
       }
-      document.title = ROUTE_TITLES[canonicalPath] || ROUTE_TITLES['/dashboard'];
+      document.title = t(ROUTE_TITLE_KEYS[canonicalPath] || ROUTE_TITLE_KEYS['/dashboard']);
       return;
     }
 
@@ -1159,8 +1691,8 @@ export default function App() {
     skipNextPushRef.current = true;
     setCurrentTab('dashboard');
     window.history.replaceState({}, '', '/dashboard');
-    document.title = ROUTE_TITLES['/dashboard'];
-  }, [user?.id, user?.role, isAuthLoading]);
+    document.title = t(ROUTE_TITLE_KEYS['/dashboard']);
+  }, [user?.id, user?.role, isAuthLoading, t]);
 
   // Keep browser URL & document.title synced with current tab / admin modal
   useEffect(() => {
@@ -1177,8 +1709,8 @@ export default function App() {
       }
     }
     skipNextPushRef.current = false;
-    document.title = ROUTE_TITLES[targetPath] || 'WHU Operational System – PT Angkasa Pura Indonesia';
-  }, [currentTab, isSecurityAdminModalOpen, user?.id, isAuthLoading]);
+    document.title = t(ROUTE_TITLE_KEYS[targetPath] || 'meta.appTitle');
+  }, [currentTab, isSecurityAdminModalOpen, user?.id, isAuthLoading, t, lang]);
 
   // Handle browser Back/Forward navigation cleanly
   useEffect(() => {
@@ -1189,7 +1721,7 @@ export default function App() {
         if (nextPath !== '/login') {
           window.history.replaceState({}, '', '/login');
         }
-        document.title = ROUTE_TITLES['/login'];
+        document.title = t(ROUTE_TITLE_KEYS['/login']);
         return;
       }
 
@@ -1198,7 +1730,7 @@ export default function App() {
           skipNextPushRef.current = true;
           setIsSecurityAdminModalOpen(true);
         } else {
-          showToast('Akses ditolak: halaman /admin hanya untuk Administrator berwenang.');
+          showToast(t('errors.AUTH_FORBIDDEN'));
           window.history.replaceState({}, '', '/dashboard');
           skipNextPushRef.current = true;
           setIsSecurityAdminModalOpen(false);
@@ -1208,9 +1740,18 @@ export default function App() {
       }
 
       if (PATH_TO_TAB[nextPath]) {
+        const mappedTab = PATH_TO_TAB[nextPath];
+        if (mappedTab === 'settings' && !hasPerm('Users.Manage')) {
+          showToast(t('errors.AUTH_FORBIDDEN'));
+          window.history.replaceState({}, '', '/dashboard');
+          skipNextPushRef.current = true;
+          setIsSecurityAdminModalOpen(false);
+          setCurrentTab('dashboard');
+          return;
+        }
         skipNextPushRef.current = true;
         setIsSecurityAdminModalOpen(false);
-        setCurrentTab(PATH_TO_TAB[nextPath]);
+        setCurrentTab(mappedTab);
         return;
       }
 
@@ -1223,14 +1764,14 @@ export default function App() {
 
     window.addEventListener('popstate', handlePopState);
     return () => window.removeEventListener('popstate', handlePopState);
-  }, [user, hasPerm]);
+  }, [user, hasPerm, t]);
 
   if (isAuthLoading) {
     return (
       <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col items-center justify-center p-6 font-sans">
         <div className="w-10 h-10 border-4 border-sky-500/30 border-t-sky-400 rounded-full animate-spin mb-4" />
-        <p className="text-sm font-bold tracking-wide text-white">WHU Operational System</p>
-        <p className="text-xs text-sky-300/80 mt-1">PT Angkasa Pura Indonesia • Memverifikasi sesi aman...</p>
+        <p className="text-sm font-bold tracking-wide text-white">{t('login.systemTitle')}</p>
+        <p className="text-xs text-sky-300/80 mt-1">{t('app.verifyingSession')}</p>
       </div>
     );
   }
@@ -1239,80 +1780,101 @@ export default function App() {
     return <LoginPage />;
   }
 
+  const handleToggleDataMode = (mode: DashboardDataMode) => {
+    setDataMode(mode);
+    showToast(
+      mode === 'simulation'
+        ? 'Mode Simulasi aktif — menampilkan data uji coba.'
+        : 'Mode Live aktif — menampilkan data operasional resmi.'
+    );
+  };
+
+  const handleTabSelect = (tab: AppTab) => {
+    if (tab === 'notifications') {
+      setBroadcastReport(null);
+      setIsNotifModalOpen(true);
+      return;
+    }
+    if (tab === 'settings' && !hasPerm('Users.Manage')) {
+      showToast(t('errors.AUTH_FORBIDDEN'));
+      return;
+    }
+    if (
+      user?.role === 'Viewer' &&
+      (tab === 'patrol' || tab === 'occurrence' || tab === 'strike' || tab === 'vehicle' || tab === 'daily-report')
+    ) {
+      showToast('Akun Viewer hanya memiliki akses baca-saja.');
+      return;
+    }
+    if (editingItem && tab !== editingItem.type) {
+      setEditingItem(null);
+    }
+    setCurrentTab(tab as WorkspaceTab);
+  };
+
+  const isReportsHubTab =
+    currentTab === 'history' ||
+    currentTab === 'patrol' ||
+    currentTab === 'occurrence' ||
+    currentTab === 'strike' ||
+    currentTab === 'daily-report';
+
+  const isAnalyticsHubTab =
+    currentTab === 'wildlife-dashboard' ||
+    currentTab === 'analytics-map' ||
+    currentTab === 'whmp-risk' ||
+    currentTab.startsWith('weather-');
+
   return (
-    <div className="min-h-screen bg-[#F5F7FA] dark:bg-slate-950 flex font-sans text-[#0F172A] dark:text-slate-100 transition-colors duration-200">
+    <div className="min-h-screen bg-[var(--bg-page)] flex font-sans text-[var(--text-primary)] transition-colors duration-200">
       {/* Toast alert */}
       {toastMessage && (
-        <div className="fixed top-18 right-6 z-50 bg-slate-900 text-white px-4 py-3 rounded-xl shadow-xl border border-sky-500/30 flex items-center space-x-3 text-xs animate-in fade-in slide-in-from-top-3">
-          <div className="p-1 rounded bg-sky-500 text-slate-900">
+        <div className="fixed top-18 right-6 z-50 bg-slate-900 text-white px-4 py-3 rounded-xl shadow-xl border border-teal-500/30 flex items-center space-x-3 text-xs animate-in fade-in slide-in-from-top-3">
+          <div className="p-1 rounded bg-teal-500 text-slate-950">
             <CheckCircle2 className="w-4 h-4" />
           </div>
           <div>
-            <p className="font-bold">Notifikasi Sistem Operasional</p>
+            <p className="font-bold">{t('app.systemToastTitle')}</p>
             <p className="text-slate-300 text-[11px]">{toastMessage}</p>
           </div>
         </div>
       )}
 
-      {/* Left Sidebar Navigation (Desktop permanent + Mobile slide-over) */}
+      {/* Left Sidebar Navigation (Max 6 items, Desktop collapsible + Mobile slide-over) */}
       <Sidebar
         activeTab={currentTab}
-        setActiveTab={(tab) => {
-          if (tab === 'notifications') {
-            setBroadcastReport(null);
-            setIsNotifModalOpen(true);
-          } else {
-            if (editingItem && tab !== editingItem.type) {
-              setEditingItem(null);
-            }
-            setCurrentTab(tab);
-          }
-        }}
-        unreadCount={notificationLogs.length}
-        onOpenNotifications={() => {
-          setBroadcastReport(null);
-          setIsNotifModalOpen(true);
-        }}
-        onExportAllExcel={handleExportAllExcelGuarded}
-        isAdmin={isAdmin}
-        onOpenDutyRoster={() => handleOpenDutyRoster('calendar')}
-        onOpenUploadRoster={isAdmin || isSupervisor ? () => handleOpenDutyRoster('upload') : undefined}
-        onOpenGeminiAnalytics={() => setIsGeminiModalOpen(true)}
-        onOpenMonthlyDraft={isAdmin || isSupervisor ? () => setIsMonthlyDraftModalOpen(true) : undefined}
-        onOpenSecurityAdmin={hasPerm('Users.Manage') ? () => handleOpenAdminPanel('users') : undefined}
-        onOpenZoneConfig={hasPerm('Users.Manage') ? () => handleOpenAdminPanel('zones') : undefined}
-        onOpenKkopAdmin={hasPerm('Users.Manage') ? () => handleOpenAdminPanel('kkop') : undefined}
-        isDarkMode={isDarkMode}
-        onToggleDarkMode={toggleDarkMode}
+        setActiveTab={handleTabSelect}
         isOpenMobile={isMobileSidebarOpen}
         onCloseMobile={() => setIsMobileSidebarOpen(false)}
         isCollapsed={isSidebarCollapsed}
         onToggleCollapse={toggleSidebarCollapsed}
-        counts={{
-          patrols: patrolReports.length,
-          occurrences: occurrenceReports.length,
-          strikes: strikeReports.length,
-          vehicles: vehicleReports.length
-        }}
       />
 
       {/* Main Content Column */}
-      <div className="flex-1 flex flex-col min-w-0 min-h-screen">
-        {/* Main Navigation Top Bar (Max 56px, 1 Row) */}
+      <div className="flex-1 flex flex-col min-w-0 min-h-screen pb-16 lg:pb-0">
+        {isGmpQuotaExceeded && (
+          <div className="bg-amber-50 border-b border-amber-200 text-amber-900 px-4 py-2.5 text-xs md:text-sm text-center sticky top-0 z-50 shadow-sm">
+            <span>
+              Google Maps Platform quota reached. If you are the app owner, visit{' '}
+              <a
+                href="https://developers.google.com/maps/ai/ai-studio?utm_campaign=gmp_mcp_codeassist_v1_aistudio#quota_exceeded_errors"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="underline font-semibold text-amber-950 hover:text-amber-800"
+              >
+                maps developer site
+              </a>{' '}
+              for instructions to update your account.
+            </span>
+          </div>
+        )}
+
+        {/* Dark Navy Header */}
         <Header
           activeTab={currentTab}
-          setActiveTab={(tab) => {
-            if (tab === 'notifications') {
-              setBroadcastReport(null);
-              setIsNotifModalOpen(true);
-            } else {
-              if (editingItem && tab !== editingItem.type) {
-                setEditingItem(null);
-              }
-              setCurrentTab(tab);
-            }
-          }}
+          setActiveTab={handleTabSelect}
           unreadCount={notificationLogs.length}
+          onOpenSearch={() => setIsSearchModalOpen(true)}
           onOpenNotifications={() => {
             setBroadcastReport(null);
             setIsNotifModalOpen(true);
@@ -1322,6 +1884,7 @@ export default function App() {
           onOpenDutyRoster={() => handleOpenDutyRoster('calendar')}
           onOpenUploadRoster={isAdmin || isSupervisor ? () => handleOpenDutyRoster('upload') : undefined}
           onOpenGeminiAnalytics={() => setIsGeminiModalOpen(true)}
+          onOpenAskRegulation={() => openAskRegulation('ALL')}
           onOpenMonthlyDraft={isAdmin || isSupervisor ? () => setIsMonthlyDraftModalOpen(true) : undefined}
           onOpenSecurityAdmin={hasPerm('Users.Manage') ? () => handleOpenAdminPanel('users') : undefined}
           isDarkMode={isDarkMode}
@@ -1329,19 +1892,40 @@ export default function App() {
           onToggleMobileSidebar={() => setIsMobileSidebarOpen(prev => !prev)}
           syncStatus={syncStatus}
           lastSyncTime={lastSyncTime}
+          isOnline={isOnline}
+          dataMode={dataMode}
+          onToggleDataMode={handleToggleDataMode}
+          simulationCount={simulationCount}
         />
 
       {/* Main View Area with Tab Transitions */}
       <main className="flex-1 max-w-7xl w-full mx-auto p-3 sm:p-5 lg:p-6">
+        {isReportsHubTab && (
+          <LaporanHubBar
+            activeTab={currentTab}
+            onSelectTab={handleTabSelect}
+            onOpenSearch={() => setIsSearchModalOpen(true)}
+            onOpenMonthlyDraft={isAdmin || isSupervisor ? () => setIsMonthlyDraftModalOpen(true) : undefined}
+            onOpenUploadMonthly={isAdmin || isSupervisor ? () => setIsUploadMonthlyModalOpen(true) : undefined}
+          />
+        )}
+
+        {isAnalyticsHubTab && (
+          <AnalitikHubBar
+            activeTab={currentTab}
+            onSelectTab={handleTabSelect}
+          />
+        )}
+
         <div
           key={currentTab}
           className="tab-transition-enter"
         >
           <Suspense
             fallback={
-              <div className="flex items-center justify-center py-20 text-slate-500 dark:text-slate-400 gap-3 text-sm">
-                <div className="w-6 h-6 border-2 border-sky-500/30 border-t-sky-500 rounded-full animate-spin" />
-                <span>Memuat modul operasional...</span>
+              <div className="flex items-center justify-center py-20 text-[var(--text-secondary)] gap-3 text-sm">
+                <div className="w-6 h-6 border-2 border-teal-500/30 border-t-teal-500 rounded-full animate-spin" />
+                <span>{t('app.loadingModule')}</span>
               </div>
             }
           >
@@ -1351,8 +1935,13 @@ export default function App() {
                 occurrences={occurrenceReports}
                 strikes={strikeReports}
                 vehicles={vehicleReports}
+                dailyReports={dailyReports}
                 monthlyDocuments={monthlyDocuments}
                 onNavigateToForm={(type) => {
+                  if (user?.role === 'Viewer') {
+                    showToast('Akun Viewer hanya memiliki akses baca-saja.');
+                    return;
+                  }
                   setEditingItem(null);
                   setCurrentTab(type);
                 }}
@@ -1360,6 +1949,7 @@ export default function App() {
                 onOpenBroadcast={handleOpenBroadcast}
                 onOpenUploadMonthly={() => setIsUploadMonthlyModalOpen(true)}
                 onCreateReportWithLocation={handleCreateReportWithLocation}
+                onCreateStrikeForPeriod={handleCreateStrikeForPeriod}
                 onOpenDutyRoster={() => handleOpenDutyRoster('calendar')}
                 onOpenUploadRoster={() => handleOpenDutyRoster('upload')}
                 onOpenKkopAdmin={hasPerm('Users.Manage') ? () => handleOpenAdminPanel('kkop') : undefined}
@@ -1372,8 +1962,15 @@ export default function App() {
                 onNavigateToHistory={() => {
                   setEditingItem(null);
                   setPrefilledLocation(null);
+                  setPrefilledStrikePeriod(null);
                   setCurrentTab('history');
                 }}
+                onNavigateToAnalytics={() => setCurrentTab('wildlife-dashboard')}
+                syncStatus={syncStatus}
+                lastSyncTime={lastSyncTime}
+                isOnline={isOnline}
+                dataMode={dataMode}
+                onToggleDataMode={handleToggleDataMode}
               />
             )}
 
@@ -1383,6 +1980,9 @@ export default function App() {
                 isEditMode={editingItem?.type === 'patrol'}
                 existingReports={patrolReports}
                 isAdmin={isAdmin}
+                masterConfig={dailyMasterConfig}
+                regulations={regulations}
+                onOpenRegulationDetail={(regId) => openRegulationInLibrary(regId)}
                 onCancelEdit={handleCancelEdit}
                 onSaveReport={handleSavePatrol}
                 onOpenBroadcast={(rep) => handleOpenBroadcast('PATROL', rep)}
@@ -1415,6 +2015,10 @@ export default function App() {
                 }
                 isEditMode={editingItem?.type === 'occurrence'}
                 existingReports={occurrenceReports}
+                patrolReports={patrolReports}
+                regulations={regulations}
+                staleVerificationMonths={regulationLibraryConfig.staleVerificationMonths}
+                onOpenRegulationDetail={(regId) => openRegulationInLibrary(regId)}
                 onCancelEdit={handleCancelEdit}
                 onSaveReport={handleSaveOccurrence}
                 onOpenBroadcast={(rep) => handleOpenBroadcast('OCCURRENCE', rep)}
@@ -1443,10 +2047,25 @@ export default function App() {
                           distanceFromArpKm: prefilledLocation.distanceFromArpKm
                         }
                       } as WildlifeStrikeReport)
+                    : prefilledStrikePeriod
+                    ? ({
+                        hariTanggal: prefilledStrikePeriod.suggestedHariTanggal,
+                        statusLaporan: 'Final Report'
+                      } as WildlifeStrikeReport)
+                    : null
+                }
+                prefilledPeriodBanner={
+                  editingItem?.type !== 'strike' && prefilledStrikePeriod
+                    ? `Rekonsiliasi WSR: Melengkapi data "Strike belum ber-WSR" bulan ${prefilledStrikePeriod.monthName} ${prefilledStrikePeriod.year}. Sesuaikan tanggal kejadian & rincian, lalu simpan sebagai Final Report.`
                     : null
                 }
                 isEditMode={editingItem?.type === 'strike'}
                 existingReports={strikeReports}
+                patrolReports={patrolReports}
+                occurrenceReports={occurrenceReports}
+                regulations={regulations}
+                staleVerificationMonths={regulationLibraryConfig.staleVerificationMonths}
+                onOpenRegulationDetail={(regId) => openRegulationInLibrary(regId)}
                 onCancelEdit={handleCancelEdit}
                 onSaveReport={handleSaveStrike}
                 onOpenBroadcast={(rep) => handleOpenBroadcast('STRIKE', rep)}
@@ -1454,6 +2073,7 @@ export default function App() {
                 onNavigateToHistory={() => {
                   setEditingItem(null);
                   setPrefilledLocation(null);
+                  setPrefilledStrikePeriod(null);
                   setCurrentTab('history');
                 }}
               />
@@ -1464,6 +2084,7 @@ export default function App() {
                 initialData={editingItem?.type === 'vehicle' ? (editingItem.data as VehicleCheckReport) : null}
                 isEditMode={editingItem?.type === 'vehicle'}
                 existingReports={vehicleReports}
+                masterConfig={dailyMasterConfig}
                 onCancelEdit={handleCancelEdit}
                 onSaveReport={handleSaveVehicle}
                 onOpenBroadcast={(rep) => handleOpenBroadcast('VEHICLE', rep)}
@@ -1472,6 +2093,19 @@ export default function App() {
                   setEditingItem(null);
                   setCurrentTab('history');
                 }}
+              />
+            )}
+
+            {currentTab === 'daily-report' && (
+              <DailyReportWorkspace
+                reports={dailyReports}
+                vehicleReports={vehicleReports}
+                masterConfig={dailyMasterConfig}
+                currentUserId={user.id}
+                isAdmin={isAdmin}
+                onSaveReport={handleSaveDailyReport}
+                onDeleteReport={handleDeleteDailyReport}
+                onSaveMasterConfig={handleSaveDailyMasterConfig}
               />
             )}
 
@@ -1500,6 +2134,9 @@ export default function App() {
                 occurrences={occurrenceReports}
                 strikes={strikeReports}
                 monthlyDocuments={monthlyDocuments}
+                regulations={regulations}
+                staleVerificationMonths={regulationLibraryConfig.staleVerificationMonths}
+                onOpenRegulationDetail={(regId) => openRegulationInLibrary(regId)}
                 onNavigateToForm={(type) => {
                   setEditingItem(null);
                   setCurrentTab(type);
@@ -1513,10 +2150,44 @@ export default function App() {
                 patrols={patrolReports}
                 occurrences={occurrenceReports}
                 strikes={strikeReports}
+                regulations={regulations}
+                staleVerificationMonths={regulationLibraryConfig.staleVerificationMonths}
+                onOpenRegulationDetail={(regId) => openRegulationInLibrary(regId)}
                 onOpenReportForm={(type) => {
                   setEditingItem(null);
                   setCurrentTab(type);
                 }}
+              />
+            )}
+
+            {currentTab === 'analytics-map' && (
+              <AnalyticsMapWorkspace
+                patrols={patrolReports}
+                occurrences={occurrenceReports}
+                strikes={strikeReports}
+                kkopSurfaces={kkopSurfaces}
+                kkopConfig={kkopConfig}
+                dataMode={dataMode}
+                onPreviewReport={handlePreviewReport}
+                onCreateReportWithLocation={handleCreateReportWithLocation}
+                onOpenBroadcast={handleOpenBroadcast}
+                onOpenKkopAdmin={hasPerm('Users.Manage') ? () => handleOpenAdminPanel('kkop') : undefined}
+              />
+            )}
+
+            {currentTab === 'regulations' && (
+              <RegulationLibraryPage
+                regulations={regulations}
+                auditLogs={regulationAuditLogs}
+                libraryConfig={regulationLibraryConfig}
+                onOpenAskRegulation={(modFilter) => openAskRegulation(modFilter || 'ALL')}
+                focusRequest={regulationFocusRequest}
+              />
+            )}
+
+            {currentTab === 'settings' && hasPerm('Users.Manage') && (
+              <SettingsWorkspacePage
+                onOpenSecurityTab={(tab) => handleOpenAdminPanel(tab)}
               />
             )}
 
@@ -1545,15 +2216,15 @@ export default function App() {
           <div className="flex items-center gap-2 flex-wrap text-center sm:text-left">
             <span className="inline-flex items-center gap-1 font-semibold text-emerald-600 dark:text-emerald-400">
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
-              WHU Operational System
+              {t('login.systemTitle')}
             </span>
             <span>•</span>
-            <span>PT Angkasa Pura Indonesia (CGK Airside)</span>
+            <span>PT Angkasa Pura Indonesia ({BRAND_BADGE_TEXT})</span>
             <span>•</span>
             <span className="text-slate-400 dark:text-slate-500">Wildlife Hazard Management • ICAO Annex 14 &amp; Doc 9137</span>
           </div>
           <div className="flex items-center gap-2 text-[10px] text-slate-400 dark:text-slate-500 font-mono">
-            <span>Airside Safety VHF 118.1 MHz</span>
+            <span>ARFF · WHU VHF 118.1 MHz</span>
             {(isAdmin || isSupervisor) && (
               <>
                 <span>•</span>
@@ -1562,7 +2233,7 @@ export default function App() {
                   onClick={handleExportAllExcelGuarded}
                   className="text-sky-600 dark:text-sky-400 hover:underline cursor-pointer"
                 >
-                  Unduh Excel
+                  {t('app.downloadExcelShort')}
                 </button>
               </>
             )}
@@ -1586,6 +2257,15 @@ export default function App() {
             onClose={() => setIsNotifModalOpen(false)}
             currentReportForBroadcast={broadcastReport}
             onRecordBroadcastLog={handleAddNotificationLog}
+            recipients={recipients}
+            notificationLogs={notificationLogs}
+            masterConfig={dailyMasterConfig}
+            canManageRecipients={isAdmin}
+            onUpdateRecipients={handleUpdateRecipients}
+            onDeleteRecipient={async (id) => {
+              setRecipients((prev) => prev.filter((r) => r.id !== id));
+              await deleteRecipientFromFirestore(id);
+            }}
           />
         )}
 
@@ -1596,6 +2276,7 @@ export default function App() {
             reportType={previewData.type}
             reportData={previewData.data}
             sequentialDocNumber={previewData.sequentialDocNumber}
+            masterConfig={dailyMasterConfig}
             onOpenBroadcast={handleOpenBroadcast}
             onEditReport={handleEditReport}
             onSaveReportSignature={handleSaveReportSignature}
@@ -1620,7 +2301,7 @@ export default function App() {
             currentAnalysis={geminiAnalysis}
             onAnalysisUpdated={(newAnalysis) => {
               setGeminiAnalysis(newAnalysis);
-              showToast('Analisis Tren Gemini AI & rekomendasi mitigasi berhasil diperbarui!');
+              showToast(t('app.geminiUpdated'));
             }}
           />
         )}
@@ -1634,7 +2315,7 @@ export default function App() {
             strikes={strikeReports}
             onSavedToArchive={async (newDoc) => {
               setMonthlyDocuments(prev => [newDoc, ...prev.filter(d => d.id !== newDoc.id)]);
-              showToast(`Draft "${newDoc.title}" berhasil diarsipkan ke sistem Arsip Laporan Bulanan!`);
+              showToast(t('app.monthlyDraftArchived', { title: newDoc.title }));
               playNotificationSound();
               try {
                 await saveMonthlyDocumentToFirestore(newDoc);
@@ -1652,7 +2333,43 @@ export default function App() {
             initialTab={securityAdminTab}
           />
         )}
+
+        {isAskRegulationOpen && (
+          <AskRegulationModal
+            isOpen={isAskRegulationOpen}
+            onClose={() => setIsAskRegulationOpen(false)}
+            regulations={regulations}
+            initialModuleFilter={askRegulationFilter}
+            onOpenRegulationPage={(regId, highlightPage) => openRegulationInLibrary(regId, highlightPage)}
+          />
+        )}
       </Suspense>
+
+      {/* Global Search Modal */}
+      <GlobalSearchModal
+        isOpen={isSearchModalOpen}
+        onClose={() => setIsSearchModalOpen(false)}
+        patrols={patrolReports}
+        occurrences={occurrenceReports}
+        strikes={strikeReports}
+        vehicles={vehicleReports}
+        dailyReports={dailyReports}
+        dataMode={dataMode}
+        onSelectPreview={handlePreviewReport}
+        onOpenDailyReportTab={() => setCurrentTab('daily-report')}
+      />
+
+      {/* Mobile Bottom Navigation (< lg) */}
+      <MobileBottomNav
+        activeTab={currentTab}
+        onSelectTab={handleTabSelect}
+        onOpenAskRegulation={() => openAskRegulation('ALL')}
+        onOpenGeminiAnalytics={() => setIsGeminiModalOpen(true)}
+        onOpenDutyRoster={() => handleOpenDutyRoster('calendar')}
+        onExportAllExcel={isAdmin || isSupervisor ? handleExportAllExcelGuarded : undefined}
+        isDarkMode={isDarkMode}
+        onToggleDarkMode={toggleDarkMode}
+      />
 
       {/* PWA In-App Mobile Banner & Offline Indicator */}
       <PWAInstallButton variant="banner" />

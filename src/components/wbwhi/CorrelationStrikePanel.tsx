@@ -377,7 +377,7 @@ export const CorrelationStrikePanel: React.FC<CorrelationStrikePanelProps> = ({
                 <option value="2">Zona 2 (07L/25R)</option>
                 <option value="3">Zona 3 (06/24)</option>
                 <option value="4">Zona 4 (Taxiway/Apron)</option>
-                <option value="5">Zona 5 (Airside Facilities)</option>
+                <option value="5">Zona 5 (Fasilitas Operasional WHU)</option>
                 <option value="6">Zona 6 (Terminal/Buffer)</option>
               </select>
 

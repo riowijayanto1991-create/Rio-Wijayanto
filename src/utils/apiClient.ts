@@ -1,15 +1,28 @@
 import { auth, DEFAULT_AIRPORT_ID } from '../lib/firebase';
+import { getDeviceStoredLanguage, translateErrorCodeStatic } from '../i18n/translator';
 
 export class ApiRequestError extends Error {
   status: number;
   code: string;
+  errorParams?: Record<string, string | number>;
 
-  constructor(message: string, status = 0, code = 'API_ERROR') {
+  constructor(
+    message: string,
+    status = 0,
+    code = 'API_ERROR',
+    errorParams?: Record<string, string | number>
+  ) {
     super(message);
     this.name = 'ApiRequestError';
     this.status = status;
     this.code = code;
+    this.errorParams = errorParams;
   }
+}
+
+export function isJsonApiResponse(res: Response): boolean {
+  const ct = (res.headers.get('content-type') || '').toLowerCase();
+  return ct.includes('application/json');
 }
 
 export async function getFirebaseIdToken(forceRefresh = false): Promise<string | null> {
@@ -22,15 +35,45 @@ export async function getFirebaseIdToken(forceRefresh = false): Promise<string |
   }
 }
 
+export async function parseApiErrorMessage(res: Response, fallbackCode = 'API_SERVER_ERROR'): Promise<{
+  code: string;
+  params?: Record<string, string | number>;
+  message: string;
+}> {
+  const lang = getDeviceStoredLanguage();
+  let errorCode = fallbackCode;
+  let errorParams: Record<string, string | number> | undefined;
+  let rawMessage = '';
+  try {
+    const parsed = await res.clone().json();
+    if (parsed?.errorCode) errorCode = String(parsed.errorCode);
+    if (parsed?.errorParams && typeof parsed.errorParams === 'object') {
+      errorParams = parsed.errorParams as Record<string, string | number>;
+    }
+    if (parsed?.message) rawMessage = String(parsed.message);
+    else if (parsed?.error) rawMessage = String(parsed.error);
+  } catch {
+    // fallback below
+  }
+  const translated = translateErrorCodeStatic(
+    lang,
+    errorCode,
+    rawMessage || undefined,
+    errorParams || { code: res.status }
+  );
+  return { code: errorCode, params: errorParams, message: translated };
+}
+
 export async function authFetch(
   url: string,
   options: RequestInit & { airportId?: string; skipAuthErrorEvent?: boolean } = {}
 ): Promise<Response> {
+  const lang = getDeviceStoredLanguage();
   if (typeof navigator !== 'undefined' && !navigator.onLine) {
     throw new ApiRequestError(
-      'Tidak ada koneksi internet. Periksa jaringan Anda lalu coba lagi.',
+      translateErrorCodeStatic(lang, 'API_OFFLINE'),
       0,
-      'OFFLINE'
+      'API_OFFLINE'
     );
   }
 
@@ -40,9 +83,9 @@ export async function authFetch(
       window.dispatchEvent(new CustomEvent('whu:auth-required'));
     }
     throw new ApiRequestError(
-      'Anda belum masuk ke sistem. Silakan login terlebih dahulu.',
+      translateErrorCodeStatic(lang, 'AUTH_NOT_AUTHENTICATED'),
       401,
-      'NOT_AUTHENTICATED'
+      'AUTH_NOT_AUTHENTICATED'
     );
   }
 
@@ -55,17 +98,23 @@ export async function authFetch(
   }
 
   const doFetch = async (hdrs: Headers) => {
+    const useInternalAbort = !options.signal && typeof AbortController !== 'undefined';
+    const controller = useInternalAbort ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), 15000) : undefined;
     try {
       return await fetch(url, {
         ...options,
-        headers: hdrs
+        headers: hdrs,
+        signal: options.signal || controller?.signal
       });
     } catch {
       throw new ApiRequestError(
-        'Gagal terhubung ke server WHU. Pastikan koneksi internet aktif.',
+        translateErrorCodeStatic(lang, 'API_NETWORK_ERROR'),
         0,
-        'NETWORK_ERROR'
+        'API_NETWORK_ERROR'
       );
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
     }
   };
 
@@ -82,41 +131,25 @@ export async function authFetch(
   }
 
   if (res.status === 401) {
-    let serverMsg = 'Sesi Anda telah habis atau tidak valid. Silakan login kembali.';
-    try {
-      const parsed = await res.clone().json();
-      if (parsed?.error) serverMsg = String(parsed.error);
-    } catch {
-      // keep default Indonesian message
-    }
+    const parsedErr = await parseApiErrorMessage(res, 'AUTH_SESSION_EXPIRED');
     if (!options.skipAuthErrorEvent && typeof window !== 'undefined') {
       window.dispatchEvent(
-        new CustomEvent('whu:session-expired', { detail: { message: serverMsg } })
+        new CustomEvent('whu:session-expired', {
+          detail: { message: parsedErr.message, errorCode: parsedErr.code, errorParams: parsedErr.params }
+        })
       );
     }
-    throw new ApiRequestError(serverMsg, 401, 'SESSION_EXPIRED');
+    throw new ApiRequestError(parsedErr.message, 401, parsedErr.code, parsedErr.params);
   }
 
   if (res.status === 403) {
-    let serverMsg = 'Akses ditolak. Peran akun Anda tidak memiliki izin untuk tindakan ini.';
-    try {
-      const parsed = await res.clone().json();
-      if (parsed?.error) serverMsg = String(parsed.error);
-    } catch {
-      // keep default
-    }
-    throw new ApiRequestError(serverMsg, 403, 'FORBIDDEN');
+    const parsedErr = await parseApiErrorMessage(res, 'AUTH_FORBIDDEN');
+    throw new ApiRequestError(parsedErr.message, 403, parsedErr.code, parsedErr.params);
   }
 
   if (res.status === 429) {
-    let serverMsg = 'Batas pemakaian layanan AI telah tercapai. Silakan tunggu beberapa saat.';
-    try {
-      const parsed = await res.clone().json();
-      if (parsed?.error) serverMsg = String(parsed.error);
-    } catch {
-      // keep default
-    }
-    throw new ApiRequestError(serverMsg, 429, 'RATE_LIMIT_EXCEEDED');
+    const parsedErr = await parseApiErrorMessage(res, 'API_RATE_LIMIT');
+    throw new ApiRequestError(parsedErr.message, 429, parsedErr.code, parsedErr.params);
   }
 
   return res;

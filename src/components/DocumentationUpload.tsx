@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { 
   Camera, 
   Upload, 
@@ -10,6 +10,8 @@ import {
   CheckCircle2,
   ZoomIn
 } from 'lucide-react';
+import { CameraCaptureModal } from './CameraCaptureModal';
+import { useI18n } from '../i18n/I18nContext';
 
 interface DocumentationUploadProps {
   photos: string[];
@@ -22,6 +24,8 @@ interface DocumentationUploadProps {
   subtitle?: string;
   placeholderKeterangan?: string;
   themeColor?: 'sky' | 'amber' | 'red' | 'teal';
+  captureContextLabel?: string;
+  openCameraNonce?: number;
 }
 
 /**
@@ -33,15 +37,15 @@ export const compressImageFile = (file: File): Promise<string> => {
   return new Promise((resolve, reject) => {
     // Check if valid image
     if (!file.type.startsWith('image/')) {
-      reject(new Error('File bukan gambar yang valid'));
+      reject(new Error('INVALID_IMAGE_FILE'));
       return;
     }
 
     const reader = new FileReader();
-    reader.onerror = () => reject(new Error('Gagal membaca file gambar'));
+    reader.onerror = () => reject(new Error('READ_IMAGE_FAILED'));
     reader.onload = (e) => {
       const img = new Image();
-      img.onerror = () => reject(new Error('Gagal memproses gambar'));
+      img.onerror = () => reject(new Error('PROCESS_IMAGE_FAILED'));
       img.onload = () => {
         const MAX_DIMENSION = 1280;
         let width = img.width;
@@ -91,19 +95,59 @@ export const DocumentationUpload: React.FC<DocumentationUploadProps> = ({
   onKeteranganChange,
   maxPhotos = 5,
   sectionNumber,
-  title = 'DOKUMENTASI & FOTO LAPANGAN',
-  subtitle = 'Unggah hingga maksimal 5 foto bukti dokumentasi fisik di lapangan.',
-  placeholderKeterangan = 'Deskripsi dokumentasi (misal: Foto 1: Bangkai satwa liar di runway 25L, Foto 2: Pengusiran dengan sirine)...',
-  themeColor = 'sky'
+  title,
+  subtitle,
+  placeholderKeterangan,
+  themeColor = 'sky',
+  captureContextLabel,
+  openCameraNonce = 0
 }) => {
+  const { t } = useI18n();
+  const resolvedTitle = title ?? t('forms.upload.defaultTitle');
+  const resolvedSubtitle = subtitle ?? t('forms.upload.defaultSubtitle');
+  const resolvedPlaceholder = placeholderKeterangan ?? t('forms.upload.defaultPlaceholder');
+
   const [isDragging, setIsDragging] = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [previewModalIndex, setPreviewModalIndex] = useState<number | null>(null);
+  const [isCameraModalOpen, setIsCameraModalOpen] = useState<boolean>(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const cameraInputRef = useRef<HTMLInputElement>(null);
+  const photosRef = useRef<string[]>(photos);
+  photosRef.current = photos;
 
   const remainingSlots = Math.max(0, maxPhotos - photos.length);
+
+  useEffect(() => {
+    if (openCameraNonce <= 0) return;
+    setErrorMessage(null);
+    if (photosRef.current.length >= maxPhotos) {
+      setErrorMessage(t('forms.upload.maxReachedError', { max: maxPhotos }));
+      return;
+    }
+    setIsCameraModalOpen(true);
+  }, [openCameraNonce, maxPhotos, t]);
+
+  const handleOpenLiveCamera = () => {
+    setErrorMessage(null);
+    if (photosRef.current.length >= maxPhotos) {
+      setErrorMessage(t('forms.upload.maxReachedError', { max: maxPhotos }));
+      return;
+    }
+    setIsCameraModalOpen(true);
+  };
+
+  const handleCameraCaptured = (dataUrl: string) => {
+    const current = photosRef.current;
+    if (current.length >= maxPhotos) {
+      setErrorMessage(t('forms.upload.maxReachedError', { max: maxPhotos }));
+      return;
+    }
+    const next = [...current, dataUrl];
+    photosRef.current = next;
+    onPhotosChange(next);
+  };
 
   // Theme styling helpers
   const themeClasses = {
@@ -152,13 +196,13 @@ export const DocumentationUpload: React.FC<DocumentationUploadProps> = ({
     if (fileArray.length === 0) return;
 
     if (photos.length >= maxPhotos) {
-      setErrorMessage(`Batas maksimal ${maxPhotos} foto telah tercapai. Hapus foto sebelum mengunggah yang baru.`);
+      setErrorMessage(t('forms.upload.maxReachedError', { max: maxPhotos }));
       return;
     }
 
     const allowedFiles = fileArray.slice(0, remainingSlots);
     if (fileArray.length > remainingSlots) {
-      setErrorMessage(`Hanya ${remainingSlots} foto yang ditambahkan karena batas maksimal adalah ${maxPhotos} foto.`);
+      setErrorMessage(t('forms.upload.partialAddedError', { remaining: remainingSlots, max: maxPhotos }));
     }
 
     setIsProcessing(true);
@@ -166,7 +210,7 @@ export const DocumentationUpload: React.FC<DocumentationUploadProps> = ({
       const processedDataUrls: string[] = [];
       for (const file of allowedFiles) {
         if (!file.type.startsWith('image/')) {
-          setErrorMessage('Beberapa berkas dilewati karena bukan berkas gambar yang didukung.');
+          setErrorMessage(t('forms.upload.skippedNonImage'));
           continue;
         }
         const compressed = await compressImageFile(file);
@@ -176,11 +220,8 @@ export const DocumentationUpload: React.FC<DocumentationUploadProps> = ({
       if (processedDataUrls.length > 0) {
         onPhotosChange([...photos, ...processedDataUrls]);
       }
-    } catch (err: any) {
-      setErrorMessage(
-        err?.message ||
-          'Gagal mengakses atau memproses foto. Pastikan izin Kamera & Penyimpanan diaktifkan pada pengaturan browser.'
-      );
+    } catch {
+      setErrorMessage(t('forms.upload.processError'));
     } finally {
       setIsProcessing(false);
       if (fileInputRef.current) {
@@ -226,23 +267,23 @@ export const DocumentationUpload: React.FC<DocumentationUploadProps> = ({
         <div className="flex items-center gap-2">
           <Camera className="w-4 h-4 text-slate-700 shrink-0" />
           <span className={`text-sm font-bold ${themeClasses.textHeader}`}>
-            {sectionNumber ? `${sectionNumber}. ` : ''}{title}
+            {sectionNumber ? `${sectionNumber}. ` : ''}{resolvedTitle}
           </span>
         </div>
         <div className="flex items-center gap-2">
           <span className={`text-xs px-2.5 py-0.5 rounded-full font-bold border font-mono ${themeClasses.badge}`}>
-            {photos.length} / {maxPhotos} Foto
+            {t('forms.upload.photoCounter', { current: photos.length, max: maxPhotos })}
           </span>
           {photos.length >= maxPhotos && (
             <span className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-300 flex items-center gap-1">
-              <CheckCircle2 className="w-3 h-3" /> Maksimal Tercapai
+              <CheckCircle2 className="w-3 h-3" /> {t('forms.upload.maxReachedBadge')}
             </span>
           )}
         </div>
       </div>
 
       <p className="text-xs text-slate-500 -mt-2">
-        {subtitle}
+        {resolvedSubtitle}
       </p>
 
       {/* Error / Notification Banner */}
@@ -264,7 +305,7 @@ export const DocumentationUpload: React.FC<DocumentationUploadProps> = ({
       {photos.length > 0 && (
         <div className="space-y-2">
           <label className="block text-xs font-bold text-slate-700">
-            Foto Terunggah ({photos.length} item) :
+            {t('forms.upload.uploadedCount', { count: photos.length })}
           </label>
           <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-3">
             {photos.map((url, idx) => (
@@ -274,13 +315,13 @@ export const DocumentationUpload: React.FC<DocumentationUploadProps> = ({
               >
                 <img 
                   src={url} 
-                  alt={`Dokumentasi ${idx + 1}`}
+                  alt={t('forms.upload.photoIndex', { index: idx + 1 })}
                   className="w-full h-full object-cover"
                 />
 
                 {/* Index badge */}
                 <div className="absolute top-1.5 left-1.5 bg-slate-900/80 text-white font-mono text-[10px] font-bold px-1.5 py-0.5 rounded shadow">
-                  Foto {idx + 1}
+                  {t('forms.upload.photoIndex', { index: idx + 1 })}
                 </div>
 
                 {/* Overlay actions */}
@@ -289,7 +330,7 @@ export const DocumentationUpload: React.FC<DocumentationUploadProps> = ({
                     type="button"
                     onClick={() => setPreviewModalIndex(idx)}
                     className="p-1.5 bg-white/90 hover:bg-white text-slate-800 rounded-full transition shadow hover:scale-105 cursor-pointer"
-                    title="Perbesar Foto"
+                    title={t('forms.upload.zoomPhotoTitle')}
                   >
                     <ZoomIn className="w-4 h-4 text-sky-700" />
                   </button>
@@ -297,7 +338,7 @@ export const DocumentationUpload: React.FC<DocumentationUploadProps> = ({
                     type="button"
                     onClick={() => handleRemovePhoto(idx)}
                     className="p-1.5 bg-rose-600 hover:bg-rose-700 text-white rounded-full transition shadow hover:scale-105 cursor-pointer"
-                    title="Hapus Foto"
+                    title={t('forms.upload.deletePhotoTitle')}
                   >
                     <Trash2 className="w-4 h-4" />
                   </button>
@@ -316,7 +357,7 @@ export const DocumentationUpload: React.FC<DocumentationUploadProps> = ({
               >
                 <ImageIcon className="w-5 h-5 mb-1 text-slate-300" />
                 <span className="text-[10px] font-medium text-slate-400">
-                  Slot Foto {photos.length + slotIdx + 1}
+                  {t('forms.upload.emptySlot', { index: photos.length + slotIdx + 1 })}
                 </span>
               </div>
             ))}
@@ -373,21 +414,21 @@ export const DocumentationUpload: React.FC<DocumentationUploadProps> = ({
           <div className="space-y-2">
             <p className="text-xs font-bold text-slate-800">
               {isProcessing
-                ? 'Mengompres & memproses foto...'
-                : 'Ambil foto langsung dari kamera HP atau pilih dari galeri'}
+                ? t('forms.upload.processingText')
+                : t('forms.upload.dropHint')}
             </p>
             <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
               <button
                 type="button"
                 onClick={(e) => {
                   e.stopPropagation();
-                  cameraInputRef.current?.click();
+                  handleOpenLiveCamera();
                 }}
                 disabled={isProcessing}
                 className={`px-4 py-2 min-h-[44px] rounded-lg text-xs font-bold flex items-center gap-1.5 shadow-xs transition cursor-pointer ${themeClasses.buttonBg}`}
               >
                 <Camera className="w-4 h-4" />
-                <span>Ambil Foto (Kamera)</span>
+                <span>{t('forms.takePhoto')}</span>
               </button>
               <button
                 type="button"
@@ -399,21 +440,21 @@ export const DocumentationUpload: React.FC<DocumentationUploadProps> = ({
                 className="px-4 py-2 min-h-[44px] rounded-lg text-xs font-bold bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 flex items-center gap-1.5 shadow-2xs transition cursor-pointer"
               >
                 <Upload className="w-4 h-4" />
-                <span>Pilih dari Galeri</span>
+                <span>{t('forms.upload.pickFromGallery')}</span>
               </button>
             </div>
             <p className="text-[11px] text-slate-500">
-              Format: JPG, PNG, atau WebP (Maksimal {maxPhotos} foto • Tersisa {remainingSlots} slot).
+              {t('forms.upload.formatHint', { max: maxPhotos, remaining: remainingSlots })}
             </p>
             <p className="text-[10px] text-slate-400">
-              Foto otomatis dikompresi sebelum disimpan/diunggah untuk menghemat kuota seluler &amp; menjaga ketajaman PDF.
+              {t('forms.upload.compressHint')}
             </p>
           </div>
         </div>
       ) : (
         <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg text-center text-xs text-slate-500 flex items-center justify-center gap-1.5">
           <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-          <span>Batas maksimal <strong>5 foto dokumentasi</strong> telah terunggah secara lengkap.</span>
+          <span>{t('forms.upload.allSlotsFilled', { max: maxPhotos })}</span>
         </div>
       )}
 
@@ -421,13 +462,13 @@ export const DocumentationUpload: React.FC<DocumentationUploadProps> = ({
       {onKeteranganChange && (
         <div className="space-y-1">
           <label className="block text-xs font-bold text-slate-700">
-            Keterangan &amp; Catatan Dokumentasi :
+            {t('forms.upload.notesLabel')}
           </label>
           <textarea
             value={keterangan}
             onChange={(e) => onKeteranganChange(e.target.value)}
             rows={2}
-            placeholder={placeholderKeterangan}
+            placeholder={resolvedPlaceholder}
             className={`w-full p-2.5 border border-slate-300 rounded-lg text-xs text-slate-800 placeholder-slate-400 outline-hidden transition ${themeClasses.activeRing} focus:ring-1 focus:border-transparent`}
           />
         </div>
@@ -448,7 +489,7 @@ export const DocumentationUpload: React.FC<DocumentationUploadProps> = ({
               <div className="flex items-center gap-2">
                 <ImageIcon className="w-4 h-4 text-sky-400" />
                 <span className="text-xs font-bold font-mono">
-                  Pratinjau Foto {previewModalIndex + 1} dari {photos.length}
+                  {t('forms.upload.previewTitle', { current: previewModalIndex + 1, total: photos.length })}
                 </span>
               </div>
               <div className="flex items-center gap-2">
@@ -457,7 +498,7 @@ export const DocumentationUpload: React.FC<DocumentationUploadProps> = ({
                   onClick={() => handleRemovePhoto(previewModalIndex)}
                   className="px-2.5 py-1 bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold rounded flex items-center gap-1 transition cursor-pointer"
                 >
-                  <Trash2 className="w-3.5 h-3.5" /> Hapus Foto
+                  <Trash2 className="w-3.5 h-3.5" /> {t('forms.upload.deletePhotoTitle')}
                 </button>
                 <button
                   type="button"
@@ -473,14 +514,14 @@ export const DocumentationUpload: React.FC<DocumentationUploadProps> = ({
             <div className="p-3 bg-slate-100 flex items-center justify-center overflow-auto max-h-[75vh]">
               <img 
                 src={photos[previewModalIndex]} 
-                alt={`Pratinjau Foto ${previewModalIndex + 1}`}
+                alt={t('forms.upload.previewTitle', { current: previewModalIndex + 1, total: photos.length })}
                 className="max-h-[70vh] max-w-full object-contain rounded border border-slate-300 shadow-sm"
               />
             </div>
 
             {/* Modal Footer */}
             <div className="p-3 bg-white border-t border-slate-200 flex items-center justify-between text-xs text-slate-600">
-              <span>Gunakan tombol panah atau tutup untuk kembali ke formulir.</span>
+              <span>{t('forms.upload.previewFooterHint')}</span>
               <div className="flex items-center gap-2">
                 {previewModalIndex > 0 && (
                   <button
@@ -488,7 +529,7 @@ export const DocumentationUpload: React.FC<DocumentationUploadProps> = ({
                     onClick={() => setPreviewModalIndex(previewModalIndex - 1)}
                     className="px-2.5 py-1 border border-slate-300 rounded hover:bg-slate-50 cursor-pointer font-medium"
                   >
-                    ← Sebelumnya
+                    {t('forms.upload.prevBtn')}
                   </button>
                 )}
                 {previewModalIndex < photos.length - 1 && (
@@ -497,7 +538,7 @@ export const DocumentationUpload: React.FC<DocumentationUploadProps> = ({
                     onClick={() => setPreviewModalIndex(previewModalIndex + 1)}
                     className="px-2.5 py-1 border border-slate-300 rounded hover:bg-slate-50 cursor-pointer font-medium"
                   >
-                    Selanjutnya →
+                    {t('forms.upload.nextBtn')}
                   </button>
                 )}
               </div>
@@ -505,6 +546,18 @@ export const DocumentationUpload: React.FC<DocumentationUploadProps> = ({
           </div>
         </div>
       )}
+
+      {/* Live Device Camera Modal */}
+      <CameraCaptureModal
+        isOpen={isCameraModalOpen}
+        onClose={() => setIsCameraModalOpen(false)}
+        onCapturePhoto={handleCameraCaptured}
+        onFallbackSystemCamera={() => cameraInputRef.current?.click()}
+        remainingSlots={remainingSlots}
+        maxPhotos={maxPhotos}
+        currentPhotoCount={photos.length}
+        contextLabel={captureContextLabel || resolvedTitle}
+      />
     </div>
   );
 };

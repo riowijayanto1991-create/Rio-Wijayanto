@@ -35,6 +35,8 @@ import {
   computeZoneSummaries,
   computeSpeciesCrossZoneRecap,
   computeTotalPopulasiFromFindings,
+  computeDistinctSpeciesCount,
+  checkPelumpuhanLethalMismatch,
   deriveZoneStatus,
   upsertZoneFinding,
   countCompletedZones,
@@ -42,6 +44,14 @@ import {
   getHighCountWarnings,
   HIGH_COUNT_WARNING_THRESHOLD
 } from '../utils/patrolZoneCalculator';
+import { useI18n } from '../i18n/I18nContext';
+import {
+  formatZoneDisplayName,
+  formatSpeciesDisplay,
+  matchesSpeciesQuery,
+  getDomainLabel
+} from '../i18n/domainCodes';
+import { formatLocaleNumber } from '../utils/i18nFormat';
 
 interface PatrolZoneObservationSectionProps {
   zones: ZoneConfigItem[];
@@ -54,7 +64,19 @@ interface PatrolZoneObservationSectionProps {
   canManageZoneConfig?: boolean;
   onOpenZoneConfigAdmin?: () => void;
   validationErrors?: Array<{ zoneId: number; zoneName: string; message: string }>;
+  totalLethal?: number;
 }
+
+const SISI_QUICK_CHIPS = [
+  'Sisi Selatan',
+  'Sisi Utara',
+  'Sisi Barat',
+  'Sisi Timur',
+  'Centerline',
+  'Threshold',
+  'Infield',
+  'Approach'
+];
 
 interface UndoSnapshot {
   label: string;
@@ -80,8 +102,26 @@ export const PatrolZoneObservationSection: React.FC<PatrolZoneObservationSection
   onChangeZoneState,
   canManageZoneConfig = false,
   onOpenZoneConfigAdmin,
-  validationErrors = []
+  validationErrors = [],
+  totalLethal = 0
 }) => {
+  const { lang, t, speciesOverrides } = useI18n();
+  const getZoneLabel = (zoneId: number) => (lang === 'en' ? `Zone ${zoneId}` : `Zona ${zoneId}`);
+
+  const resolveSpeciesLabel = (speciesId: string | undefined, speciesNama: string): string => {
+    const matched = SPECIES_CATALOG_OPTIONS.find(
+      (s) => (speciesId && s.id === speciesId) || s.nama.toLowerCase() === (speciesNama || '').trim().toLowerCase()
+    );
+    if (matched) {
+      return formatSpeciesDisplay(
+        { id: matched.id, nama: matched.nama, namaIlmiah: matched.namaIlmiah },
+        lang,
+        speciesOverrides
+      );
+    }
+    return speciesNama;
+  };
+
   const activeZones = useMemo(() => getSortedActiveZones(zones), [zones]);
 
   // Strictly 1 expanded zone accordion at a time
@@ -93,6 +133,7 @@ export const PatrolZoneObservationSection: React.FC<PatrolZoneObservationSection
   const [speciesDropdownOpenZone, setSpeciesDropdownOpenZone] = useState<number | null>(null);
   const [speciesSearchByZone, setSpeciesSearchByZone] = useState<Record<number, string>>({});
   const [selectedSubAreaByZone, setSelectedSubAreaByZone] = useState<Record<number, string>>({});
+  const [draftSisiByZone, setDraftSisiByZone] = useState<Record<number, string>>({});
   const [draftCountByZone, setDraftCountByZone] = useState<Record<number, number>>({});
   const [draftBehaviorByZone, setDraftBehaviorByZone] = useState<Record<number, ObservationBehavior | ''>>({});
   const [draftNoteByZone, setDraftNoteByZone] = useState<Record<number, string>>({});
@@ -118,8 +159,18 @@ export const PatrolZoneObservationSection: React.FC<PatrolZoneObservationSection
     [zoneFindings]
   );
 
+  const distinctSpeciesCount = useMemo(
+    () => computeDistinctSpeciesCount(zoneFindings),
+    [zoneFindings]
+  );
+
+  const pelumpuhanMismatch = useMemo(
+    () => checkPelumpuhanLethalMismatch(zoneFindings, [], totalLethal),
+    [zoneFindings, totalLethal]
+  );
+
   const completedCount = useMemo(() => countCompletedZones(summaries), [summaries]);
-  const highWarnings = useMemo(() => getHighCountWarnings(zoneFindings), [zoneFindings]);
+  const highWarnings = useMemo(() => getHighCountWarnings(zoneFindings, lang), [zoneFindings, lang]);
 
   const jumpToZone = (zoneId: number) => {
     setOpenZoneId(zoneId);
@@ -179,11 +230,12 @@ export const PatrolZoneObservationSection: React.FC<PatrolZoneObservationSection
     const currentStatus = deriveZoneStatus(entry, findingsInZone);
 
     if (findingsInZone.length > 0) {
+      const zName = getZoneLabel(zone.id);
       setPendingConfirm({
         type: 'reset_zone_to_nihil',
         zoneId: zone.id,
-        title: `Ubah Zona ${zone.id} menjadi Nihil (0 ekor)?`,
-        description: `${findingsInZone.length} baris temuan di Zona ${zone.id} akan dihapus. Anda dapat menggunakan tombol "Urungkan" setelahnya.`
+        title: t('forms.zones.confirmResetNoneTitle', { zone: zName }),
+        description: t('forms.zones.confirmResetNoneDesc', { count: findingsInZone.length, zone: zName })
       });
       return;
     }
@@ -198,11 +250,12 @@ export const PatrolZoneObservationSection: React.FC<PatrolZoneObservationSection
     const currentStatus = deriveZoneStatus(entry, findingsInZone);
 
     if (findingsInZone.length > 0) {
+      const zName = getZoneLabel(zone.id);
       setPendingConfirm({
         type: 'reset_zone_to_tidak_diamati',
         zoneId: zone.id,
-        title: `Tandai Zona ${zone.id} sebagai Tidak Diamati?`,
-        description: `${findingsInZone.length} baris temuan di Zona ${zone.id} akan dihapus dan Anda wajib mengisi alasan tidak diamati.`
+        title: t('forms.zones.confirmResetNotObsTitle', { zone: zName }),
+        description: t('forms.zones.confirmResetNotObsDesc', { count: findingsInZone.length, zone: zName })
       });
       return;
     }
@@ -217,10 +270,14 @@ export const PatrolZoneObservationSection: React.FC<PatrolZoneObservationSection
   const handleConfirmAction = () => {
     if (!pendingConfirm) return;
     const { type, zoneId, findingId } = pendingConfirm;
+    const zName = getZoneLabel(zoneId);
 
     if (type === 'delete_row' && findingId) {
       const removed = zoneFindings.find((f) => f.id === findingId);
-      pushUndo(`Penghapusan ${removed?.speciesNama || 'baris temuan'} di Zona ${zoneId}`);
+      const removedLabel = removed
+        ? resolveSpeciesLabel(removed.speciesId, removed.speciesNama)
+        : t('forms.zones.findingRowFallback');
+      pushUndo(t('forms.zones.undoDeleteLabel', { species: removedLabel, zone: zName }));
       const nextFindings = zoneFindings.filter((f) => f.id !== findingId);
       const stillHasRows = nextFindings.some((f) => f.zoneId === zoneId && f.count >= 1);
       const nextEntries = stillHasRows
@@ -228,7 +285,7 @@ export const PatrolZoneObservationSection: React.FC<PatrolZoneObservationSection
         : buildPatchedEntries(zoneEntries, zoneId, { status: 'belum' });
       commitZoneState(nextEntries, nextFindings);
     } else if (type === 'reset_zone_to_nihil') {
-      pushUndo(`Reset temuan Zona ${zoneId} menjadi Nihil`);
+      pushUndo(t('forms.zones.undoResetNoneLabel', { zone: zName }));
       const nextFindings = zoneFindings.filter((f) => f.zoneId !== zoneId);
       const nextEntries = buildPatchedEntries(zoneEntries, zoneId, {
         status: 'nihil',
@@ -236,7 +293,7 @@ export const PatrolZoneObservationSection: React.FC<PatrolZoneObservationSection
       });
       commitZoneState(nextEntries, nextFindings);
     } else if (type === 'reset_zone_to_tidak_diamati') {
-      pushUndo(`Reset temuan Zona ${zoneId} menjadi Tidak diamati`);
+      pushUndo(t('forms.zones.undoResetNotObsLabel', { zone: zName }));
       const nextFindings = zoneFindings.filter((f) => f.zoneId !== zoneId);
       const nextEntries = buildPatchedEntries(zoneEntries, zoneId, {
         status: 'tidak_diamati',
@@ -255,7 +312,7 @@ export const PatrolZoneObservationSection: React.FC<PatrolZoneObservationSection
     const speciesId = chosenSpecies?.id || (queryFallback ? `custom-${queryFallback.toLowerCase().replace(/\s+/g, '-')}` : '');
 
     if (!speciesNama) {
-      setMergeFeedback({ zoneId: zone.id, message: 'Pilih atau ketik jenis satwa terlebih dahulu.' });
+      setMergeFeedback({ zoneId: zone.id, message: t('forms.zones.selectSpeciesErr') });
       return;
     }
 
@@ -264,11 +321,12 @@ export const PatrolZoneObservationSection: React.FC<PatrolZoneObservationSection
     const chosenSubObj = activeSubAreas.find((sa) => sa.id === chosenSubId);
 
     if (zone.subAreaWajib && activeSubAreas.length > 0 && !chosenSubId) {
-      setMergeFeedback({ zoneId: zone.id, message: 'Sub-area wajib dipilih untuk zona ini sebelum menambah temuan.' });
+      setMergeFeedback({ zoneId: zone.id, message: t('forms.zones.subAreaRequiredErr') });
       return;
     }
 
     const countVal = Math.max(1, Math.floor(Number(draftCountByZone[zone.id]) || 1));
+    const sisiVal = (draftSisiByZone[zone.id] || '').trim();
     const behavior = draftBehaviorByZone[zone.id] || '';
     const note = (draftNoteByZone[zone.id] || '').trim();
 
@@ -276,6 +334,7 @@ export const PatrolZoneObservationSection: React.FC<PatrolZoneObservationSection
       zoneId: zone.id,
       subAreaId: chosenSubObj?.id || undefined,
       subAreaNama: chosenSubObj?.nama || undefined,
+      sisi: sisiVal || undefined,
       speciesId,
       speciesNama,
       count: countVal,
@@ -290,6 +349,7 @@ export const PatrolZoneObservationSection: React.FC<PatrolZoneObservationSection
     commitZoneState(nextEntries, result.findings);
 
     setDraftCountByZone((prev) => ({ ...prev, [zone.id]: 1 }));
+    setDraftSisiByZone((prev) => ({ ...prev, [zone.id]: '' }));
     setDraftNoteByZone((prev) => ({ ...prev, [zone.id]: '' }));
     setDraftBehaviorByZone((prev) => ({ ...prev, [zone.id]: '' }));
     setSelectedSpeciesByZone((prev) => ({ ...prev, [zone.id]: null }));
@@ -297,9 +357,14 @@ export const PatrolZoneObservationSection: React.FC<PatrolZoneObservationSection
     setSpeciesDropdownOpenZone(null);
 
     if (result.merged) {
+      const displaySp = resolveSpeciesLabel(speciesId, speciesNama);
       setMergeFeedback({
         zoneId: zone.id,
-        message: `${speciesNama}${chosenSubObj ? ` (${chosenSubObj.nama})` : ''} sudah tercatat di zona ini — jumlah ditambahkan otomatis (+${countVal}).`
+        message: t('forms.zones.mergedFeedback', {
+          species: displaySp,
+          subArea: chosenSubObj ? ` (${chosenSubObj.nama})` : '',
+          count: countVal
+        })
       });
     } else {
       setMergeFeedback(null);
@@ -332,21 +397,21 @@ export const PatrolZoneObservationSection: React.FC<PatrolZoneObservationSection
         return (
           <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-sky-100 text-sky-900 border border-sky-300 text-sm font-bold">
             <Bird className="w-4 h-4 text-sky-700 shrink-0" />
-            <span>Ada temuan</span>
+            <span>{t('forms.zones.statusObservedBadge')}</span>
           </span>
         );
       case 'nihil':
         return (
           <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-emerald-100 text-emerald-900 border border-emerald-300 text-sm font-bold">
             <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
-            <span>Nihil</span>
+            <span>{t('forms.zones.statusNoneBadge')}</span>
           </span>
         );
       case 'tidak_diamati':
         return (
           <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-amber-100 text-amber-950 border border-amber-300 text-sm font-bold">
             <Slash className="w-4 h-4 text-amber-800 shrink-0" />
-            <span>Tidak diamati</span>
+            <span>{t('forms.zones.statusNotObservedBadge')}</span>
           </span>
         );
       case 'belum':
@@ -354,7 +419,7 @@ export const PatrolZoneObservationSection: React.FC<PatrolZoneObservationSection
         return (
           <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-slate-100 text-slate-800 border border-slate-300 text-sm font-semibold">
             <CircleDashed className="w-4 h-4 text-slate-600 shrink-0" />
-            <span>Belum diamati</span>
+            <span>{t('forms.zones.statusPendingBadge')}</span>
           </span>
         );
     }
@@ -379,10 +444,10 @@ export const PatrolZoneObservationSection: React.FC<PatrolZoneObservationSection
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-slate-100 px-3.5 py-2.5 rounded-lg border border-slate-200">
         <div>
           <span className="text-base font-extrabold text-slate-900 block">
-            III. TEMUAN SATWA LIAR (PER ZONA 1–6 &amp; SUB-AREA)
+            {t('forms.zones.headerTitle')}
           </span>
           <span className="text-sm text-slate-700">
-            Konfigurasi Zona v{zoneConfigVersion} • Unit terkecil: Sub-area / titik pengamatan
+            {t('forms.zones.headerSubtitle', { version: zoneConfigVersion })}
           </span>
         </div>
 
@@ -393,7 +458,7 @@ export const PatrolZoneObservationSection: React.FC<PatrolZoneObservationSection
             className="min-h-[44px] px-3.5 py-2 rounded-lg bg-white hover:bg-slate-50 border border-slate-300 text-slate-800 text-sm font-bold inline-flex items-center gap-1.5 cursor-pointer self-start sm:self-auto"
           >
             <Settings2 className="w-4 h-4 text-sky-700" />
-            <span>Kelola Konfigurasi Zona</span>
+            <span>{t('forms.zones.manageZoneConfigBtn')}</span>
           </button>
         )}
       </div>
@@ -451,14 +516,14 @@ export const PatrolZoneObservationSection: React.FC<PatrolZoneObservationSection
               className="min-h-[44px] px-4 py-2 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 text-sm font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
             >
               <Undo2 className="w-4 h-4" />
-              <span>Urungkan</span>
+              <span>{t('forms.undoLastAction')}</span>
             </button>
             <button
               type="button"
               onClick={() => setUndoSnapshot(null)}
               className="min-h-[44px] px-3 py-2 rounded-lg bg-slate-700 hover:bg-slate-600 text-white text-sm font-semibold cursor-pointer"
             >
-              Tutup
+              {t('forms.shared.closeBtn')}
             </button>
           </div>
         </div>
@@ -469,7 +534,7 @@ export const PatrolZoneObservationSection: React.FC<PatrolZoneObservationSection
         <div className="p-4 rounded-xl bg-rose-50 border-2 border-rose-400 text-rose-950 space-y-1.5">
           <div className="flex items-center gap-2 font-extrabold text-base text-rose-900">
             <AlertTriangle className="w-5 h-5 text-rose-700 shrink-0" />
-            <span>Laporan belum dapat difinalisasi ({validationErrors.length} hal perlu dilengkapi):</span>
+            <span>{t('forms.zones.validationBlockingTitle', { count: validationErrors.length })}</span>
           </div>
           <ul className="list-disc pl-5 space-y-1 text-sm font-medium">
             {validationErrors.map((err, i) => (
@@ -500,17 +565,18 @@ export const PatrolZoneObservationSection: React.FC<PatrolZoneObservationSection
           const activeSubAreas = zone.subAreas.filter((sa) => sa.aktif);
           const zoneErrors = validationErrors.filter((e) => e.zoneId === zone.id);
 
-          const searchText = (speciesSearchByZone[zone.id] || '').trim().toLowerCase();
-          const filteredSpecies = SPECIES_CATALOG_OPTIONS.filter((sp) => {
-            if (!searchText) return true;
-            return (
-              sp.nama.toLowerCase().includes(searchText) ||
-              sp.namaIlmiah.toLowerCase().includes(searchText) ||
-              sp.namaInggris.toLowerCase().includes(searchText)
-            );
-          });
+          const searchText = (speciesSearchByZone[zone.id] || '').trim();
+          const filteredSpecies = SPECIES_CATALOG_OPTIONS.filter((sp) =>
+            matchesSpeciesQuery(
+              { id: sp.id, nama: sp.nama, namaIlmiah: sp.namaIlmiah },
+              searchText,
+              speciesOverrides
+            )
+          );
           const frequentMatches = filteredSpecies.filter((s) => s.isFrequent);
           const otherMatches = filteredSpecies.filter((s) => !s.isFrequent);
+          const zShortLabel = getZoneLabel(zone.id);
+          const zFormattedName = formatZoneDisplayName(zone.nama, lang);
 
           const chosenSpecies = selectedSpeciesByZone[zone.id];
           const chosenSubAreaId = selectedSubAreaByZone[zone.id] || '';
@@ -546,12 +612,12 @@ export const PatrolZoneObservationSection: React.FC<PatrolZoneObservationSection
                     </span>
                     <div className="min-w-0 flex-1">
                       <p className="text-base font-extrabold text-slate-900 leading-snug">
-                        {zone.nama}
+                        {zFormattedName}
                       </p>
                       <div className="flex flex-wrap items-center gap-2 mt-1.5">
                         {renderStatusBadge(status)}
                         <span className="inline-flex items-center px-2.5 py-1 rounded-md bg-slate-100 text-slate-900 border border-slate-300 text-sm font-extrabold">
-                          Subtotal: {subtotal} ekor
+                          {t('forms.zones.subtotalBadge', { count: formatLocaleNumber(subtotal, lang) })}
                         </span>
                       </div>
                     </div>
@@ -561,8 +627,8 @@ export const PatrolZoneObservationSection: React.FC<PatrolZoneObservationSection
                     <button
                       type="button"
                       onClick={() => setOpenInfoZoneId(isInfoOpen ? null : zone.id)}
-                      aria-label={`Aturan batas Zona ${zone.id}`}
-                      title="Lihat aturan batas zona & cakupan area"
+                      aria-label={t('forms.zones.boundaryAria', { zone: zShortLabel })}
+                      title={t('forms.zones.boundaryRuleBtnTitle')}
                       className={`min-h-[44px] min-w-[44px] rounded-lg border flex items-center justify-center cursor-pointer transition ${
                         isInfoOpen
                           ? 'bg-sky-700 text-white border-sky-700'
@@ -575,7 +641,11 @@ export const PatrolZoneObservationSection: React.FC<PatrolZoneObservationSection
                     <button
                       type="button"
                       onClick={() => setOpenZoneId(isOpen ? 0 : zone.id)}
-                      aria-label={isOpen ? `Tutup Zona ${zone.id}` : `Buka Zona ${zone.id}`}
+                      aria-label={
+                        isOpen
+                          ? t('forms.zones.closeZoneAria', { zone: zShortLabel })
+                          : t('forms.zones.openZoneAria', { zone: zShortLabel })
+                      }
                       className="min-h-[44px] min-w-[44px] rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-700 flex items-center justify-center cursor-pointer"
                     >
                       {isOpen ? <ChevronUp className="w-5 h-5" /> : <ChevronDown className="w-5 h-5" />}
@@ -587,7 +657,9 @@ export const PatrolZoneObservationSection: React.FC<PatrolZoneObservationSection
                 {isInfoOpen && (
                   <div className="p-3 rounded-lg bg-sky-50 border border-sky-300 text-sm text-slate-900 space-y-1">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="font-extrabold text-sky-950">Aturan Batas Zona {zone.id}</span>
+                      <span className="font-extrabold text-sky-950">
+                        {t('forms.zones.boundaryRuleHeader', { zone: zShortLabel })}
+                      </span>
                       <button
                         type="button"
                         onClick={() => setOpenInfoZoneId(null)}
@@ -596,9 +668,9 @@ export const PatrolZoneObservationSection: React.FC<PatrolZoneObservationSection
                         <X className="w-4 h-4" />
                       </button>
                     </div>
-                    <p className="text-slate-800">{zone.aturanBatasZona}</p>
+                    <p className="text-slate-800">{formatZoneDisplayName(zone.aturanBatasZona, lang)}</p>
                     <p className="text-slate-700">
-                      <strong>Cakupan:</strong> {zone.deskripsi}
+                      <strong>{t('forms.zones.coveragePrefix')}</strong> {formatZoneDisplayName(zone.deskripsi, lang)}
                     </p>
                   </div>
                 )}
@@ -607,7 +679,7 @@ export const PatrolZoneObservationSection: React.FC<PatrolZoneObservationSection
               {/* Expanded Accordion Body */}
               {isOpen && (
                 <div className="px-3 pb-4 sm:px-4 space-y-4 border-t border-slate-200 pt-4">
-                  <p className="text-sm text-slate-700">{zone.deskripsi}</p>
+                  <p className="text-sm text-slate-700">{formatZoneDisplayName(zone.deskripsi, lang)}</p>
 
                   {/* Zone Status Conscious Controls */}
                   <div className="flex flex-col sm:flex-row gap-2.5">
@@ -621,7 +693,7 @@ export const PatrolZoneObservationSection: React.FC<PatrolZoneObservationSection
                       }`}
                     >
                       <CheckCircle2 className="w-5 h-5 shrink-0" />
-                      <span>Zona ini nihil satwa (0 ekor)</span>
+                      <span>{t('forms.zones.markZoneNoneBtn')}</span>
                     </button>
 
                     <button
@@ -634,7 +706,7 @@ export const PatrolZoneObservationSection: React.FC<PatrolZoneObservationSection
                       }`}
                     >
                       <Slash className="w-5 h-5 shrink-0" />
-                      <span>Tidak diamati</span>
+                      <span>{t('forms.markNotObserved')}</span>
                     </button>
                   </div>
 
@@ -642,7 +714,7 @@ export const PatrolZoneObservationSection: React.FC<PatrolZoneObservationSection
                   {status === 'tidak_diamati' ? (
                     <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-300 space-y-2.5">
                       <label className="block text-base font-bold text-amber-950">
-                        Alasan Zona Tidak Diamati <span className="text-rose-700">*</span>
+                        {t('forms.zones.notObservedReasonRequired')} <span className="text-rose-700">*</span>
                       </label>
                       <div className="flex flex-wrap gap-2">
                         {ZONE_NOT_OBSERVED_REASONS.map((reason) => {
@@ -663,7 +735,7 @@ export const PatrolZoneObservationSection: React.FC<PatrolZoneObservationSection
                                   : 'bg-white text-slate-900 border-amber-300 hover:bg-amber-100'
                               }`}
                             >
-                              {reason}
+                              {getDomainLabel('zoneNotObservedReason', reason, lang)}
                             </button>
                           );
                         })}
@@ -677,7 +749,7 @@ export const PatrolZoneObservationSection: React.FC<PatrolZoneObservationSection
                             alasan: e.target.value
                           })
                         }
-                        placeholder="Tuliskan alasan spesifik (mis. hujan lebat, penutupan akses, di luar rute)..."
+                        placeholder={t('forms.zones.notObservedPlaceholder')}
                         className="w-full min-h-[44px] px-3 py-2 rounded-lg border border-amber-400 bg-white text-base text-slate-900"
                       />
                     </div>
@@ -686,12 +758,12 @@ export const PatrolZoneObservationSection: React.FC<PatrolZoneObservationSection
                     <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
                       <div className="flex items-center gap-1.5 text-sm font-bold text-slate-900">
                         <Clock className="w-4 h-4 text-sky-700" />
-                        <span>Upaya Pengamatan Zona {zone.id} (Wajib untuk normalisasi data)</span>
+                        <span>{t('forms.zones.effortTitle', { zone: zShortLabel })}</span>
                       </div>
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                         <div>
                           <label className="block text-sm font-semibold text-slate-800 mb-1">
-                            Durasi (menit) <span className="text-rose-700">*</span>
+                            {t('forms.durationMinutes')} <span className="text-rose-700">*</span>
                           </label>
                           <input
                             type="number"
@@ -705,13 +777,13 @@ export const PatrolZoneObservationSection: React.FC<PatrolZoneObservationSection
                                 durasiMenit: raw === '' ? undefined : Math.max(0, Math.floor(Number(raw) || 0))
                               });
                             }}
-                            placeholder="Contoh: 20"
+                            placeholder={t('forms.zones.effortDurationPlaceholder')}
                             className="w-full min-h-[44px] px-3 py-2 rounded-lg border border-slate-300 bg-white text-base font-semibold text-slate-900"
                           />
                         </div>
                         <div>
                           <label className="block text-sm font-semibold text-slate-800 mb-1">
-                            Jumlah titik dikunjungi <span className="text-rose-700">*</span>
+                            {t('forms.zones.effortPointsLabel')} <span className="text-rose-700">*</span>
                           </label>
                           <input
                             type="number"
@@ -725,7 +797,7 @@ export const PatrolZoneObservationSection: React.FC<PatrolZoneObservationSection
                                 jumlahTitik: raw === '' ? undefined : Math.max(0, Math.floor(Number(raw) || 0))
                               });
                             }}
-                            placeholder="Contoh: 4"
+                            placeholder={t('forms.zones.effortPointsPlaceholder')}
                             className="w-full min-h-[44px] px-3 py-2 rounded-lg border border-slate-300 bg-white text-base font-semibold text-slate-900"
                           />
                         </div>
@@ -737,13 +809,13 @@ export const PatrolZoneObservationSection: React.FC<PatrolZoneObservationSection
                   {status !== 'tidak_diamati' && (
                     <div className="p-3.5 rounded-xl bg-sky-50/70 border border-sky-200 space-y-3.5">
                       <h4 className="text-base font-extrabold text-slate-900">
-                        Catat Temuan Satwa di Zona {zone.id}
+                        {t('forms.zones.recordFindingTitle', { zone: zShortLabel })}
                       </h4>
 
                       {/* 1. Jenis satwa searchable dropdown */}
                       <div className="relative">
                         <label className="block text-sm font-bold text-slate-800 mb-1">
-                          Jenis Satwa (spesies sering muncul di atas)
+                          {t('forms.zones.speciesLabel')}
                         </label>
                         <button
                           type="button"
@@ -754,10 +826,16 @@ export const PatrolZoneObservationSection: React.FC<PatrolZoneObservationSection
                         >
                           <span className={chosenSpecies || speciesSearchByZone[zone.id] ? 'font-bold text-slate-900' : 'text-slate-500'}>
                             {chosenSpecies
-                              ? `${chosenSpecies.nama} (${chosenSpecies.namaIlmiah})`
+                              ? lang === 'en'
+                                ? formatSpeciesDisplay(
+                                    { id: chosenSpecies.id, nama: chosenSpecies.nama, namaIlmiah: chosenSpecies.namaIlmiah },
+                                    lang,
+                                    speciesOverrides
+                                  )
+                                : `${chosenSpecies.nama} (${chosenSpecies.namaIlmiah})`
                               : speciesSearchByZone[zone.id]
-                              ? `Spesies kustom: ${speciesSearchByZone[zone.id]}`
-                              : 'Pilih jenis satwa...'}
+                              ? t('forms.zones.customSpeciesPrefix', { name: speciesSearchByZone[zone.id] })
+                              : t('forms.zones.chooseSpeciesPlaceholder')}
                           </span>
                           <ChevronDown className="w-5 h-5 text-slate-600 shrink-0" />
                         </button>
@@ -774,7 +852,7 @@ export const PatrolZoneObservationSection: React.FC<PatrolZoneObservationSection
                                   setSpeciesSearchByZone((prev) => ({ ...prev, [zone.id]: e.target.value }));
                                   setSelectedSpeciesByZone((prev) => ({ ...prev, [zone.id]: null }));
                                 }}
-                                placeholder="Cari nama burung/satwa atau nama latin..."
+                                placeholder={t('forms.zones.searchSpeciesPlaceholder')}
                                 className="flex-1 min-h-[40px] bg-transparent text-base text-slate-900 focus:outline-none"
                               />
                               <button
@@ -782,7 +860,7 @@ export const PatrolZoneObservationSection: React.FC<PatrolZoneObservationSection
                                 onClick={() => setSpeciesDropdownOpenZone(null)}
                                 className="min-h-[40px] px-2 text-sm font-semibold text-slate-600 cursor-pointer"
                               >
-                                Tutup
+                                {t('forms.shared.closeBtn')}
                               </button>
                             </div>
 
@@ -790,46 +868,66 @@ export const PatrolZoneObservationSection: React.FC<PatrolZoneObservationSection
                               {frequentMatches.length > 0 && (
                                 <div>
                                   <div className="px-3 py-1.5 bg-sky-50 text-xs font-extrabold uppercase tracking-wider text-sky-900">
-                                    Spesies Sering Teramati
+                                    {t('forms.zones.frequentSpeciesHeader')}
                                   </div>
-                                  {frequentMatches.map((sp) => (
-                                    <button
-                                      key={sp.id}
-                                      type="button"
-                                      onClick={() => {
-                                        setSelectedSpeciesByZone((prev) => ({ ...prev, [zone.id]: sp }));
-                                        setSpeciesSearchByZone((prev) => ({ ...prev, [zone.id]: '' }));
-                                        setSpeciesDropdownOpenZone(null);
-                                      }}
-                                      className="w-full min-h-[44px] px-3 py-2 text-left hover:bg-sky-50 flex items-center justify-between gap-2 cursor-pointer"
-                                    >
-                                      <span className="text-base font-bold text-slate-900">{sp.nama}</span>
-                                      <span className="text-sm text-slate-600 italic">{sp.namaIlmiah}</span>
-                                    </button>
-                                  ))}
+                                  {frequentMatches.map((sp) => {
+                                    const primaryLabel = formatSpeciesDisplay(
+                                      { id: sp.id, nama: sp.nama, namaIlmiah: sp.namaIlmiah },
+                                      lang,
+                                      speciesOverrides
+                                    );
+                                    const hasAdminEn = Boolean((speciesOverrides[sp.id] || '').trim());
+                                    return (
+                                      <button
+                                        key={sp.id}
+                                        type="button"
+                                        onClick={() => {
+                                          setSelectedSpeciesByZone((prev) => ({ ...prev, [zone.id]: sp }));
+                                          setSpeciesSearchByZone((prev) => ({ ...prev, [zone.id]: '' }));
+                                          setSpeciesDropdownOpenZone(null);
+                                        }}
+                                        className="w-full min-h-[44px] px-3 py-2 text-left hover:bg-sky-50 flex items-center justify-between gap-2 cursor-pointer"
+                                      >
+                                        <span className="text-base font-bold text-slate-900">{primaryLabel}</span>
+                                        {(lang === 'id' || hasAdminEn) && (
+                                          <span className="text-sm text-slate-600 italic">{sp.namaIlmiah}</span>
+                                        )}
+                                      </button>
+                                    );
+                                  })}
                                 </div>
                               )}
 
                               {otherMatches.length > 0 && (
                                 <div>
                                   <div className="px-3 py-1.5 bg-slate-100 text-xs font-extrabold uppercase tracking-wider text-slate-700">
-                                    Katalog Satwa Lainnya
+                                    {t('forms.zones.otherSpeciesHeader')}
                                   </div>
-                                  {otherMatches.map((sp) => (
-                                    <button
-                                      key={sp.id}
-                                      type="button"
-                                      onClick={() => {
-                                        setSelectedSpeciesByZone((prev) => ({ ...prev, [zone.id]: sp }));
-                                        setSpeciesSearchByZone((prev) => ({ ...prev, [zone.id]: '' }));
-                                        setSpeciesDropdownOpenZone(null);
-                                      }}
-                                      className="w-full min-h-[44px] px-3 py-2 text-left hover:bg-slate-50 flex items-center justify-between gap-2 cursor-pointer"
-                                    >
-                                      <span className="text-base font-medium text-slate-900">{sp.nama}</span>
-                                      <span className="text-sm text-slate-600 italic">{sp.namaIlmiah}</span>
-                                    </button>
-                                  ))}
+                                  {otherMatches.map((sp) => {
+                                    const primaryLabel = formatSpeciesDisplay(
+                                      { id: sp.id, nama: sp.nama, namaIlmiah: sp.namaIlmiah },
+                                      lang,
+                                      speciesOverrides
+                                    );
+                                    const hasAdminEn = Boolean((speciesOverrides[sp.id] || '').trim());
+                                    return (
+                                      <button
+                                        key={sp.id}
+                                        type="button"
+                                        onClick={() => {
+                                          setSelectedSpeciesByZone((prev) => ({ ...prev, [zone.id]: sp }));
+                                          setSpeciesSearchByZone((prev) => ({ ...prev, [zone.id]: '' }));
+                                          setSpeciesDropdownOpenZone(null);
+                                        }}
+                                        className="w-full min-h-[44px] px-3 py-2 text-left hover:bg-slate-50 flex items-center justify-between gap-2 cursor-pointer"
+                                      >
+                                        <span className="text-base font-medium text-slate-900">{primaryLabel}</span>
+                                        {(lang === 'id' || hasAdminEn) && (
+                                          <span className="text-sm text-slate-600 italic">{sp.namaIlmiah}</span>
+                                        )}
+                                      </button>
+                                    );
+                                  })}
                                 </div>
                               )}
 
@@ -842,7 +940,7 @@ export const PatrolZoneObservationSection: React.FC<PatrolZoneObservationSection
                                   }}
                                   className="w-full min-h-[44px] px-3 py-2.5 text-left bg-amber-50 hover:bg-amber-100 text-amber-950 text-sm font-bold cursor-pointer"
                                 >
-                                  + Gunakan nama kustom: &quot;{speciesSearchByZone[zone.id]}&quot;
+                                  {t('forms.zones.useCustomSpeciesBtn', { name: speciesSearchByZone[zone.id] || '' })}
                                 </button>
                               )}
                             </div>
@@ -853,11 +951,11 @@ export const PatrolZoneObservationSection: React.FC<PatrolZoneObservationSection
                       {/* 2. Sub-area chips */}
                       <div>
                         <label className="block text-sm font-bold text-slate-800 mb-1.5">
-                          Sub-area / Titik Pengamatan{' '}
+                          {t('forms.zones.subAreaLabel')}{' '}
                           {zone.subAreaWajib ? (
-                            <span className="text-rose-700">(Wajib)</span>
+                            <span className="text-rose-700">{t('forms.zones.requiredTag')}</span>
                           ) : (
-                            <span className="text-slate-600 font-normal">(Opsional)</span>
+                            <span className="text-slate-600 font-normal">{t('forms.zones.optionalTag')}</span>
                           )}
                         </label>
                         {activeSubAreas.length > 0 ? (
@@ -874,7 +972,7 @@ export const PatrolZoneObservationSection: React.FC<PatrolZoneObservationSection
                                     : 'bg-white text-slate-800 border-slate-300 hover:bg-slate-100'
                                 }`}
                               >
-                                Umum Zona {zone.id}
+                                {t('forms.zones.generalZoneSubArea', { zone: zShortLabel })}
                               </button>
                             )}
                             {activeSubAreas.map((sa) => {
@@ -900,21 +998,62 @@ export const PatrolZoneObservationSection: React.FC<PatrolZoneObservationSection
                           </div>
                         ) : (
                           <p className="text-sm text-slate-700 bg-white px-3 py-2 rounded-lg border border-slate-200">
-                            Belum ada sub-area terdaftar untuk Zona {zone.id}. (Administrator dapat menambahkannya di menu Konfigurasi Zona).
+                            {t('forms.zones.noSubAreasNotice', { zone: zShortLabel })}
                           </p>
                         )}
+                      </div>
+
+                      {/* 2b. Sisi / Posisi Pengamatan */}
+                      <div>
+                        <label className="block text-sm font-bold text-slate-800 mb-1.5">
+                          Sisi / Posisi Pengamatan <span className="text-slate-600 font-normal">(Opsional)</span>
+                        </label>
+                        <div className="flex flex-wrap gap-1.5 mb-2">
+                          {SISI_QUICK_CHIPS.map((chip) => {
+                            const currentSisi = draftSisiByZone[zone.id] || '';
+                            const active = currentSisi.toLowerCase() === chip.toLowerCase();
+                            return (
+                              <button
+                                key={chip}
+                                type="button"
+                                onClick={() =>
+                                  setDraftSisiByZone((prev) => ({
+                                    ...prev,
+                                    [zone.id]: active ? '' : chip
+                                  }))
+                                }
+                                className={`min-h-[36px] px-2.5 py-1 rounded-lg border text-xs font-semibold cursor-pointer transition ${
+                                  active
+                                    ? 'bg-sky-700 text-white border-sky-800'
+                                    : 'bg-white text-slate-800 border-slate-300 hover:bg-sky-50'
+                                }`}
+                              >
+                                {chip}
+                              </button>
+                            );
+                          })}
+                        </div>
+                        <input
+                          type="text"
+                          value={draftSisiByZone[zone.id] || ''}
+                          onChange={(e) =>
+                            setDraftSisiByZone((prev) => ({ ...prev, [zone.id]: e.target.value }))
+                          }
+                          placeholder="Ketik sisi/posisi spesifik (mis. Sisi Selatan, Bahu RWY 07R, Dekat TWY N3)..."
+                          className="w-full min-h-[44px] px-3 py-2 rounded-lg border border-slate-300 bg-white text-base text-slate-900"
+                        />
                       </div>
 
                       {/* 3. Jumlah Stepper >= 44px + Perilaku */}
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                         <div>
                           <label className="block text-sm font-bold text-slate-800 mb-1">
-                            Jumlah (ekor, bilangan bulat ≥ 1)
+                            {t('forms.zones.countLabel')}
                           </label>
                           <div className="flex items-center gap-2">
                             <button
                               type="button"
-                              aria-label="Kurangi jumlah"
+                              aria-label={t('forms.zones.decreaseCountAria')}
                               onClick={() =>
                                 setDraftCountByZone((prev) => ({
                                   ...prev,
@@ -941,7 +1080,7 @@ export const PatrolZoneObservationSection: React.FC<PatrolZoneObservationSection
                             />
                             <button
                               type="button"
-                              aria-label="Tambah jumlah"
+                              aria-label={t('forms.zones.increaseCountAria')}
                               onClick={() =>
                                 setDraftCountByZone((prev) => ({
                                   ...prev,
@@ -955,14 +1094,14 @@ export const PatrolZoneObservationSection: React.FC<PatrolZoneObservationSection
                           </div>
                           {draftCount > HIGH_COUNT_WARNING_THRESHOLD && (
                             <p className="mt-1.5 text-sm font-bold text-amber-900 bg-amber-100 px-2.5 py-1.5 rounded-lg border border-amber-300">
-                              Peringatan: Jumlah &gt; {HIGH_COUNT_WARNING_THRESHOLD} ekor. Pastikan angka pengamatan sudah benar.
+                              {t('forms.zones.highCountWarning', { threshold: HIGH_COUNT_WARNING_THRESHOLD })}
                             </p>
                           )}
                         </div>
 
                         <div>
                           <label className="block text-sm font-bold text-slate-800 mb-1">
-                            Perilaku (Opsional)
+                            {t('forms.zones.behaviorOptionalLabel')}
                           </label>
                           <select
                             value={draftBehavior}
@@ -974,10 +1113,10 @@ export const PatrolZoneObservationSection: React.FC<PatrolZoneObservationSection
                             }
                             className="w-full min-h-[44px] px-3 py-2 rounded-lg border border-slate-300 bg-white text-base text-slate-900"
                           >
-                            <option value="">-- Pilih perilaku --</option>
+                            <option value="">{t('forms.zones.behaviorSelectDefault')}</option>
                             {OBSERVATION_BEHAVIOR_OPTIONS.map((b) => (
                               <option key={b.value} value={b.value}>
-                                {b.label}
+                                {getDomainLabel('observationBehavior', b.value, lang)}
                               </option>
                             ))}
                           </select>
@@ -992,7 +1131,7 @@ export const PatrolZoneObservationSection: React.FC<PatrolZoneObservationSection
                           onChange={(e) =>
                             setDraftNoteByZone((prev) => ({ ...prev, [zone.id]: e.target.value }))
                           }
-                          placeholder="Keterangan singkat (mis. melintas di dekat bahu runway)..."
+                          placeholder={t('forms.zones.notePlaceholder')}
                           className="flex-1 min-h-[44px] px-3 py-2 rounded-lg border border-slate-300 bg-white text-base text-slate-900"
                         />
                         <button
@@ -1001,7 +1140,7 @@ export const PatrolZoneObservationSection: React.FC<PatrolZoneObservationSection
                           className="min-h-[44px] px-5 py-2.5 rounded-lg bg-sky-700 hover:bg-sky-800 text-white text-base font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer shrink-0 shadow-xs"
                         >
                           <Plus className="w-5 h-5" />
-                          <span>Tambahkan Temuan</span>
+                          <span>{t('forms.zones.addFindingBtn')}</span>
                         </button>
                       </div>
 
@@ -1017,129 +1156,162 @@ export const PatrolZoneObservationSection: React.FC<PatrolZoneObservationSection
                   {zoneFindingsList.length > 0 && (
                     <div className="space-y-2.5">
                       <h5 className="text-sm font-extrabold text-slate-800 uppercase tracking-wide">
-                        Daftar Temuan Tercatat di Zona {zone.id} ({zoneFindingsList.length} baris)
+                        {t('forms.zones.recordedListTitle', { zone: zShortLabel, count: zoneFindingsList.length })}
                       </h5>
-                      {zoneFindingsList.map((row) => (
-                        <div
-                          key={row.id}
-                          className="p-3 rounded-xl border border-slate-300 bg-white space-y-2.5"
-                        >
-                          <div className="flex items-start justify-between gap-2">
-                            <div>
-                              <p className="text-base font-extrabold text-slate-900">
-                                {row.speciesNama}
-                              </p>
-                              <div className="flex flex-wrap items-center gap-2 mt-1">
-                                {row.subAreaNama ? (
-                                  <span className="px-2 py-0.5 rounded bg-slate-100 border border-slate-300 text-sm font-bold text-slate-900">
-                                    Sub-area: {row.subAreaNama}
-                                  </span>
-                                ) : (
-                                  <span className="text-sm text-slate-600">Sub-area: Umum Zona {zone.id}</span>
-                                )}
-                                {row.behavior && (
-                                  <span className="px-2 py-0.5 rounded bg-sky-50 border border-sky-200 text-sm font-semibold text-sky-900 capitalize">
-                                    {row.behavior}
-                                  </span>
-                                )}
+                      {zoneFindingsList.map((row) => {
+                        const rowSpeciesDisplay = resolveSpeciesLabel(row.speciesId, row.speciesNama);
+                        return (
+                          <div
+                            key={row.id}
+                            className="p-3 rounded-xl border border-slate-300 bg-white space-y-2.5"
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <div>
+                                <p className="text-base font-extrabold text-slate-900">
+                                  {rowSpeciesDisplay}
+                                </p>
+                                <div className="flex flex-wrap items-center gap-2 mt-1">
+                                  {row.subAreaNama ? (
+                                    <span className="px-2 py-0.5 rounded bg-slate-100 border border-slate-300 text-sm font-bold text-slate-900">
+                                      {t('forms.zones.subAreaPrefix', { name: row.subAreaNama })}
+                                    </span>
+                                  ) : (
+                                    <span className="text-sm text-slate-600">
+                                      {t('forms.zones.subAreaPrefix', { name: t('forms.zones.generalZoneSubArea', { zone: zShortLabel }) })}
+                                    </span>
+                                  )}
+                                  {row.sisi && (
+                                    <span className="px-2 py-0.5 rounded bg-indigo-50 border border-indigo-200 text-sm font-semibold text-indigo-900">
+                                      Sisi: {row.sisi}
+                                    </span>
+                                  )}
+                                  {row.behavior && (
+                                    <span
+                                      className={`px-2 py-0.5 rounded border text-sm font-semibold ${
+                                        row.behavior === 'pelumpuhan'
+                                          ? 'bg-rose-50 border-rose-300 text-rose-900'
+                                          : 'bg-sky-50 border-sky-200 text-sky-900'
+                                      }`}
+                                    >
+                                      {getDomainLabel('observationBehavior', row.behavior, lang)}
+                                    </span>
+                                  )}
+                                </div>
                               </div>
-                            </div>
 
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setPendingConfirm({
-                                  type: 'delete_row',
-                                  zoneId: zone.id,
-                                  findingId: row.id,
-                                  title: `Hapus temuan "${row.speciesNama}"?`,
-                                  description: `Data ${row.speciesNama} (${row.count} ekor) pada Zona ${zone.id} akan dihapus. Anda dapat mengurungkannya setelah dihapus.`
-                                })
-                              }
-                              aria-label={`Hapus ${row.speciesNama}`}
-                              className="min-h-[44px] min-w-[44px] rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 flex items-center justify-center cursor-pointer shrink-0"
-                            >
-                              <Trash2 className="w-5 h-5" />
-                            </button>
-                          </div>
-
-                          <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
-                            <div className="flex items-center gap-2">
                               <button
                                 type="button"
-                                aria-label={`Kurangi jumlah ${row.speciesNama}`}
                                 onClick={() =>
-                                  handleUpdateFindingRow(row.id, zone.id, {
-                                    count: Math.max(1, row.count - 1)
+                                  setPendingConfirm({
+                                    type: 'delete_row',
+                                    zoneId: zone.id,
+                                    findingId: row.id,
+                                    title: t('forms.zones.confirmDeleteTitle', { species: rowSpeciesDisplay }),
+                                    description: t('forms.zones.confirmDeleteDesc', {
+                                      species: rowSpeciesDisplay,
+                                      count: formatLocaleNumber(row.count, lang),
+                                      zone: zShortLabel
+                                    })
                                   })
                                 }
-                                className="min-h-[44px] min-w-[44px] rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-900 flex items-center justify-center cursor-pointer"
+                                aria-label={t('forms.zones.deleteRowAria', { species: rowSpeciesDisplay })}
+                                className="min-h-[44px] min-w-[44px] rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 flex items-center justify-center cursor-pointer shrink-0"
                               >
-                                <Minus className="w-5 h-5" />
+                                <Trash2 className="w-5 h-5" />
                               </button>
+                            </div>
+
+                            <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 flex-wrap">
+                              <div className="flex items-center gap-2">
+                                <button
+                                  type="button"
+                                  aria-label={t('forms.zones.decreaseRowCountAria', { species: rowSpeciesDisplay })}
+                                  onClick={() =>
+                                    handleUpdateFindingRow(row.id, zone.id, {
+                                      count: Math.max(1, row.count - 1)
+                                    })
+                                  }
+                                  className="min-h-[44px] min-w-[44px] rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-900 flex items-center justify-center cursor-pointer"
+                                >
+                                  <Minus className="w-5 h-5" />
+                                </button>
+                                <input
+                                  type="number"
+                                  min={1}
+                                  step={1}
+                                  inputMode="numeric"
+                                  value={row.count}
+                                  onChange={(e) =>
+                                    handleUpdateFindingRow(row.id, zone.id, {
+                                      count: Math.max(1, Math.floor(Number(e.target.value) || 1))
+                                    })
+                                  }
+                                  className="w-24 min-h-[44px] px-2 py-1.5 rounded-lg border border-slate-300 text-center text-base font-extrabold text-slate-900"
+                                />
+                                <button
+                                  type="button"
+                                  aria-label={t('forms.zones.increaseRowCountAria', { species: rowSpeciesDisplay })}
+                                  onClick={() =>
+                                    handleUpdateFindingRow(row.id, zone.id, {
+                                      count: row.count + 1
+                                    })
+                                  }
+                                  className="min-h-[44px] min-w-[44px] rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-900 flex items-center justify-center cursor-pointer"
+                                >
+                                  <Plus className="w-5 h-5" />
+                                </button>
+                                <span className="text-sm font-bold text-slate-700">{t('forms.shared.ekorUnit')}</span>
+                              </div>
+
                               <input
-                                type="number"
-                                min={1}
-                                step={1}
-                                inputMode="numeric"
-                                value={row.count}
+                                type="text"
+                                value={row.sisi || ''}
+                                onChange={(e) =>
+                                  handleUpdateFindingRow(row.id, zone.id, { sisi: e.target.value })
+                                }
+                                placeholder="Sisi / posisi..."
+                                className="sm:w-40 min-h-[44px] px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-base text-slate-900"
+                              />
+
+                              <select
+                                value={row.behavior || ''}
                                 onChange={(e) =>
                                   handleUpdateFindingRow(row.id, zone.id, {
-                                    count: Math.max(1, Math.floor(Number(e.target.value) || 1))
+                                    behavior: e.target.value as ObservationBehavior | ''
                                   })
                                 }
-                                className="w-24 min-h-[44px] px-2 py-1.5 rounded-lg border border-slate-300 text-center text-base font-extrabold text-slate-900"
-                              />
-                              <button
-                                type="button"
-                                aria-label={`Tambah jumlah ${row.speciesNama}`}
-                                onClick={() =>
-                                  handleUpdateFindingRow(row.id, zone.id, {
-                                    count: row.count + 1
-                                  })
-                                }
-                                className="min-h-[44px] min-w-[44px] rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-900 flex items-center justify-center cursor-pointer"
+                                className="min-h-[44px] px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-base text-slate-900"
                               >
-                                <Plus className="w-5 h-5" />
-                              </button>
-                              <span className="text-sm font-bold text-slate-700">ekor</span>
+                                <option value="">{t('forms.zones.behaviorSelectRowDefault')}</option>
+                                {OBSERVATION_BEHAVIOR_OPTIONS.map((b) => (
+                                  <option key={b.value} value={b.value}>
+                                    {getDomainLabel('observationBehavior', b.value, lang)}
+                                  </option>
+                                ))}
+                              </select>
+
+                              <input
+                                type="text"
+                                value={row.note || ''}
+                                onChange={(e) =>
+                                  handleUpdateFindingRow(row.id, zone.id, { note: e.target.value })
+                                }
+                                placeholder={t('forms.zones.noteRowPlaceholder')}
+                                className="flex-1 min-w-[160px] min-h-[44px] px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-base text-slate-900"
+                              />
                             </div>
 
-                            <select
-                              value={row.behavior || ''}
-                              onChange={(e) =>
-                                handleUpdateFindingRow(row.id, zone.id, {
-                                  behavior: e.target.value as ObservationBehavior | ''
-                                })
-                              }
-                              className="min-h-[44px] px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-base text-slate-900"
-                            >
-                              <option value="">Perilaku (opsional)</option>
-                              {OBSERVATION_BEHAVIOR_OPTIONS.map((b) => (
-                                <option key={b.value} value={b.value}>
-                                  {b.label}
-                                </option>
-                              ))}
-                            </select>
-
-                            <input
-                              type="text"
-                              value={row.note || ''}
-                              onChange={(e) =>
-                                handleUpdateFindingRow(row.id, zone.id, { note: e.target.value })
-                              }
-                              placeholder="Keterangan singkat..."
-                              className="flex-1 min-h-[44px] px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-base text-slate-900"
-                            />
+                            {row.count > HIGH_COUNT_WARNING_THRESHOLD && (
+                              <p className="text-sm font-bold text-amber-950 bg-amber-100 px-3 py-1.5 rounded-lg border border-amber-300">
+                                {t('forms.zones.rowHighCountWarning', {
+                                  count: formatLocaleNumber(row.count, lang),
+                                  threshold: HIGH_COUNT_WARNING_THRESHOLD
+                                })}
+                              </p>
+                            )}
                           </div>
-
-                          {row.count > HIGH_COUNT_WARNING_THRESHOLD && (
-                            <p className="text-sm font-bold text-amber-950 bg-amber-100 px-3 py-1.5 rounded-lg border border-amber-300">
-                              Peringatan: Angka {row.count} ekor melebihi {HIGH_COUNT_WARNING_THRESHOLD}. Pastikan jumlah valid (tidak memblokir simpan).
-                            </p>
-                          )}
-                        </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   )}
                 </div>
@@ -1148,6 +1320,21 @@ export const PatrolZoneObservationSection: React.FC<PatrolZoneObservationSection
           );
         })}
       </div>
+
+      {/* Pelumpuhan vs Selective Lethal Control Warning */}
+      {pelumpuhanMismatch.hasMismatch && (
+        <div className="p-3.5 rounded-xl bg-rose-50 border-2 border-rose-400 text-rose-950 text-sm font-semibold flex items-start gap-2.5">
+          <AlertTriangle className="w-5 h-5 text-rose-700 shrink-0 mt-0.5" />
+          <div>
+            <p className="font-extrabold text-rose-900">
+              Peringatan Konsistensi: Perilaku &quot;Pelumpuhan&quot; tercatat, tetapi Selective Lethal Control masih Nihil
+            </p>
+            <p className="text-xs sm:text-sm text-rose-800 mt-0.5">
+              Terdeteksi pada Zona {pelumpuhanMismatch.zonesAffected.join(', ')} ({pelumpuhanMismatch.speciesNames.join(', ')}). Harap isi bagian 4.2 Selective Lethal Control pada Seksi IV jika dilakukan pelumpuhan satwa, atau perbaiki perilaku temuan bila bukan pelumpuhan.
+            </p>
+          </div>
+        </div>
+      )}
 
       {/* Global High-Count Warnings Summary */}
       {highWarnings.length > 0 && (
@@ -1164,7 +1351,7 @@ export const PatrolZoneObservationSection: React.FC<PatrolZoneObservationSection
       {/* Ringkasan di akhir Bagian III */}
       <div className="rounded-xl border border-slate-300 bg-slate-50 p-4 space-y-4">
         <h4 className="text-base font-extrabold text-slate-900">
-          Ringkasan Pengamatan Satwa Liar (Dihitung Otomatis)
+          {t('forms.zones.summaryTitle')}
         </h4>
 
         {/* Tabel per Zona */}
@@ -1172,26 +1359,40 @@ export const PatrolZoneObservationSection: React.FC<PatrolZoneObservationSection
           <table className="w-full text-left text-sm sm:text-base">
             <thead className="bg-slate-100 text-slate-900 font-bold border-b border-slate-300">
               <tr>
-                <th className="p-2.5">Zona</th>
-                <th className="p-2.5">Status</th>
-                <th className="p-2.5 text-center">Jml Spesies</th>
-                <th className="p-2.5 text-right">Total Ekor</th>
+                <th className="p-2.5">{t('forms.zones.colZone')}</th>
+                <th className="p-2.5">{t('forms.zones.colStatus')}</th>
+                <th className="p-2.5 text-center">{t('forms.zones.colSpeciesCount')}</th>
+                <th className="p-2.5 text-right">{t('forms.zones.colTotalEkor')}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200">
               {summaries.map((s) => (
                 <tr key={s.zoneId} className="hover:bg-slate-50">
                   <td className="p-2.5 font-bold text-slate-900">
-                    Z{s.zoneId} — {s.zoneName.replace(/^Zona \d+\s*[—-]\s*/i, '')}
+                    Z{s.zoneId} — {formatZoneDisplayName(s.zoneName, lang).replace(/^(Zona|Zone) \d+\s*[—-]\s*/i, '')}
                     {s.status === 'tidak_diamati' && s.alasan && (
                       <span className="block text-sm font-normal text-amber-900">
-                        Alasan: {s.alasan}
+                        {t('forms.zones.reasonPrefix', {
+                          reason: getDomainLabel('zoneNotObservedReason', s.alasan, lang)
+                        })}
                       </span>
                     )}
                   </td>
                   <td className="p-2.5">{renderStatusBadge(s.status)}</td>
-                  <td className="p-2.5 text-center font-semibold">{s.speciesCount}</td>
-                  <td className="p-2.5 text-right font-extrabold text-slate-900">{s.totalEkor}</td>
+                  <td className="p-2.5 text-center font-semibold">
+                    {s.status === 'tidak_diamati' ? (
+                      <span className="text-amber-900 font-bold">{t('forms.zones.statusNotObservedBadge')}</span>
+                    ) : (
+                      formatLocaleNumber(s.speciesCount, lang)
+                    )}
+                  </td>
+                  <td className="p-2.5 text-right font-extrabold text-slate-900">
+                    {s.status === 'tidak_diamati' ? (
+                      <span className="text-amber-900 font-bold">{t('forms.zones.statusNotObservedBadge')}</span>
+                    ) : (
+                      formatLocaleNumber(s.totalEkor, lang)
+                    )}
+                  </td>
                 </tr>
               ))}
             </tbody>
@@ -1203,23 +1404,27 @@ export const PatrolZoneObservationSection: React.FC<PatrolZoneObservationSection
           <table className="w-full text-left text-sm sm:text-base">
             <thead className="bg-slate-100 text-slate-900 font-bold border-b border-slate-300">
               <tr>
-                <th className="p-2.5">Spesies (Lintas Zona)</th>
-                <th className="p-2.5 text-center">Total</th>
-                <th className="p-2.5">Sebaran Zona</th>
+                <th className="p-2.5">{t('forms.zones.colSpeciesCross')}</th>
+                <th className="p-2.5 text-center">{t('forms.zones.colTotal')}</th>
+                <th className="p-2.5">{t('forms.zones.colSpread')}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200">
               {speciesRecap.length === 0 ? (
                 <tr>
                   <td colSpan={3} className="p-3 text-center text-slate-600">
-                    Belum ada temuan satwa di seluruh zona.
+                    {t('forms.zones.noFindingsYet')}
                   </td>
                 </tr>
               ) : (
                 speciesRecap.map((sp) => (
                   <tr key={sp.speciesId} className="hover:bg-slate-50">
-                    <td className="p-2.5 font-bold text-slate-900">{sp.speciesName}</td>
-                    <td className="p-2.5 text-center font-extrabold text-sky-900">{sp.totalEkor} ekor</td>
+                    <td className="p-2.5 font-bold text-slate-900">
+                      {resolveSpeciesLabel(sp.speciesId, sp.speciesName)}
+                    </td>
+                    <td className="p-2.5 text-center font-extrabold text-sky-900">
+                      {formatLocaleNumber(sp.totalEkor, lang)} {t('forms.shared.ekorUnit')}
+                    </td>
                     <td className="p-2.5 text-slate-800">{sp.zoneSpreadText}</td>
                   </tr>
                 ))
@@ -1228,20 +1433,31 @@ export const PatrolZoneObservationSection: React.FC<PatrolZoneObservationSection
           </table>
         </div>
 
-        {/* Total Populasi Teramati Otomatis */}
+        {/* Total Populasi Teramati & Jumlah Jenis Otomatis */}
         <div className="p-3.5 rounded-xl bg-sky-900 text-white flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-          <span className="text-base font-bold">Total Populasi Teramati (Otomatis Lintas Zona):</span>
-          <span className="text-xl font-black">{totalPopulasi} ekor</span>
+          <div>
+            <span className="text-base font-bold block">{t('forms.zones.totalPopAutoLabel')}</span>
+            <span className="text-xs text-sky-200">
+              Jumlah jenis satwa unik: {formatLocaleNumber(distinctSpeciesCount, lang)} jenis
+            </span>
+          </div>
+          <span className="text-xl font-black">
+            {formatLocaleNumber(totalPopulasi, lang)} {t('forms.shared.ekorUnit')} ({formatLocaleNumber(distinctSpeciesCount, lang)} jenis)
+          </span>
         </div>
       </div>
 
       {/* Sticky Footer Bar */}
       <div className="sticky bottom-2 z-20 bg-slate-900 text-white rounded-xl px-4 py-3 shadow-lg flex items-center justify-between gap-2 border border-slate-700">
         <span className="text-base font-extrabold">
-          Total: {totalPopulasi} ekor | Zona terisi: {completedCount}/{activeZones.length}
+          {t('forms.zones.stickyFooterTotal', {
+            total: formatLocaleNumber(totalPopulasi, lang),
+            completed: completedCount,
+            active: activeZones.length
+          })}
         </span>
         <span className="text-sm text-slate-300 hidden sm:inline">
-          Dihitung otomatis dari data sub-area
+          {t('forms.zones.stickyFooterHint')}
         </span>
       </div>
 
@@ -1262,14 +1478,14 @@ export const PatrolZoneObservationSection: React.FC<PatrolZoneObservationSection
                 onClick={() => setPendingConfirm(null)}
                 className="min-h-[44px] px-4 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-slate-900 text-base font-semibold cursor-pointer"
               >
-                Batal
+                {t('forms.shared.cancelBtn')}
               </button>
               <button
                 type="button"
                 onClick={handleConfirmAction}
                 className="min-h-[44px] px-4 py-2 rounded-lg bg-rose-700 hover:bg-rose-800 text-white text-base font-bold cursor-pointer"
               >
-                Ya, Lanjutkan
+                {t('forms.zones.confirmContinueBtn')}
               </button>
             </div>
           </div>

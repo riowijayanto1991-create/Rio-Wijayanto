@@ -1,54 +1,70 @@
-import React, { useState, useEffect, useMemo } from 'react';
-import { 
-  Truck, 
-  Clock, 
-  Calendar, 
-  CheckCircle2, 
-  AlertTriangle, 
-  XCircle, 
-  Save, 
-  RotateCcw, 
-  ShieldCheck, 
-  Fuel, 
-  Gauge, 
-  Radio, 
-  Sun, 
-  Moon, 
-  Eye, 
-  Zap, 
-  Volume2, 
-  Crosshair, 
-  Flashlight, 
-  Sparkles, 
-  UserCheck, 
-  FileCheck,
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  AlertCircle,
+  AlertTriangle,
+  Calendar,
   Check,
+  CheckCheck,
+  CheckCircle2,
+  Clock,
+  Copy,
   Download,
+  FileCheck2,
+  Fuel,
+  Gauge,
+  History,
+  MessageCircle,
+  RotateCcw,
+  Save,
   Share2,
-  FileText,
-  ExternalLink,
-  Users,
-  ArrowRight,
-  Bookmark
+  ShieldAlert,
+  ShieldCheck,
+  Truck,
+  UserCheck,
+  Wrench
 } from 'lucide-react';
-import { 
-  VehicleCheckReport, 
-  Pleton, 
-  FuelLevel, 
-  CheckItemStatus, 
-  VehicleServiceability 
+import {
+  CheckItemStatus,
+  VehicleCheckReport
 } from '../types';
-import { DateTimeCalendarPicker } from './DateTimeCalendarPicker';
+import { DailyMasterConfig } from '../types/dailyReport';
+import { cloneDefaultDailyMasterConfig } from '../config/defaultDailyMasterConfig';
 import { DocumentationUpload } from './DocumentationUpload';
-import { exportVehiclePDF } from '../utils/pdfExport';
-import { getActiveDutyInfo, getPreviousDutyInfo } from '../utils/dutyRosterService';
-import { generateSequentialReportNumber, formatReportCreationTime } from '../utils/reportNumberGenerator';
+import { buildVehiclePdfFile, exportVehiclePDF } from '../utils/pdfExport';
+import { generateSequentialReportNumber } from '../utils/reportNumberGenerator';
 import { useAuth } from '../context/AuthContext';
 import { getUserDraftStorageKey } from '../utils/offlineSyncQueue';
+import {
+  ALL_VEHICLE_CHECKLIST_ITEMS,
+  VEHICLE_INVENTARIS_ITEMS,
+  VEHICLE_KELAYAKAN_ITEMS,
+  VEHICLE_SHIFT_OPTIONS,
+  VEHICLE_STATUS_CHOICES,
+  VehicleChecklistFieldKey,
+  buildAutoVehicleNotes,
+  buildVehicleRevisionEntry,
+  computeVehicleWarnings,
+  createBlankVehicleCheckReport,
+  evaluateVehicleServiceability,
+  extractDateYMDFromReport,
+  formatFuelDisplay,
+  formatVehicleCheckWhatsApp,
+  formatVehicleTimeSingleWib,
+  fuelPercentToLegacyLevel,
+  getSupervisorLeadCandidates,
+  isItemGood,
+  normalizeCheckItemStatusForForm,
+  normalizeVehicleShiftForForm,
+  resolveFuelPercent,
+  resolveVehicleFromMaster,
+  syncVehicleReportDateFields,
+  validateVehicleCheckReport
+} from '../utils/vehicleCheckEngine';
+import { formatDailyIndonesianDate } from '../utils/dailyReportCalculator';
 
 interface VehicleCheckFormProps {
-  onSave?: (report: VehicleCheckReport) => void;
-  onSaveReport?: (report: VehicleCheckReport) => void;
+  onSave?: (report: VehicleCheckReport) => Promise<boolean | void> | boolean | void;
+  onSaveReport?: (report: VehicleCheckReport) => Promise<boolean | void> | boolean | void;
   onCancel?: () => void;
   onCancelEdit?: () => void;
   initialData?: VehicleCheckReport | null;
@@ -57,14 +73,64 @@ interface VehicleCheckFormProps {
   onNavigateToHistory?: () => void;
   onOpenDutyRoster?: () => void;
   existingReports?: VehicleCheckReport[];
+  masterConfig?: DailyMasterConfig;
 }
 
-const FLEET_PRESETS = [
-  { nomorLambung: 'WHU-01', platNomor: 'B 9123 PUA', merkModel: 'Toyota Hilux 4x4 Double Cabin' },
-  { nomorLambung: 'WHU-02', platNomor: 'B 9452 TQO', merkModel: 'Toyota Hilux 4x4 Double Cabin' },
-  { nomorLambung: 'WHU-03', platNomor: 'B 9781 BDA', merkModel: 'Isuzu D-Max 4x4 Airside Patrol' },
-  { nomorLambung: 'AMC-08', platNomor: 'B 9033 PUA', merkModel: 'Mitsubishi Triton 4x4 Runway Inspection' }
-];
+function hydrateInitialVehicleReport(
+  initialData: VehicleCheckReport | null | undefined,
+  existingReports: VehicleCheckReport[],
+  masterConfig: DailyMasterConfig
+): VehicleCheckReport {
+  if (!initialData) {
+    const num = generateSequentialReportNumber('VEH', existingReports, new Date().toISOString());
+    return createBlankVehicleCheckReport(num);
+  }
+
+  const ymd = extractDateYMDFromReport(initialData);
+  const dateFields = ymd
+    ? syncVehicleReportDateFields(ymd)
+    : {
+        tanggal: initialData.tanggal || '',
+        hari: initialData.hari || '',
+        hariTanggal: initialData.hariTanggal || ''
+      };
+  const bbm = resolveFuelPercent({ bbmPersen: initialData.bbmPersen, levelBBM: initialData.levelBBM });
+  const matchedVeh = resolveVehicleFromMaster(
+    masterConfig.kendaraan,
+    initialData.kendaraanId || initialData.nomorLambung
+  );
+
+  const normalizedItems: Partial<VehicleCheckReport> = {};
+  for (const def of ALL_VEHICLE_CHECKLIST_ITEMS) {
+    normalizedItems[def.key] = normalizeCheckItemStatusForForm(initialData[def.key]);
+  }
+
+  return {
+    ...createBlankVehicleCheckReport(initialData.reportNumber),
+    ...initialData,
+    ...dateFields,
+    ...normalizedItems,
+    dinas: normalizeVehicleShiftForForm(initialData.dinas) || initialData.dinas || '',
+    waktuPengecekan: String(initialData.waktuPengecekan || '').replace(/\s*WIB\s*/gi, '').trim(),
+    kendaraanId: initialData.kendaraanId || matchedVeh?.id || '',
+    nomorLambung: initialData.nomorLambung || matchedVeh?.kode || '',
+    platNomor: initialData.platNomor || matchedVeh?.platNomor || '',
+    merkModel: (initialData.merkModel || matchedVeh?.merkTipe || '').trim(),
+    odometerKM:
+      initialData.odometerKM !== null && initialData.odometerKM !== undefined
+        ? Number(initialData.odometerKM)
+        : null,
+    bbmPersen: bbm,
+    levelBBM: bbm !== null ? fuelPercentToLegacyLevel(bbm) : initialData.levelBBM || '',
+    amunisiFlareButir:
+      initialData.amunisiFlareButir !== null && initialData.amunisiFlareButir !== undefined
+        ? Number(initialData.amunisiFlareButir)
+        : null,
+    itemKeterangan: { ...(initialData.itemKeterangan || {}) },
+    fotos: Array.isArray(initialData.fotos) ? initialData.fotos : [],
+    alasanRevisi: ''
+  };
+}
 
 export const VehicleCheckForm: React.FC<VehicleCheckFormProps> = ({
   onSave,
@@ -75,1638 +141,1573 @@ export const VehicleCheckForm: React.FC<VehicleCheckFormProps> = ({
   isEditMode = false,
   onOpenBroadcast,
   onNavigateToHistory,
-  onOpenDutyRoster,
-  existingReports = []
+  existingReports = [],
+  masterConfig: propMasterConfig
 }) => {
   const { user } = useAuth();
+  const masterConfig = useMemo(
+    () => propMasterConfig || cloneDefaultDailyMasterConfig(),
+    [propMasterConfig]
+  );
+
+  const isRevisingFinal = Boolean(isEditMode && initialData && !initialData.isDraft);
   const draftStorageKey = useMemo(() => getUserDraftStorageKey(user?.id, 'vehicle'), [user?.id]);
-  const [createdAt] = useState<string>(() => initialData?.createdAt || new Date().toISOString());
-  const [reportNumber, setReportNumber] = useState<string>(() => {
-    if (initialData?.reportNumber) return initialData.reportNumber;
-    return generateSequentialReportNumber('VEH', existingReports, initialData?.createdAt || new Date().toISOString());
-  });
 
-  useEffect(() => {
-    if (!initialData && !isEditMode) {
-      setReportNumber(generateSequentialReportNumber('VEH', existingReports, createdAt));
-    }
-  }, [existingReports, initialData, isEditMode, createdAt]);
+  const [subTab, setSubTab] = useState<'form' | 'history'>('form');
+  const [vehicleHistoryFilter, setVehicleHistoryFilter] = useState<string>('ALL');
 
-  const todayStr = () => {
-    const days = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
-    const months = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
-    const now = new Date();
-    return `${days[now.getDay()]}, ${now.getDate()} ${months[now.getMonth()]} ${now.getFullYear()}`;
-  };
-
-  const defaultTime = () => {
-    const now = new Date();
-    const hours = String(now.getHours()).padStart(2, '0');
-    const mins = String(now.getMinutes()).padStart(2, '0');
-    return `${hours}:${mins} WIB`;
-  };
-
-  // State
-  const [hariTanggal, setHariTanggal] = useState<string>(initialData?.hariTanggal || todayStr());
-  const [dinas, setDinas] = useState<'Dinas Pagi (08:00 - 20:00)' | 'Dinas Malam (20:00 - 08:00)'>(
-    initialData?.dinas || (new Date().getHours() >= 20 || new Date().getHours() < 8 ? 'Dinas Malam (20:00 - 08:00)' : 'Dinas Pagi (08:00 - 20:00)')
+  const [formState, setFormState] = useState<VehicleCheckReport>(() =>
+    hydrateInitialVehicleReport(initialData, existingReports, masterConfig)
   );
-  const [waktuPengecekan, setWaktuPengecekan] = useState<string>(initialData?.waktuPengecekan || defaultTime());
-  const [pleton, setPleton] = useState<Pleton>(initialData?.pleton || 'Pleton Alpha');
-  
-  // Auto Roster Synchronization
-  const [autoRosterSync, setAutoRosterSync] = useState<boolean>(!initialData);
+  const [showErrors, setShowErrors] = useState(false);
+  const [confirmMarkAllGood, setConfirmMarkAllGood] = useState(false);
+  const [savedReport, setSavedReport] = useState<VehicleCheckReport | null>(null);
+  const [draftSavedReport, setDraftSavedReport] = useState<VehicleCheckReport | null>(null);
+  const [isSaving, setIsSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [copiedWa, setCopiedWa] = useState(false);
+  const [shareFeedback, setShareFeedback] = useState<string | null>(null);
+  const [draftRestored, setDraftRestored] = useState(false);
 
-  const startTimeFromCheck = useMemo(() => {
-    const match = waktuPengecekan.match(/(\d{1,2}:\d{2})/);
-    return match ? match[1] : '';
-  }, [waktuPengecekan]);
-
-  const calculatedRoster = useMemo(() => {
-    return getActiveDutyInfo(hariTanggal, startTimeFromCheck);
-  }, [hariTanggal, startTimeFromCheck]);
-
-  const previousRoster = useMemo(() => {
-    return getPreviousDutyInfo(hariTanggal, startTimeFromCheck);
-  }, [hariTanggal, startTimeFromCheck]);
-
+  // Restore local draft when creating new (not editing)
   useEffect(() => {
-    if (autoRosterSync && !isEditMode) {
-      setPleton(calculatedRoster.pleton);
-      setDinas(calculatedRoster.dinas);
-    }
-  }, [calculatedRoster, autoRosterSync, isEditMode]);
-
-  // Handover Officers
-  const [petugasMenyerahkan, setPetugasMenyerahkan] = useState<string>(initialData?.petugasMenyerahkan || '');
-  const [petugasMenerima, setPetugasMenerima] = useState<string>(initialData?.petugasMenerima || '');
-  const [supervisorLead, setSupervisorLead] = useState<string>(initialData?.supervisorLead || 'Rachmaditya (Dept Head WHU)');
-
-  // Vehicle data
-  const [nomorLambung, setNomorLambung] = useState<string>(initialData?.nomorLambung || 'WHU-01');
-  const [platNomor, setPlatNomor] = useState<string>(initialData?.platNomor || 'B 9123 PUA');
-  const [merkModel, setMerkModel] = useState<string>(initialData?.merkModel || 'Toyota Hilux 4x4 Double Cabin');
-  const [odometerKM, setOdometerKM] = useState<number>(initialData?.odometerKM || 42850);
-  const [levelBBM, setLevelBBM] = useState<FuelLevel>(initialData?.levelBBM || 'Full (1/1)');
-
-  // Mechanical and physical checklist
-  const [oliMesinCoolant, setOliMesinCoolant] = useState<CheckItemStatus>(initialData?.oliMesinCoolant || 'Baik / Normal');
-  const [sistemRemTangan, setSistemRemTangan] = useState<CheckItemStatus>(initialData?.sistemRemTangan || 'Baik / Normal');
-  const [kondisiBanTekanan, setKondisiBanTekanan] = useState<CheckItemStatus>(initialData?.kondisiBanTekanan || 'Baik / Normal');
-  const [lampuUtamaJauhDekat, setLampuUtamaJauhDekat] = useState<CheckItemStatus>(initialData?.lampuUtamaJauhDekat || 'Baik / Normal');
-  const [lampuRotaryStroboAirside, setLampuRotaryStroboAirside] = useState<CheckItemStatus>(initialData?.lampuRotaryStroboAirside || 'Baik / Normal');
-  const [lampuSeinHazardRem, setLampuSeinHazardRem] = useState<CheckItemStatus>(initialData?.lampuSeinHazardRem || 'Baik / Normal');
-  const [wiperAirPembersih, setWiperAirPembersih] = useState<CheckItemStatus>(initialData?.wiperAirPembersih || 'Baik / Normal');
-  const [klaksonSirineAirside, setKlaksonSirineAirside] = useState<CheckItemStatus>(initialData?.klaksonSirineAirside || 'Baik / Normal');
-  const [acKabinKelistrikan, setAcKabinKelistrikan] = useState<CheckItemStatus>(initialData?.acKabinKelistrikan || 'Baik / Normal');
-  const [kebersihanKendaraan, setKebersihanKendaraan] = useState<CheckItemStatus>(initialData?.kebersihanKendaraan || 'Baik / Normal');
-
-  // Wildlife equipment checklist
-  const [radioAirsideHT, setRadioAirsideHT] = useState<CheckItemStatus>(initialData?.radioAirsideHT || 'Baik / Normal');
-  const [birdScarerSoundMegaphone, setBirdScarerSoundMegaphone] = useState<CheckItemStatus>(initialData?.birdScarerSoundMegaphone || 'Baik / Normal');
-  const [laserBirdDisperser, setLaserBirdDisperser] = useState<CheckItemStatus>(initialData?.laserBirdDisperser || 'Baik / Normal');
-  const [pyroFlareGun, setPyroFlareGun] = useState<CheckItemStatus>(initialData?.pyroFlareGun || 'Baik / Normal');
-  const [amunisiFlareButir, setAmunisiFlareButir] = useState<number>(initialData?.amunisiFlareButir ?? 12);
-  const [binokularTeropong, setBinokularTeropong] = useState<CheckItemStatus>(initialData?.binokularTeropong || 'Baik / Normal');
-  const [senterTaktisSearchlight, setSenterTaktisSearchlight] = useState<CheckItemStatus>(initialData?.senterTaktisSearchlight || 'Baik / Normal');
-  const [jaringNetGunHandling, setJaringNetGunHandling] = useState<CheckItemStatus>(initialData?.jaringNetGunHandling || 'Baik / Normal');
-  const [aparKendaraan, setAparKendaraan] = useState<CheckItemStatus>(initialData?.aparKendaraan || 'Baik / Normal');
-  const [kotakP3K, setKotakP3K] = useState<CheckItemStatus>(initialData?.kotakP3K || 'Baik / Normal');
-  const [toolKitDongkrak, setToolKitDongkrak] = useState<CheckItemStatus>(initialData?.toolKitDongkrak || 'Baik / Normal');
-
-  // Conclusion & Handover Remarks
-  const [statusKelayakan, setStatusKelayakan] = useState<VehicleServiceability>(
-    initialData?.statusKelayakan || 'SIAP OPERASI (SERVICEABLE)'
-  );
-  const [catatanKerusakanKendala, setCatatanKerusakanKendala] = useState<string>(initialData?.catatanKerusakanKendala || '');
-  const [catatanSerahTerima, setCatatanSerahTerima] = useState<string>(initialData?.catatanSerahTerima || '');
-  const [fotos, setFotos] = useState<string[]>(initialData?.fotos || []);
-  const [keteranganDokumentasi, setKeteranganDokumentasi] = useState<string>(initialData?.keteranganDokumentasi || '');
-  const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
-
-  // Quick preset vehicle selection
-  const handleSelectFleetPreset = (preset: typeof FLEET_PRESETS[0]) => {
-    setNomorLambung(preset.nomorLambung);
-    setPlatNomor(preset.platNomor);
-    setMerkModel(preset.merkModel);
-  };
-
-  // Quick mark all items as normal
-  const handleMarkAllNormal = () => {
-    setOliMesinCoolant('Baik / Normal');
-    setSistemRemTangan('Baik / Normal');
-    setKondisiBanTekanan('Baik / Normal');
-    setLampuUtamaJauhDekat('Baik / Normal');
-    setLampuRotaryStroboAirside('Baik / Normal');
-    setLampuSeinHazardRem('Baik / Normal');
-    setWiperAirPembersih('Baik / Normal');
-    setKlaksonSirineAirside('Baik / Normal');
-    setAcKabinKelistrikan('Baik / Normal');
-    setKebersihanKendaraan('Baik / Normal');
-
-    setRadioAirsideHT('Baik / Normal');
-    setBirdScarerSoundMegaphone('Baik / Normal');
-    setLaserBirdDisperser('Baik / Normal');
-    setPyroFlareGun('Baik / Normal');
-    setBinokularTeropong('Baik / Normal');
-    setSenterTaktisSearchlight('Baik / Normal');
-    setJaringNetGunHandling('Baik / Normal');
-    setAparKendaraan('Baik / Normal');
-    setKotakP3K('Baik / Normal');
-    setToolKitDongkrak('Baik / Normal');
-
-    setStatusKelayakan('SIAP OPERASI (SERVICEABLE)');
-  };
-
-  const [showCompletionModal, setShowCompletionModal] = useState<boolean>(false);
-  const [savedReportObj, setSavedReportObj] = useState<VehicleCheckReport | null>(null);
-  const [pdfDownloadedToast, setPdfDownloadedToast] = useState<boolean>(false);
-
-  const [isDraftSavedToast, setIsDraftSavedToast] = useState<boolean>(false);
-  const [hasAutoDraft, setHasAutoDraft] = useState<boolean>(false);
-  const [autoDraftTimestamp, setAutoDraftTimestamp] = useState<string>('');
-  const [formErrorMsg, setFormErrorMsg] = useState<string | null>(null);
-
-  // Check for auto-saved draft in localStorage on mount (scoped per user UID)
-  useEffect(() => {
-    if (!initialData) {
-      try {
-        const raw = localStorage.getItem(draftStorageKey);
-        if (raw) {
-          const parsed = JSON.parse(raw);
-          if (parsed && (parsed.hariTanggal || parsed.nomorLambung || parsed.petugasMenyerahkan || parsed.petugasMenerima)) {
-            setHasAutoDraft(true);
-            setAutoDraftTimestamp(parsed._savedAt || '');
-          }
-        }
-      } catch {}
-    }
-  }, [initialData, draftStorageKey]);
-
-  const loadAutoDraft = () => {
+    if (initialData || isEditMode) return;
     try {
       const raw = localStorage.getItem(draftStorageKey);
       if (raw) {
-        const d = JSON.parse(raw);
-        if (d.hariTanggal) setHariTanggal(d.hariTanggal);
-        if (d.dinas) setDinas(d.dinas);
-        if (d.waktuPengecekan) setWaktuPengecekan(d.waktuPengecekan);
-        if (d.pleton) setPleton(d.pleton);
-        if (d.petugasMenyerahkan) setPetugasMenyerahkan(d.petugasMenyerahkan);
-        if (d.petugasMenerima) setPetugasMenerima(d.petugasMenerima);
-        if (d.supervisorLead) setSupervisorLead(d.supervisorLead);
-        if (d.nomorLambung) setNomorLambung(d.nomorLambung);
-        if (d.platNomor) setPlatNomor(d.platNomor);
-        if (d.merkModel) setMerkModel(d.merkModel);
-        if (d.odometerKM) setOdometerKM(d.odometerKM);
-        if (d.levelBBM) setLevelBBM(d.levelBBM);
-        if (d.oliMesinCoolant) setOliMesinCoolant(d.oliMesinCoolant);
-        if (d.sistemRemTangan) setSistemRemTangan(d.sistemRemTangan);
-        if (d.kondisiBanTekanan) setKondisiBanTekanan(d.kondisiBanTekanan);
-        if (d.lampuUtamaJauhDekat) setLampuUtamaJauhDekat(d.lampuUtamaJauhDekat);
-        if (d.lampuRotaryStroboAirside) setLampuRotaryStroboAirside(d.lampuRotaryStroboAirside);
-        if (d.lampuSeinHazardRem) setLampuSeinHazardRem(d.lampuSeinHazardRem);
-        if (d.wiperAirPembersih) setWiperAirPembersih(d.wiperAirPembersih);
-        if (d.klaksonSirineAirside) setKlaksonSirineAirside(d.klaksonSirineAirside);
-        if (d.acKabinKelistrikan) setAcKabinKelistrikan(d.acKabinKelistrikan);
-        if (d.kebersihanKendaraan) setKebersihanKendaraan(d.kebersihanKendaraan);
-        if (d.radioAirsideHT) setRadioAirsideHT(d.radioAirsideHT);
-        if (d.birdScarerSoundMegaphone) setBirdScarerSoundMegaphone(d.birdScarerSoundMegaphone);
-        if (d.laserBirdDisperser) setLaserBirdDisperser(d.laserBirdDisperser);
-        if (d.pyroFlareGun) setPyroFlareGun(d.pyroFlareGun);
-        if (d.amunisiFlareButir !== undefined) setAmunisiFlareButir(d.amunisiFlareButir);
-        if (d.binokularTeropong) setBinokularTeropong(d.binokularTeropong);
-        if (d.senterTaktisSearchlight) setSenterTaktisSearchlight(d.senterTaktisSearchlight);
-        if (d.jaringNetGunHandling) setJaringNetGunHandling(d.jaringNetGunHandling);
-        if (d.aparKendaraan) setAparKendaraan(d.aparKendaraan);
-        if (d.kotakP3K) setKotakP3K(d.kotakP3K);
-        if (d.toolKitDongkrak) setToolKitDongkrak(d.toolKitDongkrak);
-        if (d.statusKelayakan) setStatusKelayakan(d.statusKelayakan);
-        if (d.catatanKerusakanKendala) setCatatanKerusakanKendala(d.catatanKerusakanKendala);
-        if (d.catatanSerahTerima) setCatatanSerahTerima(d.catatanSerahTerima);
-        if (d.fotos) setFotos(d.fotos);
-        if (d.keteranganDokumentasi) setKeteranganDokumentasi(d.keteranganDokumentasi);
-        setHasAutoDraft(false);
+        const parsed = JSON.parse(raw) as VehicleCheckReport;
+        if (parsed && typeof parsed === 'object') {
+          setFormState((prev) => ({
+            ...prev,
+            ...parsed,
+            reportNumber: generateSequentialReportNumber(
+              'VEH',
+              existingReports,
+              parsed.tanggal || prev.createdAt
+            )
+          }));
+          setDraftRestored(true);
+        }
       }
-    } catch (e) {
-      console.error(e);
+    } catch {
+      // ignore invalid storage
     }
-  };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draftStorageKey]);
 
-  const discardAutoDraft = () => {
-    try {
-      localStorage.removeItem(draftStorageKey);
-    } catch {}
-    setHasAutoDraft(false);
-  };
-
-  // Debounced auto-save draft locally while filling
+  // Sync when initialData changes
   useEffect(() => {
-    if (!initialData && !showCompletionModal) {
-      const timer = setTimeout(() => {
-        try {
-          if (hariTanggal || nomorLambung || petugasMenyerahkan || petugasMenerima) {
-            const draftData = {
-              hariTanggal,
-              dinas,
-              waktuPengecekan,
-              pleton,
-              petugasMenyerahkan,
-              petugasMenerima,
-              supervisorLead,
-              nomorLambung,
-              platNomor,
-              merkModel,
-              odometerKM,
-              levelBBM,
-              oliMesinCoolant,
-              sistemRemTangan,
-              kondisiBanTekanan,
-              lampuUtamaJauhDekat,
-              lampuRotaryStroboAirside,
-              lampuSeinHazardRem,
-              wiperAirPembersih,
-              klaksonSirineAirside,
-              acKabinKelistrikan,
-              kebersihanKendaraan,
-              radioAirsideHT,
-              birdScarerSoundMegaphone,
-              laserBirdDisperser,
-              pyroFlareGun,
-              amunisiFlareButir,
-              binokularTeropong,
-              senterTaktisSearchlight,
-              jaringNetGunHandling,
-              aparKendaraan,
-              kotakP3K,
-              toolKitDongkrak,
-              statusKelayakan,
-              catatanKerusakanKendala,
-              catatanSerahTerima,
-              fotos,
-              keteranganDokumentasi,
-              _savedAt: new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })
-            };
-            localStorage.setItem(draftStorageKey, JSON.stringify(draftData));
-          }
-        } catch {}
-      }, 1500);
-      return () => clearTimeout(timer);
+    if (initialData) {
+      setFormState(hydrateInitialVehicleReport(initialData, existingReports, masterConfig));
+      setSavedReport(null);
+      setShowErrors(false);
+      setSubTab('form');
     }
-  }, [
-    initialData,
-    showCompletionModal,
-    draftStorageKey,
-    hariTanggal,
-    dinas,
-    waktuPengecekan,
-    pleton,
-    petugasMenyerahkan,
-    petugasMenerima,
-    supervisorLead,
-    nomorLambung,
-    platNomor,
-    merkModel,
-    odometerKM,
-    levelBBM,
-    oliMesinCoolant,
-    sistemRemTangan,
-    kondisiBanTekanan,
-    lampuUtamaJauhDekat,
-    lampuRotaryStroboAirside,
-    lampuSeinHazardRem,
-    wiperAirPembersih,
-    klaksonSirineAirside,
-    acKabinKelistrikan,
-    kebersihanKendaraan,
-    radioAirsideHT,
-    birdScarerSoundMegaphone,
-    laserBirdDisperser,
-    pyroFlareGun,
-    amunisiFlareButir,
-    binokularTeropong,
-    senterTaktisSearchlight,
-    jaringNetGunHandling,
-    aparKendaraan,
-    kotakP3K,
-    toolKitDongkrak,
-    statusKelayakan,
-    catatanKerusakanKendala,
-    catatanSerahTerima,
-    fotos,
-    keteranganDokumentasi
-  ]);
+  }, [initialData, existingReports, masterConfig]);
 
-  const getReportDataFromState = (asDraft: boolean = false): VehicleCheckReport => ({
-    id: initialData?.id || `veh-${Date.now()}`,
-    reportNumber,
-    createdAt,
-    updatedAt: new Date().toISOString(),
-    isDraft: asDraft,
-    draftSavedAt: asDraft ? new Date().toISOString() : undefined,
-    hariTanggal,
-    dinas,
-    waktuPengecekan,
-    pleton,
-    petugasMenyerahkan: petugasMenyerahkan.trim() || (asDraft ? 'Petugas Dinas (Draft)' : ''),
-    petugasMenerima: petugasMenerima.trim() || (asDraft ? 'Petugas Penerima (Draft)' : ''),
-    supervisorLead,
-    nomorLambung,
-    platNomor,
-    merkModel,
-    odometerKM: Number(odometerKM) || 0,
-    levelBBM,
-    oliMesinCoolant,
-    sistemRemTangan,
-    kondisiBanTekanan,
-    lampuUtamaJauhDekat,
-    lampuRotaryStroboAirside,
-    lampuSeinHazardRem,
-    wiperAirPembersih,
-    klaksonSirineAirside,
-    acKabinKelistrikan,
-    kebersihanKendaraan,
-    radioAirsideHT,
-    birdScarerSoundMegaphone,
-    laserBirdDisperser,
-    pyroFlareGun,
-    amunisiFlareButir: Number(amunisiFlareButir) || 0,
-    binokularTeropong,
-    senterTaktisSearchlight,
-    jaringNetGunHandling,
-    aparKendaraan,
-    kotakP3K,
-    toolKitDongkrak,
-    statusKelayakan,
-    catatanKerusakanKendala,
-    catatanSerahTerima,
-    fotos,
-    keteranganDokumentasi
-  });
+  // Update sequential doc number when creating new and tanggal changes
+  useEffect(() => {
+    if (initialData || isEditMode) return;
+    const baseDate = formState.tanggal ? `${formState.tanggal}T08:00:00+07:00` : formState.createdAt;
+    const nextNum = generateSequentialReportNumber('VEH', existingReports, baseDate);
+    setFormState((prev) => (prev.reportNumber === nextNum ? prev : { ...prev, reportNumber: nextNum }));
+  }, [formState.tanggal, formState.createdAt, existingReports, initialData, isEditMode]);
 
-  const handleQuickDownloadPDF = () => {
+  // Auto-save local draft while typing a new report
+  useEffect(() => {
+    if (initialData || isEditMode || savedReport) return;
     try {
-      const rep = savedReportObj || getReportDataFromState(false);
-      exportVehiclePDF(rep, rep.reportNumber, rep.createdAt);
-      setPdfDownloadedToast(true);
-      setTimeout(() => setPdfDownloadedToast(false), 3500);
-    } catch (err) {
-      console.error('Gagal mengekspor PDF:', err);
+      localStorage.setItem(draftStorageKey, JSON.stringify(formState));
+    } catch {
+      // ignore storage quota
     }
+  }, [formState, draftStorageKey, initialData, isEditMode, savedReport]);
+
+  const activeVehicles = useMemo(
+    () => (masterConfig.kendaraan || []).filter((v) => v.aktif),
+    [masterConfig.kendaraan]
+  );
+  const activePleton = useMemo(
+    () => (masterConfig.pleton || []).filter((p) => p.aktif),
+    [masterConfig.pleton]
+  );
+  const activePersonel = useMemo(
+    () => (masterConfig.personel || []).filter((p) => p.aktif),
+    [masterConfig.personel]
+  );
+  const supervisorCandidates = useMemo(
+    () => getSupervisorLeadCandidates(masterConfig),
+    [masterConfig]
+  );
+
+  const serviceabilityEval = useMemo(
+    () => evaluateVehicleServiceability(formState),
+    [formState]
+  );
+
+  const warnings = useMemo(
+    () => computeVehicleWarnings(formState, existingReports),
+    [formState, existingReports]
+  );
+
+  const validation = useMemo(
+    () =>
+      validateVehicleCheckReport(formState, 'final', existingReports, {
+        requireRevisionReason: isRevisingFinal
+      }),
+    [formState, existingReports, isRevisingFinal]
+  );
+
+  const draftValidation = useMemo(
+    () => validateVehicleCheckReport(formState, 'draft', existingReports),
+    [formState, existingReports]
+  );
+
+  const filteredVehicleHistory = useMemo(() => {
+    const sorted = [...(existingReports || [])].sort((a, b) => {
+      const da = extractDateYMDFromReport(a) || a.createdAt || '';
+      const db = extractDateYMDFromReport(b) || b.createdAt || '';
+      return db.localeCompare(da) || String(b.createdAt || '').localeCompare(String(a.createdAt || ''));
+    });
+    if (vehicleHistoryFilter === 'ALL') return sorted;
+    return sorted.filter(
+      (r) => String(r.nomorLambung || '').trim().toLowerCase() === vehicleHistoryFilter.toLowerCase()
+    );
+  }, [existingReports, vehicleHistoryFilter]);
+
+  const handleDateChange = (tanggal: string) => {
+    const synced = syncVehicleReportDateFields(tanggal);
+    setFormState((prev) => ({
+      ...prev,
+      tanggal: synced.tanggal || tanggal,
+      hari: synced.hari,
+      hariTanggal: synced.hariTanggal || tanggal
+    }));
   };
 
-  const handleQuickOpenWAG = () => {
-    const rep = savedReportObj || getReportDataFromState(false);
-    if (onOpenBroadcast) {
-      onOpenBroadcast(rep);
-    }
-  };
-
-  const handleSaveDraft = () => {
-    setIsSubmitting(true);
-    const draftReport = getReportDataFromState(true);
-    const saveFn = onSaveReport || onSave;
-    if (saveFn) {
-      saveFn(draftReport);
-    }
-    setSavedReportObj(draftReport);
-    setIsDraftSavedToast(true);
-    setIsSubmitting(false);
-    setTimeout(() => setIsDraftSavedToast(false), 4500);
-    try {
-      localStorage.removeItem(draftStorageKey);
-    } catch {}
-  };
-
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    setFormErrorMsg(null);
-
-    if (!petugasMenyerahkan.trim() || !petugasMenerima.trim()) {
-      setFormErrorMsg('Mohon isi nama Petugas yang Menyerahkan dan Petugas yang Menerima untuk serah terima tugas!');
-      if (typeof window !== 'undefined') window.scrollTo({ top: 0, behavior: 'smooth' });
+  const handleSelectVehicle = (vehicleIdOrCode: string) => {
+    const found = resolveVehicleFromMaster(activeVehicles, vehicleIdOrCode);
+    if (!found) {
+      setFormState((prev) => ({
+        ...prev,
+        kendaraanId: '',
+        nomorLambung: '',
+        platNomor: '',
+        merkModel: ''
+      }));
       return;
     }
-
-    setIsSubmitting(true);
-
-    const report = getReportDataFromState(false);
-
-    const saveFn = onSaveReport || onSave;
-    if (saveFn) {
-      saveFn(report);
-    }
-    setSavedReportObj(report);
-    setShowCompletionModal(true);
-    setIsSubmitting(false);
-    try {
-      localStorage.removeItem(draftStorageKey);
-    } catch {}
+    setFormState((prev) => ({
+      ...prev,
+      kendaraanId: found.id,
+      nomorLambung: found.kode,
+      platNomor: found.platNomor,
+      // Only take merkTipe explicitly set by Admin in Master Data; NEVER auto-fill a default brand/model
+      merkModel: (found.merkTipe || '').trim()
+    }));
   };
 
+  const handleFuelPercentChange = (raw: string) => {
+    if (raw === '') {
+      setFormState((prev) => ({ ...prev, bbmPersen: null, levelBBM: '' }));
+      return;
+    }
+    const num = Math.max(0, Math.min(100, Math.round(Number(raw))));
+    setFormState((prev) => ({
+      ...prev,
+      bbmPersen: Number.isFinite(num) ? num : null,
+      levelBBM: Number.isFinite(num) ? fuelPercentToLegacyLevel(num) : ''
+    }));
+  };
+
+  const handleItemStatusChange = (key: VehicleChecklistFieldKey, status: CheckItemStatus) => {
+    setFormState((prev) => ({
+      ...prev,
+      [key]: prev[key] === status ? '' : status
+    }));
+  };
+
+  const handleItemKeteranganChange = (key: string, value: string) => {
+    setFormState((prev) => ({
+      ...prev,
+      itemKeterangan: {
+        ...(prev.itemKeterangan || {}),
+        [key]: value
+      }
+    }));
+  };
+
+  const handleConfirmMarkAllGood = () => {
+    setFormState((prev) => {
+      const next = { ...prev };
+      for (const def of ALL_VEHICLE_CHECKLIST_ITEMS) {
+        (next as Record<string, unknown>)[def.key] = 'Baik';
+      }
+      return next;
+    });
+    setConfirmMarkAllGood(false);
+  };
+
+  const handleApplyAutoNotes = () => {
+    const auto = buildAutoVehicleNotes(formState, warnings);
+    setFormState((prev) => ({
+      ...prev,
+      catatanKerusakanKendala: auto.defaultDamageNote,
+      catatanSerahTerima: auto.defaultHandoverNote
+    }));
+  };
+
+  const handleResetBlank = () => {
+    const nextNum = generateSequentialReportNumber('VEH', existingReports, new Date().toISOString());
+    setFormState(createBlankVehicleCheckReport(nextNum));
+    setShowErrors(false);
+    setConfirmMarkAllGood(false);
+    setSavedReport(null);
+    setDraftRestored(false);
+    try {
+      localStorage.removeItem(draftStorageKey);
+    } catch {
+      // ignore
+    }
+  };
+
+  const buildPayload = (asDraft: boolean): VehicleCheckReport => {
+    const evalNow = evaluateVehicleServiceability(formState);
+    const autoNotes = buildAutoVehicleNotes(formState, warnings);
+    const dateFallback = formState.tanggal
+      ? syncVehicleReportDateFields(formState.tanggal)
+      : { tanggal: '', hari: '', hariTanggal: formState.hariTanggal || (asDraft ? 'Draf' : '') };
+    const bbm = resolveFuelPercent({ bbmPersen: formState.bbmPersen, levelBBM: formState.levelBBM });
+    const nowIso = new Date().toISOString();
+
+    const base: VehicleCheckReport = {
+      ...formState,
+      tanggal: dateFallback.tanggal,
+      hari: dateFallback.hari,
+      hariTanggal: dateFallback.hariTanggal || (asDraft ? 'Draf' : '-'),
+      waktuPengecekan: String(formState.waktuPengecekan || '').replace(/\s*WIB\s*/gi, '').trim(),
+      bbmPersen: bbm,
+      levelBBM: bbm !== null ? fuelPercentToLegacyLevel(bbm) : formState.levelBBM || '',
+      statusKelayakan: evalNow.status,
+      temuanKritis: evalNow.criticalFindings.map((f) => `${f.label}: ${f.status}${f.keterangan ? ` (${f.keterangan})` : ''}`),
+      temuanNonKritis: evalNow.nonCriticalFindings.map((f) => `${f.label}: ${f.status}${f.keterangan ? ` (${f.keterangan})` : ''}`),
+      catatanKerusakanKendala: asDraft
+        ? formState.catatanKerusakanKendala
+        : formState.catatanKerusakanKendala.trim() || autoNotes.defaultDamageNote,
+      catatanSerahTerima: asDraft
+        ? formState.catatanSerahTerima
+        : formState.catatanSerahTerima.trim() || autoNotes.defaultHandoverNote,
+      isDraft: asDraft,
+      isFinal: !asDraft,
+      finalizedAt: !asDraft ? formState.finalizedAt || nowIso : formState.finalizedAt,
+      updatedAt: nowIso
+    };
+
+    if (!asDraft && isRevisingFinal && initialData) {
+      const revEntry = buildVehicleRevisionEntry(
+        initialData,
+        base,
+        user?.fullName || user?.email || 'Petugas WHU',
+        user?.email,
+        formState.alasanRevisi || 'Revisi dokumen final'
+      );
+      base.revisionNumber = revEntry.revisionNumber;
+      base.revisionHistory = [...(initialData.revisionHistory || []), revEntry];
+      base.alasanRevisi = revEntry.reason;
+    }
+
+    return base;
+  };
+
+  const persistReport = async (asDraft: boolean) => {
+    if (isSaving) return;
+    setSaveError(null);
+    setDraftSavedReport(null);
+
+    if (asDraft) {
+      if (isRevisingFinal) return;
+      if (!draftValidation.isValid) {
+        setShowErrors(true);
+        return;
+      }
+    } else {
+      if (!validation.isValid) {
+        setShowErrors(true);
+        return;
+      }
+    }
+
+    setIsSaving(true);
+    try {
+      const payload = buildPayload(asDraft);
+      const handler = onSaveReport || onSave;
+      const result = handler ? await handler(payload) : true;
+      if (result === false) {
+        setSaveError('Berita Acara Kendaraan gagal disimpan ke server. Periksa ukuran foto atau izin akun Anda lalu coba lagi.');
+        return;
+      }
+
+      try {
+        localStorage.removeItem(draftStorageKey);
+      } catch {
+        // ignore
+      }
+
+      if (asDraft) {
+        setDraftSavedReport(payload);
+      } else {
+        setSavedReport(payload);
+      }
+      setShowErrors(false);
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : 'Terjadi kesalahan saat menyimpan Berita Acara Kendaraan.');
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const activePreviewObj = savedReport || formState;
+  const whatsappPlainText = useMemo(
+    () => formatVehicleCheckWhatsApp(activePreviewObj, { withPdfAttachment: false }),
+    [activePreviewObj]
+  );
+  const whatsappShareUrl = `https://wa.me/?text=${encodeURIComponent(whatsappPlainText)}`;
+
+  const handleCopyWhatsApp = async () => {
+    try {
+      await navigator.clipboard.writeText(whatsappPlainText);
+      setCopiedWa(true);
+      setTimeout(() => setCopiedWa(false), 2500);
+    } catch {
+      setShareFeedback('Gagal menyalin otomatis. Gunakan teks pratinjau.');
+    }
+  };
+
+  const handleSharePdfAndText = async (targetReport: VehicleCheckReport) => {
+    setShareFeedback(null);
+    try {
+      const pdfFile = buildVehiclePdfFile(targetReport);
+      const nav = navigator as Navigator & { canShare?: (data: ShareData) => boolean };
+      if (typeof nav.share === 'function' && nav.canShare?.({ files: [pdfFile] })) {
+        await nav.share({
+          title: `Berita Acara Kendaraan ${targetReport.reportNumber}`,
+          text: formatVehicleCheckWhatsApp(targetReport, { withPdfAttachment: true }),
+          files: [pdfFile]
+        });
+        return;
+      }
+      setShareFeedback('Perangkat tidak mendukung lampiran file langsung via Web Share. Unduh PDF lalu kirim manual di WhatsApp.');
+    } catch (err) {
+      if ((err as Error)?.name !== 'AbortError') {
+        setShareFeedback('Gagal membuka menu berbagi perangkat.');
+      }
+    }
+  };
+
+  const inputErrClass = (errKey: string) =>
+    showErrors && validation.errors[errKey]
+      ? 'border-rose-500 ring-2 ring-rose-500/20'
+      : 'border-slate-300 dark:border-slate-700';
+
+  const selectedMasterVehicle = resolveVehicleFromMaster(
+    activeVehicles,
+    formState.kendaraanId || formState.nomorLambung
+  );
+
+  const selectedCount = ALL_VEHICLE_CHECKLIST_ITEMS.filter(
+    (def) => String(formState[def.key] || '').trim().length > 0
+  ).length;
+
   return (
-    <div className="max-w-6xl mx-auto px-2 sm:px-4 py-4 sm:py-6 space-y-6">
-      {formErrorMsg && (
-        <div className="p-3.5 bg-rose-50 border border-rose-300 rounded-xl text-xs font-semibold text-rose-800 flex items-center justify-between gap-2 shadow-sm">
-          <span>{formErrorMsg}</span>
-          <button
-            type="button"
-            onClick={() => setFormErrorMsg(null)}
-            className="px-2.5 py-1 text-rose-700 hover:text-rose-900 font-bold cursor-pointer"
-          >
-            Tutup
-          </button>
-        </div>
-      )}
-
-      {/* Banner / Title Header */}
-      <div className="bg-gradient-to-r from-slate-900 via-slate-800 to-sky-950 text-white p-4 sm:p-5 rounded-2xl shadow-xl border border-slate-700/60 flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div className="flex items-center space-x-3.5">
-          <div className="h-12 w-12 rounded-xl bg-sky-600 flex items-center justify-center text-white shadow-md">
-            <Truck className="w-6 h-6" />
-          </div>
-          <div>
-            <div className="flex items-center space-x-2">
-              <span className="text-[10px] bg-sky-500/30 text-sky-200 font-mono px-2 py-0.5 rounded font-semibold uppercase">
-                FORMULIR SERAH TERIMA TUGAS
-              </span>
-              <span className="text-xs text-slate-400">ICAO Doc 9137 &amp; Airside Safety</span>
+    <div className="max-w-3xl mx-auto pb-28 sm:pb-12 space-y-4">
+      {/* Header & Top Navigation */}
+      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 shadow-xs space-y-3">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
+          <div className="flex items-start gap-3">
+            <div className="w-11 h-11 rounded-xl bg-teal-600 text-white flex items-center justify-center shrink-0 shadow-xs">
+              <Truck className="w-5 h-5" />
             </div>
-            <h2 className="text-lg sm:text-xl font-bold text-white tracking-tight">
-              Pengecekan Kendaraan Operasional WHU (Dinas Pagi &amp; Malam)
-            </h2>
-            <p className="text-xs text-slate-300">
-              Formulir verifikasi kondisi fisik, rotari airside, perlengkapan halau satwa, dan serah terima armada.
-            </p>
+            <div className="min-w-0">
+              <h1 className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-white leading-tight">
+                Berita Acara Pengecekan Kendaraan Operasional WHU
+              </h1>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                WHU · ARFF Division · Bandara Soekarno-Hatta (CGK/WIII)
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <span className="px-2.5 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 font-mono text-xs font-bold text-slate-800 dark:text-slate-100">
+              {formState.reportNumber}
+            </span>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          {/* Tombol Cepat Simpan Draft */}
+        {/* Sub-Tabs: Formulir vs Riwayat per Kendaraan */}
+        <div className="grid grid-cols-2 gap-2 pt-1">
           <button
             type="button"
-            onClick={handleSaveDraft}
-            disabled={isSubmitting}
-            className="px-3 py-2 min-h-[44px] bg-amber-500 hover:bg-amber-600 text-white rounded-lg text-xs font-bold flex items-center gap-1.5 shadow-sm transition cursor-pointer"
-            title="Simpan sementara sebagai draft agar bisa dilanjutkan nanti"
+            onClick={() => setSubTab('form')}
+            className={`min-h-[44px] rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-2 border transition cursor-pointer ${
+              subTab === 'form'
+                ? 'bg-teal-600 text-white border-teal-600 shadow-xs'
+                : 'bg-slate-50 dark:bg-slate-950/40 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-800'
+            }`}
           >
-            <Bookmark className="w-4 h-4 fill-current" />
-            <span>Simpan Draft</span>
+            <FileCheck2 className="w-4 h-4" />
+            <span>{isRevisingFinal ? 'Revisi Dokumen' : isEditMode ? 'Edit Draf' : 'Formulir Cek'}</span>
           </button>
 
           <button
             type="button"
-            onClick={handleQuickDownloadPDF}
-            className="px-3 py-2 min-h-[44px] bg-rose-700 hover:bg-rose-600 text-white rounded-lg text-xs font-bold flex items-center gap-1.5 shadow-sm transition cursor-pointer"
-            title="Unduh file Bukti PDF Resmi untuk laporan ke Pimpinan"
+            onClick={() => setSubTab('history')}
+            className={`min-h-[44px] rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-2 border transition cursor-pointer ${
+              subTab === 'history'
+                ? 'bg-teal-600 text-white border-teal-600 shadow-xs'
+                : 'bg-slate-50 dark:bg-slate-950/40 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-800'
+            }`}
           >
-            <Download className="w-4 h-4" />
-            <span>Bukti PDF Pimpinan</span>
-          </button>
-          
-          {onOpenBroadcast && (
-            <button
-              type="button"
-              onClick={handleQuickOpenWAG}
-              className="px-3 py-2 min-h-[44px] bg-teal-600 hover:bg-teal-500 text-white rounded-lg text-xs font-bold flex items-center gap-1.5 shadow-sm transition cursor-pointer"
-              title="Format Laporan WAG / WhatsApp Pimpinan"
-            >
-              <Share2 className="w-4 h-4" />
-              <span>Laporan WAG</span>
-            </button>
-          )}
-
-          <button
-            type="button"
-            onClick={handleMarkAllNormal}
-            className="px-3 py-2 min-h-[44px] bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-bold flex items-center gap-1.5 shadow-sm transition cursor-pointer"
-            title="Isi seluruh status pemeriksaan dengan 'Baik / Normal'"
-          >
-            <Sparkles className="w-4 h-4 text-emerald-200" />
-            <span>Tandai Semua Normal</span>
+            <History className="w-4 h-4" />
+            <span className="tabular-nums">Riwayat Kendaraan ({existingReports.length})</span>
           </button>
         </div>
       </div>
 
-      {/* Auto Draft Recovery Banner */}
-      {hasAutoDraft && !initialData && (
-        <div className="p-4 rounded-xl bg-amber-50 border-2 border-amber-300 text-amber-950 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-sm animate-in fade-in">
-          <div className="flex items-center space-x-3">
-            <div className="p-2 bg-amber-600 text-white rounded-lg shrink-0">
-              <Bookmark className="w-5 h-5 fill-current" />
-            </div>
-            <div>
-              <p className="font-bold text-sm text-amber-950">Draft Checklist Kendaraan Ditemukan</p>
-              <p className="text-xs text-amber-800 mt-0.5">
-                Terdapat data draft pemeriksaan kendaraan yang belum diselesaikan (tersimpan otomatis pukul {autoDraftTimestamp || 'sebelumnya'}). Ingin memulihkan data tersebut?
-              </p>
-            </div>
-          </div>
-          <div className="flex items-center gap-2 w-full sm:w-auto shrink-0">
+      {/* ====================================================================
+          SUB-TAB 2: RIWAYAT PER KENDARAAN (BST 1, BST 2, ...)
+         ==================================================================== */}
+      {subTab === 'history' && (
+        <div className="space-y-3">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-3.5 flex items-center gap-2 overflow-x-auto">
             <button
               type="button"
-              onClick={discardAutoDraft}
-              className="flex-1 sm:flex-initial px-3 py-1.5 bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 rounded-lg text-xs font-semibold cursor-pointer transition"
+              onClick={() => setVehicleHistoryFilter('ALL')}
+              className={`min-h-[40px] px-3.5 rounded-xl text-xs font-bold border cursor-pointer whitespace-nowrap ${
+                vehicleHistoryFilter === 'ALL'
+                  ? 'bg-slate-900 text-white border-slate-900 dark:bg-white dark:text-slate-900'
+                  : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700'
+              }`}
             >
-              Abaikan
+              Semua ({existingReports.length})
             </button>
-            <button
-              type="button"
-              onClick={loadAutoDraft}
-              className="flex-1 sm:flex-initial px-3.5 py-1.5 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-xs font-bold cursor-pointer transition shadow-xs"
-            >
-              Pulihkan Draft
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* Draft Mode Alert Banner (opened from History) */}
-      {initialData?.isDraft && (
-        <div className="p-4 rounded-xl bg-amber-500/15 border-2 border-amber-400 text-amber-950 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-xs animate-in fade-in">
-          <div className="flex items-center space-x-3">
-            <div className="p-2 bg-amber-600 text-white rounded-lg shrink-0">
-              <Bookmark className="w-5 h-5 fill-current" />
-            </div>
-            <div>
-              <div className="flex items-center gap-2 flex-wrap">
-                <span className="font-bold text-sm text-slate-900">Mode Edit Draft Checklist Kendaraan</span>
-                <span className="px-2 py-0.5 bg-amber-200 text-amber-900 font-mono font-bold rounded text-[11px] border border-amber-300">
-                  DRAFT • {initialData.reportNumber}
-                </span>
-                {initialData.draftSavedAt && (
-                  <span className="text-[11px] text-amber-800 font-medium">
-                    (Draft disimpan: {new Date(initialData.draftSavedAt).toLocaleString('id-ID')})
-                  </span>
-                )}
-              </div>
-              <p className="text-xs text-slate-700 mt-0.5">
-                Dokumen ini berstatus <strong>Draft Sementara</strong>. Anda dapat memperbarui draft ini atau klik <strong>"Terbitkan Laporan Resmi &amp; Serah Terima"</strong> saat seluruh verifikasi fisik kendaraan telah lengkap.
-              </p>
-            </div>
+            {activeVehicles.map((v) => {
+              const cnt = existingReports.filter(
+                (r) => String(r.nomorLambung || '').toLowerCase() === v.kode.toLowerCase()
+              ).length;
+              const active = vehicleHistoryFilter.toLowerCase() === v.kode.toLowerCase();
+              return (
+                <button
+                  key={v.id}
+                  type="button"
+                  onClick={() => setVehicleHistoryFilter(v.kode)}
+                  className={`min-h-[40px] px-3.5 rounded-xl text-xs font-bold border cursor-pointer whitespace-nowrap ${
+                    active
+                      ? 'bg-teal-600 text-white border-teal-600'
+                      : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700'
+                  }`}
+                >
+                  {v.kode} ({cnt})
+                </button>
+              );
+            })}
           </div>
 
-          {onCancelEdit && (
-            <button
-              type="button"
-              onClick={onCancelEdit}
-              className="px-3.5 py-1.5 bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer shadow-xs shrink-0"
-            >
-              <span>Tutup Draft</span>
-            </button>
+          {filteredVehicleHistory.length === 0 ? (
+            <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-8 text-center text-sm text-slate-500">
+              Belum ada catatan pengecekan kendaraan{vehicleHistoryFilter !== 'ALL' ? ` untuk ${vehicleHistoryFilter}` : ''}.
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {filteredVehicleHistory.map((item) => {
+                const evalRes = evaluateVehicleServiceability(item);
+                const isUnserv = evalRes.status === 'TIDAK SIAP OPERASI (UNSERVICEABLE)';
+                const ymd = extractDateYMDFromReport(item);
+                const dateLabel = ymd ? formatDailyIndonesianDate(ymd) : item.hariTanggal || '-';
+                return (
+                  <div
+                    key={item.id}
+                    className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 space-y-3 shadow-xs"
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-mono text-xs font-extrabold text-slate-900 dark:text-white">
+                            {item.reportNumber}
+                          </span>
+                          {item.isDraft ? (
+                            <span className="px-2 py-0.5 rounded-md bg-amber-100 text-amber-900 text-[10px] font-bold">
+                              DRAF
+                            </span>
+                          ) : (
+                            <span className="px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-900 text-[10px] font-bold">
+                              FINAL
+                            </span>
+                          )}
+                          {item.revisionNumber && item.revisionNumber > 0 ? (
+                            <span className="px-2 py-0.5 rounded-md bg-sky-100 text-sky-900 text-[10px] font-bold">
+                              Rev-{item.revisionNumber}
+                            </span>
+                          ) : null}
+                        </div>
+                        <p className="text-xs text-slate-600 dark:text-slate-300 mt-1">
+                          {dateLabel} · {formatVehicleTimeSingleWib(item.waktuPengecekan)} · {item.dinas || '-'}
+                        </p>
+                      </div>
+
+                      <span
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-extrabold border ${
+                          isUnserv
+                            ? 'bg-rose-50 text-rose-800 border-rose-300'
+                            : evalRes.allFindings.length > 0
+                            ? 'bg-amber-50 text-amber-800 border-amber-300'
+                            : 'bg-emerald-50 text-emerald-800 border-emerald-300'
+                        }`}
+                      >
+                        {evalRes.status}
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs bg-slate-50 dark:bg-slate-950/40 rounded-xl p-2.5 border border-slate-100 dark:border-slate-800">
+                      <div>
+                        <span className="block text-[10px] text-slate-500">Armada</span>
+                        <strong className="text-slate-900 dark:text-white">
+                          {item.nomorLambung} ({item.platNomor || '-'})
+                        </strong>
+                      </div>
+                      <div>
+                        <span className="block text-[10px] text-slate-500">Odometer</span>
+                        <strong className="font-mono text-slate-900 dark:text-white">
+                          {item.odometerKM !== null && item.odometerKM !== undefined
+                            ? `${Number(item.odometerKM).toLocaleString('id-ID')} KM`
+                            : '-'}
+                        </strong>
+                      </div>
+                      <div>
+                        <span className="block text-[10px] text-slate-500">BBM</span>
+                        <strong className="text-slate-900 dark:text-white">{formatFuelDisplay(item)}</strong>
+                      </div>
+                      <div>
+                        <span className="block text-[10px] text-slate-500">Temuan</span>
+                        <strong className="text-slate-900 dark:text-white">
+                          {evalRes.allFindings.length} item
+                        </strong>
+                      </div>
+                    </div>
+
+                    <div className="text-xs text-slate-600 dark:text-slate-300">
+                      Serah terima: <strong>{item.petugasMenyerahkan || '-'}</strong> →{' '}
+                      <strong>{item.petugasMenerima || '-'}</strong> · Mengetahui:{' '}
+                      <strong>{item.supervisorLead || '-'}</strong>
+                    </div>
+
+                    <div className="flex flex-wrap gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => exportVehiclePDF(item)}
+                        className="min-h-[40px] px-3 rounded-xl bg-sky-50 hover:bg-sky-100 text-sky-800 border border-sky-200 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        <span>PDF</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => handleSharePdfAndText(item)}
+                        className="min-h-[40px] px-3 rounded-xl bg-teal-50 hover:bg-teal-100 text-teal-800 border border-teal-200 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <Share2 className="w-3.5 h-3.5" />
+                        <span>Bagikan PDF</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setFormState(hydrateInitialVehicleReport(item, existingReports, masterConfig));
+                          setSavedReport(null);
+                          setSubTab('form');
+                        }}
+                        className="min-h-[40px] px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <Wrench className="w-3.5 h-3.5" />
+                        <span>{item.isDraft ? 'Lanjutkan Draf' : 'Muat / Revisi'}</span>
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
           )}
         </div>
       )}
 
-      {/* Draft Saved Success Notification */}
-      {isDraftSavedToast && (
-        <div className="p-4 rounded-xl bg-amber-50 border-2 border-amber-400 text-amber-950 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-md animate-in fade-in">
-          <div className="flex items-center space-x-3">
-            <div className="p-2 bg-amber-600 text-white rounded-lg shrink-0">
-              <Bookmark className="w-5 h-5 fill-current" />
+      {/* ====================================================================
+          SUB-TAB 1: FORMULIR PENGECEKAN KENDARAAN (MOBILE-FIRST)
+         ==================================================================== */}
+      {subTab === 'form' && (
+        <div className="space-y-4">
+          {draftRestored && !isEditMode && (
+            <div className="rounded-2xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800 p-3.5 flex items-center justify-between gap-2 text-xs text-amber-900 dark:text-amber-200">
+              <span>Draf lokal terakhir dipulihkan secara otomatis.</span>
+              <button
+                type="button"
+                onClick={handleResetBlank}
+                className="min-h-[36px] px-2.5 rounded-lg bg-white dark:bg-slate-900 border border-amber-300 font-bold cursor-pointer shrink-0"
+              >
+                Mulai Kosong
+              </button>
             </div>
-            <div>
-              <p className="font-bold text-sm text-amber-950">Draft Checklist Kendaraan Berhasil Disimpan!</p>
-              <p className="text-xs text-amber-800 mt-0.5">
-                Nomor: <span className="font-mono font-bold">{savedReportObj?.reportNumber || reportNumber}</span> • Tersimpan di sistem. Anda dapat melanjutkannya kapan saja melalui menu Riwayat Laporan.
-              </p>
-            </div>
-          </div>
-          {onNavigateToHistory && (
-            <button
-              type="button"
-              onClick={onNavigateToHistory}
-              className="px-3.5 py-1.5 bg-amber-700 hover:bg-amber-800 text-white rounded-lg text-xs font-bold transition cursor-pointer shadow-xs shrink-0"
-            >
-              Buka Riwayat
-            </button>
           )}
-        </div>
-      )}
 
-      {/* Main Form */}
-      <form onSubmit={handleSubmit} className="space-y-6">
-        {/* SECTION 1: METADATA & SHIFT SELECTION */}
-        <div className="bg-white rounded-xl p-5 border border-slate-200 shadow-sm space-y-4">
-          <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-            <div className="flex items-center space-x-2 text-slate-900 font-bold text-sm">
-              <Calendar className="w-4 h-4 text-sky-600" />
-              <span>I. WAKTU DINAS &amp; IDENTITAS LAPORAN</span>
-            </div>
-            <span className="text-xs text-slate-500 font-mono">No: {reportNumber}</span>
-          </div>
-
-          {/* Nomor Dokumen Resmi & Urutan Kronologis */}
-          <div className="bg-teal-50/80 border border-teal-200 rounded-xl p-3 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 text-xs">
-            <div className="flex items-center gap-2">
-              <span className="font-semibold text-slate-700">No. Dokumen PDF:</span>
-              <span className="font-mono font-bold text-teal-950 bg-white px-2.5 py-1 rounded-md border border-teal-300 shadow-2xs">
-                {reportNumber}
-              </span>
-            </div>
-            <span className="text-[11px] text-slate-500">
-              Penomoran otomatis berurutan sesuai waktu pembuatan ({formatReportCreationTime(createdAt)})
-            </span>
-          </div>
-
-          {/* Smart Roster Indicator Banner */}
-          <div className="bg-sky-50/80 border border-sky-200 rounded-lg p-3 text-xs flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2.5">
-            <div className="flex items-center space-x-2">
-              <div className="p-1.5 bg-sky-600 text-white rounded-md shrink-0">
-                <Sparkles className="w-3.5 h-3.5" />
-              </div>
-              <div>
-                <div className="flex items-center gap-2 flex-wrap">
-                  <span className="font-bold text-sky-950">Roster Otomatis CGK:</span>
-                  <span className="px-2 py-0.5 rounded text-[11px] font-bold bg-sky-100 text-sky-900 border border-sky-300">
-                    {calculatedRoster.pleton}
-                  </span>
-                  <span className="text-slate-600">
-                    • {calculatedRoster.dinas} ({calculatedRoster.shiftCode})
-                  </span>
-                </div>
-                <p className="text-[11px] text-slate-500 mt-0.5">
-                  {autoRosterSync 
-                    ? `Pleton dan dinas otomatis sinkron berdasarkan jadwal perputaran resmi roster WHU.` 
-                    : `Mode manual aktif (Roster otomatis dijeda).`}
+          {isRevisingFinal && (
+            <div className="rounded-2xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800 p-4 space-y-2">
+              <div className="flex items-center gap-2 text-amber-900 dark:text-amber-200">
+                <ShieldAlert className="w-5 h-5 shrink-0" />
+                <p className="text-sm font-extrabold">
+                  Mode Revisi Dokumen Final (Menuju Revisi #{(initialData?.revisionNumber || 0) + 1})
                 </p>
               </div>
+              <p className="text-xs text-amber-800 dark:text-amber-300">
+                Dokumen final tidak dapat ditimpa diam-diam. Setiap perubahan dicatat lengkap dengan nama penyunting, waktu, dan alasan revisi.
+              </p>
+              <div>
+                <label className="block text-xs font-bold text-amber-950 dark:text-amber-100 mb-1">
+                  Alasan Revisi <span className="text-rose-600">*</span>
+                </label>
+                <input
+                  type="text"
+                  placeholder="Jelaskan alasan revisi dokumen final ini..."
+                  value={formState.alasanRevisi || ''}
+                  onChange={(e) =>
+                    setFormState((prev) => ({ ...prev, alasanRevisi: e.target.value }))
+                  }
+                  className={`w-full min-h-[44px] px-3 py-2 rounded-xl border bg-white dark:bg-slate-900 text-sm ${inputErrClass('alasanRevisi')}`}
+                />
+              </div>
+            </div>
+          )}
+
+          {/* Post-Save Action Card */}
+          {savedReport && (
+            <div className="rounded-2xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-300 dark:border-emerald-800 p-4 space-y-3">
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex items-center gap-2 text-emerald-900 dark:text-emerald-200">
+                  <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
+                  <div>
+                    <p className="text-sm font-extrabold">
+                      Berita Acara {savedReport.reportNumber} Berhasil Disimpan
+                    </p>
+                    <p className="text-xs opacity-90">
+                      Status: <strong>{savedReport.statusKelayakan}</strong> · Siap dibagikan ke WhatsApp atau PDF.
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleResetBlank}
+                  className="min-h-[38px] px-3 rounded-xl bg-white dark:bg-slate-900 border border-emerald-300 text-xs font-bold text-emerald-900 dark:text-emerald-200 cursor-pointer shrink-0"
+                >
+                  Cek Baru
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+                <button
+                  type="button"
+                  onClick={handleCopyWhatsApp}
+                  className="min-h-[44px] px-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  {copiedWa ? <Check className="w-4 h-4 text-emerald-600" /> : <Copy className="w-4 h-4" />}
+                  <span>{copiedWa ? 'Tersalin!' : 'Salin Teks WA'}</span>
+                </button>
+
+                <a
+                  href={whatsappShareUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="min-h-[44px] px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center justify-center gap-1.5"
+                >
+                  <MessageCircle className="w-4 h-4" />
+                  <span>Kirim WhatsApp</span>
+                </a>
+
+                <button
+                  type="button"
+                  onClick={() => exportVehiclePDF(savedReport)}
+                  className="min-h-[44px] px-3 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <Download className="w-4 h-4" />
+                  <span>Unduh PDF</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => handleSharePdfAndText(savedReport)}
+                  className="min-h-[44px] px-3 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <Share2 className="w-4 h-4" />
+                  <span>Bagikan PDF + Teks</span>
+                </button>
+              </div>
+
+              {onOpenBroadcast && (
+                <button
+                  type="button"
+                  onClick={() => onOpenBroadcast(savedReport)}
+                  className="text-xs font-bold text-emerald-800 dark:text-emerald-300 underline cursor-pointer"
+                >
+                  Buka Panel Pratinjau Broadcast WAG Lengkap
+                </button>
+              )}
+
+              {shareFeedback && (
+                <p className="text-xs text-amber-800 dark:text-amber-200 font-medium">{shareFeedback}</p>
+              )}
+            </div>
+          )}
+
+          {/* Live Serviceability & Warnings Banner */}
+          <div
+            className={`rounded-2xl border p-4 space-y-2 ${
+              serviceabilityEval.status === 'TIDAK SIAP OPERASI (UNSERVICEABLE)'
+                ? 'bg-rose-50 dark:bg-rose-950/40 border-rose-300 dark:border-rose-800 text-rose-950 dark:text-rose-100'
+                : serviceabilityEval.allFindings.length > 0
+                ? 'bg-amber-50 dark:bg-amber-950/40 border-amber-300 dark:border-amber-800 text-amber-950 dark:text-amber-100'
+                : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white'
+            }`}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                {serviceabilityEval.status === 'TIDAK SIAP OPERASI (UNSERVICEABLE)' ? (
+                  <ShieldAlert className="w-5 h-5 text-rose-600 shrink-0" />
+                ) : (
+                  <ShieldCheck className="w-5 h-5 text-emerald-600 shrink-0" />
+                )}
+                <div>
+                  <p className="text-[11px] font-bold uppercase tracking-wider opacity-75">
+                    Status Kelayakan Otomatis
+                  </p>
+                  <p className="text-sm font-extrabold">{serviceabilityEval.status}</p>
+                </div>
+              </div>
+              <span className="text-xs font-mono font-bold tabular-nums px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200">
+                Terisi: {selectedCount}/{ALL_VEHICLE_CHECKLIST_ITEMS.length} item
+              </span>
             </div>
 
-            <div className="flex items-center gap-2 flex-wrap shrink-0">
-              {!autoRosterSync ? (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setAutoRosterSync(true);
-                    setPleton(calculatedRoster.pleton);
-                    setDinas(calculatedRoster.dinas as any);
-                  }}
-                  className="px-2.5 py-1 bg-sky-600 hover:bg-sky-700 text-white rounded font-semibold text-[11px] flex items-center gap-1 cursor-pointer transition shadow-2xs"
-                  title="Kembalikan ke sinkronisasi otomatis sesuai roster"
-                >
-                  <RotateCcw className="w-3 h-3" />
-                  <span>Reset ke Roster</span>
-                </button>
-              ) : null}
+            {serviceabilityEval.allFindings.length > 0 && (
+              <div className="text-xs space-y-1 pt-1 border-t border-current/10">
+                <p className="font-bold">
+                  Daftar Temuan ({serviceabilityEval.allFindings.length} item):
+                </p>
+                <ul className="list-disc pl-5 space-y-0.5">
+                  {serviceabilityEval.allFindings.map((f) => (
+                    <li key={f.key}>
+                      <strong>{f.label}</strong>
+                      {f.isCritical ? ' [Kritis]' : ''}: {f.status}
+                      {f.keterangan ? ` — ${f.keterangan}` : ' (keterangan wajib diisi)'}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
 
-              {onOpenDutyRoster && (
+            {(warnings.odometerDropWarning || warnings.lowFuelWarning) && (
+              <div className="space-y-1.5 pt-1">
+                {warnings.odometerDropWarning && (
+                  <div className="flex items-start gap-2 rounded-xl bg-amber-100 dark:bg-amber-900/40 border border-amber-300 dark:border-amber-700 px-3 py-2 text-xs text-amber-950 dark:text-amber-100 font-semibold">
+                    <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                    <span>{warnings.odometerDropWarning}</span>
+                  </div>
+                )}
+                {warnings.lowFuelWarning && (
+                  <div className="flex items-start gap-2 rounded-xl bg-rose-100 dark:bg-rose-900/40 border border-rose-300 dark:border-rose-700 px-3 py-2 text-xs text-rose-950 dark:text-rose-100 font-semibold">
+                    <Fuel className="w-4 h-4 text-rose-700 shrink-0 mt-0.5" />
+                    <span>{warnings.lowFuelWarning}</span>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* SECTION A & B: DATA DINAS, WAKTU, PELETON */}
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 sm:p-5 space-y-4 shadow-xs">
+            <h2 className="text-sm font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
+              <Calendar className="w-4 h-4 text-teal-600" />
+              <span>1. Data Dinas &amp; Waktu Pengecekan</span>
+            </h2>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                  Tanggal Pengecekan <span className="text-rose-500">*</span>
+                </label>
+                <input
+                  type="date"
+                  value={formState.tanggal || ''}
+                  onChange={(e) => handleDateChange(e.target.value)}
+                  className={`w-full min-h-[44px] px-3 py-2 rounded-xl border bg-white dark:bg-slate-950 text-sm ${inputErrClass('tanggal')}`}
+                />
+                {formState.hariTanggal && (
+                  <p className="text-xs text-teal-700 dark:text-teal-300 font-semibold mt-1">
+                    {formState.hariTanggal}
+                  </p>
+                )}
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                  Jam Pengecekan (WIB) <span className="text-rose-500">*</span>
+                </label>
+                <div className="relative">
+                  <Clock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="time"
+                    value={formState.waktuPengecekan || ''}
+                    onChange={(e) =>
+                      setFormState((prev) => ({
+                        ...prev,
+                        waktuPengecekan: e.target.value.replace(/\s*WIB\s*/gi, '').trim()
+                      }))
+                    }
+                    className={`w-full min-h-[44px] pl-9 pr-14 py-2 rounded-xl border bg-white dark:bg-slate-950 text-sm font-mono ${inputErrClass('waktuPengecekan')}`}
+                  />
+                  <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-400 pointer-events-none">
+                    WIB
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
+                Dinas <span className="text-rose-500">*</span>
+              </label>
+              <div className="grid grid-cols-2 gap-2">
+                {VEHICLE_SHIFT_OPTIONS.map((opt) => {
+                  const active = formState.dinas === opt;
+                  return (
+                    <button
+                      key={opt}
+                      type="button"
+                      onClick={() => setFormState((prev) => ({ ...prev, dinas: opt }))}
+                      className={`min-h-[46px] px-3 py-2 rounded-xl text-xs sm:text-sm font-bold border transition cursor-pointer ${
+                        active
+                          ? 'bg-teal-600 text-white border-teal-600 shadow-xs'
+                          : showErrors && validation.errors.dinas
+                          ? 'bg-rose-50/50 dark:bg-slate-950 text-slate-700 dark:text-slate-200 border-rose-400'
+                          : 'bg-slate-50 dark:bg-slate-950/40 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700'
+                      }`}
+                    >
+                      {opt}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                Peleton <span className="text-rose-500">*</span>
+              </label>
+              <select
+                value={formState.pleton || ''}
+                onChange={(e) => setFormState((prev) => ({ ...prev, pleton: e.target.value }))}
+                className={`w-full min-h-[44px] px-3 py-2 rounded-xl border bg-white dark:bg-slate-950 text-sm ${inputErrClass('pleton')}`}
+              >
+                <option value="">-- Pilih Peleton --</option>
+                {activePleton.map((pl) => (
+                  <option key={pl.id} value={pl.nama}>
+                    {pl.nama}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          {/* SECTION C: IDENTITAS KENDARAAN (SATU TABEL MASTER DENGAN LAPORAN HARIAN) */}
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 sm:p-5 space-y-4 shadow-xs">
+            <h2 className="text-sm font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
+              <Gauge className="w-4 h-4 text-teal-600" />
+              <span>2. Identitas Kendaraan, Odometer &amp; BBM</span>
+            </h2>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                  Kendaraan Operasional <span className="text-rose-500">*</span>
+                </label>
+                <select
+                  value={selectedMasterVehicle?.id || formState.nomorLambung || ''}
+                  onChange={(e) => handleSelectVehicle(e.target.value)}
+                  className={`w-full min-h-[44px] px-3 py-2 rounded-xl border bg-white dark:bg-slate-950 text-sm font-bold ${inputErrClass('nomorLambung')}`}
+                >
+                  <option value="">-- Pilih Kendaraan (BST 1 / BST 2) --</option>
+                  {activeVehicles.map((v) => (
+                    <option key={v.id} value={v.id}>
+                      {v.kode} | {v.platNomor}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                  Nomor Polisi (Otomatis)
+                </label>
+                <input
+                  type="text"
+                  readOnly
+                  value={formState.platNomor || ''}
+                  placeholder="Terisi otomatis setelah memilih kendaraan"
+                  className="w-full min-h-[44px] px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 text-sm font-mono font-bold text-slate-800 dark:text-slate-200"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                Merk / Tipe (Data Master Admin)
+              </label>
+              <input
+                type="text"
+                readOnly
+                value={formState.merkModel || ''}
+                placeholder="Belum diisi Admin di Data Master (tidak diisi otomatis)"
+                className="w-full min-h-[44px] px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 text-sm text-slate-700 dark:text-slate-300"
+              />
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                  Odometer (KM) <span className="text-rose-500">*</span>
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  inputMode="numeric"
+                  placeholder="Masukkan angka odometer"
+                  value={formState.odometerKM ?? ''}
+                  onChange={(e) =>
+                    setFormState((prev) => ({
+                      ...prev,
+                      odometerKM: e.target.value === '' ? null : Number(e.target.value)
+                    }))
+                  }
+                  className={`w-full min-h-[44px] px-3 py-2 rounded-xl border bg-white dark:bg-slate-950 text-sm font-mono tabular-nums ${inputErrClass('odometerKM')}`}
+                />
+                {warnings.previousOdometerKM !== null && (
+                  <p className="text-[11px] text-slate-500 mt-1">
+                    Pengecekan terakhir unit ini: {warnings.previousOdometerKM.toLocaleString('id-ID')} KM
+                  </p>
+                )}
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                  Level BBM (%) <span className="text-rose-500">*</span>
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  max={100}
+                  inputMode="numeric"
+                  placeholder="0 – 100%"
+                  value={formState.bbmPersen ?? ''}
+                  onChange={(e) => handleFuelPercentChange(e.target.value)}
+                  className={`w-full min-h-[44px] px-3 py-2 rounded-xl border bg-white dark:bg-slate-950 text-sm font-mono tabular-nums ${inputErrClass('bbmPersen')}`}
+                />
+                <div className="flex gap-1.5 mt-1.5 flex-wrap">
+                  {[100, 75, 50, 25, 15].map((pct) => (
+                    <button
+                      key={pct}
+                      type="button"
+                      onClick={() => handleFuelPercentChange(String(pct))}
+                      className={`min-h-[34px] px-2.5 rounded-lg text-xs font-bold border cursor-pointer ${
+                        formState.bbmPersen === pct
+                          ? 'bg-teal-600 text-white border-teal-600'
+                          : 'bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                      }`}
+                    >
+                      {pct}%
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* TANDAI SEMUA BAIK (DENGAN KONFIRMASI EKSPLISIT) */}
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 shadow-xs space-y-2.5">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+              <div>
+                <p className="text-xs font-extrabold text-slate-900 dark:text-white">
+                  Pengisian Cepat Checklist
+                </p>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Tidak ada item yang otomatis &ldquo;Baik&rdquo;. Periksa fisik lalu pilih status tiap item.
+                </p>
+              </div>
+              {!confirmMarkAllGood ? (
                 <button
                   type="button"
-                  onClick={onOpenDutyRoster}
-                  className="px-2.5 py-1 bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 rounded font-semibold text-[11px] flex items-center gap-1 cursor-pointer transition"
-                  title="Lihat kalender jadwal dinas lengkap resmi WHU"
+                  onClick={() => setConfirmMarkAllGood(true)}
+                  className="min-h-[44px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
                 >
-                  <Calendar className="w-3 h-3 text-sky-600" />
-                  <span>Jadwal Roster</span>
+                  <CheckCheck className="w-4 h-4" />
+                  <span>Tandai semua baik</span>
                 </button>
+              ) : (
+                <div className="flex items-center gap-2 bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-300 dark:border-emerald-700 rounded-xl p-2">
+                  <span className="text-xs font-bold text-emerald-900 dark:text-emerald-200">
+                    Konfirmasi tandai semua baik?
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleConfirmMarkAllGood}
+                    className="min-h-[38px] px-3 rounded-lg bg-emerald-600 text-white text-xs font-bold cursor-pointer"
+                  >
+                    Ya, Tandai
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmMarkAllGood(false)}
+                    className="min-h-[38px] px-2.5 rounded-lg text-xs font-semibold text-slate-600 dark:text-slate-300 cursor-pointer"
+                  >
+                    Batal
+                  </button>
+                </div>
               )}
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            {/* Shift Selector with prominent visual toggles */}
-            <div className="sm:col-span-2">
-              <div className="flex items-center justify-between mb-1.5">
-                <label className="text-xs font-bold text-slate-700">
-                  Pilih Dinas Operasional <span className="text-red-500">*</span>
+          {/* SECTION D: KELAYAKAN (10 ITEM) */}
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 overflow-hidden shadow-xs">
+            <div className="p-4 border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40">
+              <h2 className="text-sm font-extrabold text-slate-900 dark:text-white">
+                3. Kelayakan Kendaraan (10 Item)
+              </h2>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                Item bertanda <span className="text-rose-600 font-bold">Kritis</span> menentukan status TIDAK SIAP OPERASI.
+              </p>
+            </div>
+
+            <div className="divide-y divide-slate-200 dark:divide-slate-800">
+              {VEHICLE_KELAYAKAN_ITEMS.map((def, idx) => {
+                const currentVal = formState[def.key];
+                const requiresNote = Boolean(currentVal && !isItemGood(currentVal));
+                const ketVal = formState.itemKeterangan?.[def.key] || '';
+                const hasSelectionErr = showErrors && Boolean(validation.errors[def.key]);
+                const hasNoteErr = showErrors && Boolean(validation.errors[`ket_${def.key}`]);
+
+                return (
+                  <div key={def.key} className="p-3.5 sm:p-4 space-y-2.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="text-sm font-bold text-slate-900 dark:text-white">
+                        <span>{idx + 1}. {def.label}</span>
+                        {def.isCritical && (
+                          <span className="ml-2 text-[10px] font-extrabold uppercase px-1.5 py-0.5 rounded bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300">
+                            Kritis
+                          </span>
+                        )}
+                      </div>
+                      {hasSelectionErr && (
+                        <span className="text-[11px] font-bold text-rose-600 shrink-0">Wajib pilih</span>
+                      )}
+                    </div>
+
+                    <div className="grid grid-cols-3 gap-2">
+                      {VEHICLE_STATUS_CHOICES.map((choice) => {
+                        const active = currentVal === choice;
+                        const activeStyle =
+                          choice === 'Baik'
+                            ? 'bg-emerald-600 text-white border-emerald-600'
+                            : choice === 'Rusak'
+                            ? 'bg-rose-600 text-white border-rose-600'
+                            : 'bg-amber-600 text-white border-amber-600';
+                        return (
+                          <button
+                            key={choice}
+                            type="button"
+                            onClick={() => handleItemStatusChange(def.key, choice)}
+                            className={`min-h-[44px] px-2 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                              active
+                                ? activeStyle
+                                : hasSelectionErr
+                                ? 'bg-rose-50/40 dark:bg-slate-950 text-slate-700 dark:text-slate-200 border-rose-400'
+                                : 'bg-slate-50 dark:bg-slate-950/40 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700'
+                            }`}
+                          >
+                            {choice}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div>
+                      <input
+                        type="text"
+                        placeholder={
+                          requiresNote
+                            ? 'Keterangan kerusakan / ketiadaan wajib diisi...'
+                            : 'Keterangan (opsional jika Baik)'
+                        }
+                        value={ketVal}
+                        onChange={(e) => handleItemKeteranganChange(def.key, e.target.value)}
+                        className={`w-full min-h-[40px] px-3 py-1.5 rounded-xl border bg-white dark:bg-slate-950 text-xs ${
+                          hasNoteErr
+                            ? 'border-rose-500 ring-2 ring-rose-500/20'
+                            : requiresNote
+                            ? 'border-amber-400 dark:border-amber-700'
+                            : 'border-slate-200 dark:border-slate-800'
+                        }`}
+                      />
+                      {hasNoteErr && (
+                        <p className="text-[11px] text-rose-600 font-semibold mt-1">
+                          {validation.errors[`ket_${def.key}`]}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* SECTION E: INVENTARIS & PERLENGKAPAN (11 ITEM) */}
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 overflow-hidden shadow-xs">
+            <div className="p-4 border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40">
+              <h2 className="text-sm font-extrabold text-slate-900 dark:text-white">
+                4. Inventaris &amp; Perlengkapan Operasional WHU (11 Item)
+              </h2>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                Item <span className="text-rose-600 font-bold">Radio HT VHF</span> dan{' '}
+                <span className="text-rose-600 font-bold">APAR</span> bersifat kritis.
+              </p>
+            </div>
+
+            <div className="divide-y divide-slate-200 dark:divide-slate-800">
+              {VEHICLE_INVENTARIS_ITEMS.slice(0, 4).map((def, idx) => {
+                const currentVal = formState[def.key];
+                const requiresNote = Boolean(currentVal && !isItemGood(currentVal));
+                const ketVal = formState.itemKeterangan?.[def.key] || '';
+                const hasSelectionErr = showErrors && Boolean(validation.errors[def.key]);
+                const hasNoteErr = showErrors && Boolean(validation.errors[`ket_${def.key}`]);
+
+                return (
+                  <div key={def.key} className="p-3.5 sm:p-4 space-y-2.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="text-sm font-bold text-slate-900 dark:text-white">
+                        <span>{idx + 1}. {def.label}</span>
+                        {def.isCritical && (
+                          <span className="ml-2 text-[10px] font-extrabold uppercase px-1.5 py-0.5 rounded bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300">
+                            Kritis
+                          </span>
+                        )}
+                      </div>
+                      {hasSelectionErr && (
+                        <span className="text-[11px] font-bold text-rose-600 shrink-0">Wajib pilih</span>
+                      )}
+                    </div>
+
+                    <div className="grid grid-cols-3 gap-2">
+                      {VEHICLE_STATUS_CHOICES.map((choice) => {
+                        const active = currentVal === choice;
+                        const activeStyle =
+                          choice === 'Baik'
+                            ? 'bg-emerald-600 text-white border-emerald-600'
+                            : choice === 'Rusak'
+                            ? 'bg-rose-600 text-white border-rose-600'
+                            : 'bg-amber-600 text-white border-amber-600';
+                        return (
+                          <button
+                            key={choice}
+                            type="button"
+                            onClick={() => handleItemStatusChange(def.key, choice)}
+                            className={`min-h-[44px] px-2 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                              active
+                                ? activeStyle
+                                : hasSelectionErr
+                                ? 'bg-rose-50/40 dark:bg-slate-950 text-slate-700 dark:text-slate-200 border-rose-400'
+                                : 'bg-slate-50 dark:bg-slate-950/40 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700'
+                            }`}
+                          >
+                            {choice}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <input
+                      type="text"
+                      placeholder={
+                        requiresNote
+                          ? 'Keterangan kerusakan / ketiadaan wajib diisi...'
+                          : 'Keterangan (opsional jika Baik)'
+                      }
+                      value={ketVal}
+                      onChange={(e) => handleItemKeteranganChange(def.key, e.target.value)}
+                      className={`w-full min-h-[40px] px-3 py-1.5 rounded-xl border bg-white dark:bg-slate-950 text-xs ${
+                        hasNoteErr
+                          ? 'border-rose-500 ring-2 ring-rose-500/20'
+                          : requiresNote
+                          ? 'border-amber-400 dark:border-amber-700'
+                          : 'border-slate-200 dark:border-slate-800'
+                      }`}
+                    />
+                    {hasNoteErr && (
+                      <p className="text-[11px] text-rose-600 font-semibold">
+                        {validation.errors[`ket_${def.key}`]}
+                      </p>
+                    )}
+                  </div>
+                );
+              })}
+
+              {/* Item #5: Sisa Amunisi Flare (butir) */}
+              <div className="p-3.5 sm:p-4 space-y-2">
+                <label className="block text-sm font-bold text-slate-900 dark:text-white">
+                  5. Sisa amunisi flare (butir) <span className="text-rose-500">*</span>
                 </label>
-                {autoRosterSync && (
-                  <span className="text-[10px] text-sky-600 font-semibold">Otomatis Waktu</span>
-                )}
-              </div>
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setDinas('Dinas Pagi (08:00 - 20:00)');
-                    setAutoRosterSync(false);
-                  }}
-                  className={`p-3 rounded-lg border text-left flex items-center space-x-2.5 transition cursor-pointer ${
-                    dinas === 'Dinas Pagi (08:00 - 20:00)'
-                      ? 'border-amber-500 bg-amber-50/80 text-amber-950 font-bold shadow-xs'
-                      : 'border-slate-200 hover:bg-slate-50 text-slate-700'
-                  }`}
-                >
-                  <Sun className={`w-5 h-5 ${dinas === 'Dinas Pagi (08:00 - 20:00)' ? 'text-amber-500' : 'text-slate-400'}`} />
-                  <div>
-                    <p className="text-xs font-bold">Dinas Pagi</p>
-                    <p className="text-[10px] text-slate-500">08:00 - 20:00 WIB</p>
-                  </div>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setDinas('Dinas Malam (20:00 - 08:00)');
-                    setAutoRosterSync(false);
-                  }}
-                  className={`p-3 rounded-lg border text-left flex items-center space-x-2.5 transition cursor-pointer ${
-                    dinas === 'Dinas Malam (20:00 - 08:00)'
-                      ? 'border-indigo-600 bg-indigo-50/80 text-indigo-950 font-bold shadow-xs'
-                      : 'border-slate-200 hover:bg-slate-50 text-slate-700'
-                  }`}
-                >
-                  <Moon className={`w-5 h-5 ${dinas === 'Dinas Malam (20:00 - 08:00)' ? 'text-indigo-600' : 'text-slate-400'}`} />
-                  <div>
-                    <p className="text-xs font-bold">Dinas Malam</p>
-                    <p className="text-[10px] text-slate-500">20:00 - 08:00 WIB</p>
-                  </div>
-                </button>
-              </div>
-            </div>
-
-            {/* Pleton */}
-            <div>
-              <div className="flex items-center justify-between mb-1.5">
-                <label className="text-xs font-bold text-slate-700">Pleton Bertugas</label>
-                {autoRosterSync && (
-                  <span className="text-[10px] text-sky-600 font-semibold">Otomatis Roster</span>
-                )}
-              </div>
-              <select
-                value={pleton}
-                onChange={(e) => {
-                  setPleton(e.target.value as Pleton);
-                  setAutoRosterSync(false);
-                }}
-                className="w-full p-2.5 border border-slate-300 rounded-lg text-xs font-medium focus:ring-2 focus:ring-sky-500 outline-hidden"
-              >
-                <option value="Pleton Alpha">Pleton Alpha</option>
-                <option value="Pleton Bravo">Pleton Bravo</option>
-                <option value="Pleton Charlie">Pleton Charlie</option>
-                <option value="Pleton Delta">Pleton Delta</option>
-              </select>
-            </div>
-
-            {/* Waktu Pengecekan */}
-            <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1.5">Waktu Pengecekan</label>
-              <div className="relative">
-                <input
-                  type="text"
-                  value={waktuPengecekan}
-                  onChange={(e) => setWaktuPengecekan(e.target.value)}
-                  className="w-full p-2.5 pl-8 border border-slate-300 rounded-lg text-xs font-mono font-medium focus:ring-2 focus:ring-sky-500 outline-hidden"
-                  placeholder="07:45 WIB"
-                />
-                <Clock className="w-4 h-4 text-slate-400 absolute left-2.5 top-3" />
-              </div>
-            </div>
-          </div>
-
-          {/* Tanggal & Nomor Laporan */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2">
-            <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">Hari &amp; Tanggal Pengecekan</label>
-              <DateTimeCalendarPicker
-                hariTanggal={hariTanggal}
-                onHariTanggalChange={(val) => setHariTanggal(val)}
-                mode="single"
-                accentColor="sky"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">Nomor Dokumen Serah Terima</label>
-              <input
-                type="text"
-                value={reportNumber}
-                onChange={(e) => setReportNumber(e.target.value)}
-                className="w-full p-2.5 border border-slate-300 rounded-lg text-xs font-mono font-bold bg-slate-50 text-slate-800"
-              />
-            </div>
-          </div>
-        </div>
-
-        {/* SECTION 2: DATA KENDARAAN OPERASIONAL & KILOMETER / BBM */}
-        <div className="bg-white rounded-xl p-5 border border-slate-200 shadow-sm space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between border-b border-slate-100 pb-3 gap-2">
-            <div className="flex items-center space-x-2 text-slate-900 font-bold text-sm">
-              <Truck className="w-4 h-4 text-sky-600" />
-              <span>II. IDENTITAS ARMADA &amp; KONDISI AWAL</span>
-            </div>
-            {/* Quick Presets */}
-            <div className="flex items-center gap-1.5 overflow-x-auto">
-              <span className="text-[11px] text-slate-500 font-medium">Pilih Cepat:</span>
-              {FLEET_PRESETS.map((fp) => (
-                <button
-                  key={fp.nomorLambung}
-                  type="button"
-                  onClick={() => handleSelectFleetPreset(fp)}
-                  className={`px-2 py-1 rounded text-[11px] font-bold border transition cursor-pointer ${
-                    nomorLambung === fp.nomorLambung
-                      ? 'bg-sky-600 text-white border-sky-600'
-                      : 'bg-slate-100 hover:bg-slate-200 text-slate-700 border-slate-300'
-                  }`}
-                >
-                  {fp.nomorLambung}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
-            {/* Nomor Lambung */}
-            <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">Nomor Lambung Kendaraan</label>
-              <input
-                type="text"
-                value={nomorLambung}
-                onChange={(e) => setNomorLambung(e.target.value)}
-                className="w-full p-2.5 border border-slate-300 rounded-lg text-xs font-bold text-sky-800 uppercase focus:ring-2 focus:ring-sky-500 outline-hidden"
-                placeholder="WHU-01"
-              />
-            </div>
-
-            {/* Plat Nomor */}
-            <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">Nomor Polisi / Plat</label>
-              <input
-                type="text"
-                value={platNomor}
-                onChange={(e) => setPlatNomor(e.target.value)}
-                className="w-full p-2.5 border border-slate-300 rounded-lg text-xs font-mono font-medium focus:ring-2 focus:ring-sky-500 outline-hidden"
-                placeholder="B 9123 PUA"
-              />
-            </div>
-
-            {/* Merk & Model */}
-            <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">Merk &amp; Tipe Kendaraan</label>
-              <input
-                type="text"
-                value={merkModel}
-                onChange={(e) => setMerkModel(e.target.value)}
-                className="w-full p-2.5 border border-slate-300 rounded-lg text-xs font-medium focus:ring-2 focus:ring-sky-500 outline-hidden"
-                placeholder="Toyota Hilux 4x4 Double Cabin"
-              />
-            </div>
-
-            {/* Odometer KM */}
-            <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1 flex items-center gap-1">
-                <Gauge className="w-3.5 h-3.5 text-slate-500" />
-                <span>Odometer (KM Serah Terima)</span>
-              </label>
-              <input
-                type="number"
-                value={odometerKM}
-                onChange={(e) => setOdometerKM(Number(e.target.value))}
-                className="w-full p-2.5 border border-slate-300 rounded-lg text-xs font-mono font-bold text-slate-900 focus:ring-2 focus:ring-sky-500 outline-hidden"
-                placeholder="42850"
-              />
-            </div>
-
-            {/* Level Bahan Bakar */}
-            <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1 flex items-center gap-1">
-                <Fuel className="w-3.5 h-3.5 text-amber-500" />
-                <span>Indikator Bahan Bakar (BBM)</span>
-              </label>
-              <select
-                value={levelBBM}
-                onChange={(e) => setLevelBBM(e.target.value as FuelLevel)}
-                className={`w-full p-2.5 border rounded-lg text-xs font-bold focus:ring-2 focus:ring-sky-500 outline-hidden ${
-                  levelBBM.includes('Kritis') ? 'bg-red-50 text-red-700 border-red-300' : 'border-slate-300 text-slate-800'
-                }`}
-              >
-                <option value="Full (1/1)">Full (1/1) - Penuh</option>
-                <option value="3/4">3/4 Tangki</option>
-                <option value="1/2">1/2 Tangki</option>
-                <option value="1/4">1/4 Tangki (Perlu Refill)</option>
-                <option value="Kritis / Cadangan (E)">Kritis / Cadangan (E) - Wajib Isi</option>
-              </select>
-            </div>
-          </div>
-        </div>
-
-        {/* SECTION 3: CHECKLIST MEKANIKAL, FISIK & KELISTRIKAN AIRSIDE */}
-        <div className="bg-white rounded-xl p-5 border border-slate-200 shadow-sm space-y-4">
-          <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-            <div className="flex items-center space-x-2 text-slate-900 font-bold text-sm">
-              <Zap className="w-4 h-4 text-amber-500" />
-              <span>III. PEMERIKSAAN KONDISI MESIN, MEKANIKAL &amp; SISTEM PENERANGAN</span>
-            </div>
-            <span className="text-xs text-slate-400 font-medium">Standar Safety Airside Kemenhub</span>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 text-xs">
-            {/* 1. Oli & Coolant */}
-            <CheckItemRow
-              label="Oli Mesin & Air Radiator (Coolant)"
-              description="Periksa level dipstick oli dan kecukupan tabung cadangan radiator."
-              value={oliMesinCoolant}
-              onChange={setOliMesinCoolant}
-            />
-
-            {/* 2. Sistem Rem & Rem Tangan */}
-            <CheckItemRow
-              label="Sistem Rem Kaki & Handbrake"
-              description="Pedal rem tidak ambles, rem parkir mencengkeram kuat."
-              value={sistemRemTangan}
-              onChange={setSistemRemTangan}
-            />
-
-            {/* 3. Kondisi Ban & Tekanan Angin */}
-            <CheckItemRow
-              label="Kondisi Ban (4 Roda + Ban Serep)"
-              description="Alur ban tebal, baut roda kencang, tekanan angin sesuai standar (32-35 PSI)."
-              value={kondisiBanTekanan}
-              onChange={setKondisiBanTekanan}
-            />
-
-            {/* 4. Lampu Utama */}
-            <CheckItemRow
-              label="Lampu Utama (Headlamp Jauh/Dekat & Fog Lamp)"
-              description="Kedua lampu depan menyala terang, fokus penerangan optimal malam hari."
-              value={lampuUtamaJauhDekat}
-              onChange={setLampuUtamaJauhDekat}
-            />
-
-            {/* 5. Lampu Rotari / Strobo Kuning Airside (CRITICAL) */}
-            <div className="p-3 bg-amber-50/70 border border-amber-300 rounded-lg flex flex-col justify-between gap-2">
-              <div>
-                <div className="flex items-center gap-1.5 font-bold text-amber-950">
-                  <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse"></span>
-                  Lampu Rotary / Strobo Kuning Airside (Mandatory)
-                </div>
-                <p className="text-[11px] text-amber-800 mt-0.5">
-                  Wajib menyala berputar kuning terang setiap kali memasuki Movement Area / Runway.
-                </p>
-              </div>
-              <div className="flex items-center gap-1.5 self-end">
-                {(['Baik / Normal', 'Kurang / Perhatian', 'Rusak / Mati / Nihil'] as CheckItemStatus[]).map((status) => (
-                  <button
-                    key={status}
-                    type="button"
-                    onClick={() => setLampuRotaryStroboAirside(status)}
-                    className={`px-2.5 py-1 rounded text-[11px] font-bold border transition cursor-pointer ${
-                      lampuRotaryStroboAirside === status
-                        ? status === 'Baik / Normal'
-                          ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
-                          : status === 'Kurang / Perhatian'
-                          ? 'bg-amber-600 text-white border-amber-600 shadow-xs'
-                          : 'bg-rose-600 text-white border-rose-600 shadow-xs'
-                        : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
-                    }`}
-                  >
-                    {status}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* 6. Lampu Sein, Hazard & Rem Belakang */}
-            <CheckItemRow
-              label="Lampu Sein, Hazard & Rem Belakang"
-              description="Lampu rem menyala saat diinjak, lampu sein & hazard berkedip normal."
-              value={lampuSeinHazardRem}
-              onChange={setLampuSeinHazardRem}
-            />
-
-            {/* 7. Wiper & Air Pembersih */}
-            <CheckItemRow
-              label="Wiper & Semprotan Air Pembersih Kaca"
-              description="Karet wiper menyapu bersih tanpa goresan, tabung air wiper terisi."
-              value={wiperAirPembersih}
-              onChange={setWiperAirPembersih}
-            />
-
-            {/* 8. Klakson & Sirine Airside */}
-            <CheckItemRow
-              label="Klakson Kendaraan & Sirine Evakuasi Airside"
-              description="Suara klakson nyaring, tombol sirine evakuasi berfungsi."
-              value={klaksonSirineAirside}
-              onChange={setKlaksonSirineAirside}
-            />
-
-            {/* 9. AC & Kelistrikan Kabin */}
-            <CheckItemRow
-              label="AC Kabin & Kelistrikan Dashboard"
-              description="AC dingin, indikator baterai/aki normal, lighter/charger HT aktif."
-              value={acKabinKelistrikan}
-              onChange={setAcKabinKelistrikan}
-            />
-
-            {/* 10. Kebersihan Fisik */}
-            <CheckItemRow
-              label="Kebersihan Eksterior & Interior Mobil"
-              description="Kabin bersih bebas sampah, bodi luar tidak berlumpur/kotor ekstrem."
-              value={kebersihanKendaraan}
-              onChange={setKebersihanKendaraan}
-            />
-          </div>
-        </div>
-
-        {/* SECTION 4: PERLENGKAPAN ALAT HALAU SATWA & EMERGENCY AIRSIDE */}
-        <div className="bg-white rounded-xl p-5 border border-slate-200 shadow-sm space-y-4">
-          <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-            <div className="flex items-center space-x-2 text-slate-900 font-bold text-sm">
-              <Crosshair className="w-4 h-4 text-emerald-600" />
-              <span>IV. PERLENGKAPAN KHUSUS WILDLIFE HAZARD &amp; ALAT HALAU SATWA</span>
-            </div>
-            <span className="text-xs text-slate-400 font-medium">Serah Terima Inventaris Lapangan</span>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 text-xs">
-            {/* Radio HT Airside */}
-            <CheckItemRow
-              label="Radio Komunikasi HT Airside (VHF / Ground Control)"
-              description="Frekuensi standby Tower/GMC, baterai cadangan terisi penuh."
-              value={radioAirsideHT}
-              onChange={setRadioAirsideHT}
-            />
-
-            {/* Bird Scarer Sound */}
-            <CheckItemRow
-              label="Bird Scarer Sound Device / Megaphone Pengusir Satwa"
-              description="Perangkat suara akustik / sirene halau burung berfungsi nyaring."
-              value={birdScarerSoundMegaphone}
-              onChange={setBirdScarerSoundMegaphone}
-            />
-
-            {/* Laser Bird Disperser */}
-            <CheckItemRow
-              label="Laser Pengusir Burung (Green Laser Disperser)"
-              description="Kondisi optik bersih, sinar laser hijau fokus & baterai siap pakai."
-              value={laserBirdDisperser}
-              onChange={setLaserBirdDisperser}
-            />
-
-            {/* Pyro Flare Gun & Amunisi */}
-            <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg flex flex-col justify-between gap-2">
-              <div className="flex items-start justify-between">
-                <div>
-                  <p className="font-bold text-slate-900">Pistol Suar (Pyro Flare Gun) &amp; Amunisi</p>
-                  <p className="text-[11px] text-slate-500 mt-0.5">Mekanisme pemicu aman, selongsong tersimpan di kotak terkunci.</p>
-                </div>
-                <div className="flex items-center gap-1">
-                  <span className="text-[11px] text-slate-600 font-medium">Amunisi:</span>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   <input
                     type="number"
-                    value={amunisiFlareButir}
-                    onChange={(e) => setAmunisiFlareButir(Number(e.target.value))}
-                    className="w-16 p-1 border border-slate-300 rounded font-mono font-bold text-center text-xs"
-                    title="Jumlah butir amunisi yang diserahterimakan"
+                    min={0}
+                    inputMode="numeric"
+                    placeholder="Jumlah butir (isi 0 jika habis)"
+                    value={formState.amunisiFlareButir ?? ''}
+                    onChange={(e) =>
+                      setFormState((prev) => ({
+                        ...prev,
+                        amunisiFlareButir: e.target.value === '' ? null : Number(e.target.value)
+                      }))
+                    }
+                    className={`w-full min-h-[44px] px-3 py-2 rounded-xl border bg-white dark:bg-slate-950 text-sm font-mono tabular-nums ${inputErrClass('amunisiFlareButir')}`}
                   />
-                  <span className="text-[11px] text-slate-500">butir</span>
+                  <input
+                    type="text"
+                    placeholder="Keterangan amunisi flare (opsional)"
+                    value={formState.itemKeterangan?.amunisiFlareButir || ''}
+                    onChange={(e) => handleItemKeteranganChange('amunisiFlareButir', e.target.value)}
+                    className="w-full min-h-[44px] px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 text-xs"
+                  />
                 </div>
               </div>
-              <div className="flex items-center gap-1.5 self-end">
-                {(['Baik / Normal', 'Kurang / Perhatian', 'Rusak / Mati / Nihil'] as CheckItemStatus[]).map((status) => (
-                  <button
-                    key={status}
-                    type="button"
-                    onClick={() => setPyroFlareGun(status)}
-                    className={`px-2.5 py-1 rounded text-[11px] font-bold border transition cursor-pointer ${
-                      pyroFlareGun === status
-                        ? status === 'Baik / Normal'
-                          ? 'bg-emerald-600 text-white border-emerald-600'
-                          : status === 'Kurang / Perhatian'
-                          ? 'bg-amber-600 text-white border-amber-600'
-                          : 'bg-rose-600 text-white border-rose-600'
-                        : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
-                    }`}
-                  >
-                    {status}
-                  </button>
-                ))}
-              </div>
+
+              {VEHICLE_INVENTARIS_ITEMS.slice(4).map((def, idx) => {
+                const currentVal = formState[def.key];
+                const requiresNote = Boolean(currentVal && !isItemGood(currentVal));
+                const ketVal = formState.itemKeterangan?.[def.key] || '';
+                const hasSelectionErr = showErrors && Boolean(validation.errors[def.key]);
+                const hasNoteErr = showErrors && Boolean(validation.errors[`ket_${def.key}`]);
+
+                return (
+                  <div key={def.key} className="p-3.5 sm:p-4 space-y-2.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="text-sm font-bold text-slate-900 dark:text-white">
+                        <span>{idx + 6}. {def.label}</span>
+                        {def.isCritical && (
+                          <span className="ml-2 text-[10px] font-extrabold uppercase px-1.5 py-0.5 rounded bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300">
+                            Kritis
+                          </span>
+                        )}
+                      </div>
+                      {hasSelectionErr && (
+                        <span className="text-[11px] font-bold text-rose-600 shrink-0">Wajib pilih</span>
+                      )}
+                    </div>
+
+                    <div className="grid grid-cols-3 gap-2">
+                      {VEHICLE_STATUS_CHOICES.map((choice) => {
+                        const active = currentVal === choice;
+                        const activeStyle =
+                          choice === 'Baik'
+                            ? 'bg-emerald-600 text-white border-emerald-600'
+                            : choice === 'Rusak'
+                            ? 'bg-rose-600 text-white border-rose-600'
+                            : 'bg-amber-600 text-white border-amber-600';
+                        return (
+                          <button
+                            key={choice}
+                            type="button"
+                            onClick={() => handleItemStatusChange(def.key, choice)}
+                            className={`min-h-[44px] px-2 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                              active
+                                ? activeStyle
+                                : hasSelectionErr
+                                ? 'bg-rose-50/40 dark:bg-slate-950 text-slate-700 dark:text-slate-200 border-rose-400'
+                                : 'bg-slate-50 dark:bg-slate-950/40 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700'
+                            }`}
+                          >
+                            {choice}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <input
+                      type="text"
+                      placeholder={
+                        requiresNote
+                          ? 'Keterangan kerusakan / ketiadaan wajib diisi...'
+                          : 'Keterangan (opsional jika Baik)'
+                      }
+                      value={ketVal}
+                      onChange={(e) => handleItemKeteranganChange(def.key, e.target.value)}
+                      className={`w-full min-h-[40px] px-3 py-1.5 rounded-xl border bg-white dark:bg-slate-950 text-xs ${
+                        hasNoteErr
+                          ? 'border-rose-500 ring-2 ring-rose-500/20'
+                          : requiresNote
+                          ? 'border-amber-400 dark:border-amber-700'
+                          : 'border-slate-200 dark:border-slate-800'
+                      }`}
+                    />
+                    {hasNoteErr && (
+                      <p className="text-[11px] text-rose-600 font-semibold">
+                        {validation.errors[`ket_${def.key}`]}
+                      </p>
+                    )}
+                  </div>
+                );
+              })}
             </div>
+          </div>
 
-            {/* Teropong Binokular */}
-            <CheckItemRow
-              label="Teropong / Binokular 10x50 Lapangan"
-              description="Lensa jernih bebas jamur, strap terpasang rapi di dalam kendaraan."
-              value={binokularTeropong}
-              onChange={setBinokularTeropong}
-            />
+          {/* SECTION F: SERAH TERIMA, MENGETAHUI, CATATAN & FOTO */}
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 sm:p-5 space-y-4 shadow-xs">
+            <h2 className="text-sm font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
+              <UserCheck className="w-4 h-4 text-teal-600" />
+              <span>5. Serah Terima &amp; Catatan</span>
+            </h2>
 
-            {/* Senter Taktis (Crucial for night shift) */}
-            <div className={`p-3 rounded-lg border flex flex-col justify-between gap-2 ${
-              dinas.includes('Malam') ? 'bg-indigo-50/50 border-indigo-200' : 'bg-slate-50 border-slate-200'
-            }`}>
+            <datalist id="whu-master-personel-list">
+              {activePersonel.map((p) => (
+                <option key={p.id} value={p.nama}>
+                  {p.pleton}{p.jabatan ? ` - ${p.jabatan}` : ''}
+                </option>
+              ))}
+            </datalist>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <div className="flex items-center gap-1.5">
-                  <Flashlight className="w-4 h-4 text-indigo-600" />
-                  <span className="font-bold text-slate-900">Senter Taktis / Searchlight High-Power</span>
-                  {dinas.includes('Malam') && (
-                    <span className="text-[10px] bg-indigo-100 text-indigo-700 px-1.5 py-0.2 rounded font-bold">
-                      Krusial Dinas Malam
-                    </span>
-                  )}
-                </div>
-                <p className="text-[11px] text-slate-500 mt-0.5">Senter pencari jarak jauh untuk memantau satwa di runway &amp; strip malam hari.</p>
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                  Petugas Menyerahkan <span className="text-rose-500">*</span>
+                </label>
+                <input
+                  type="text"
+                  list="whu-master-personel-list"
+                  placeholder="Pilih atau ketik nama petugas"
+                  value={formState.petugasMenyerahkan || ''}
+                  onChange={(e) =>
+                    setFormState((prev) => ({ ...prev, petugasMenyerahkan: e.target.value }))
+                  }
+                  className={`w-full min-h-[44px] px-3 py-2 rounded-xl border bg-white dark:bg-slate-950 text-sm ${inputErrClass('petugasMenyerahkan')}`}
+                />
               </div>
-              <div className="flex items-center gap-1.5 self-end">
-                {(['Baik / Normal', 'Kurang / Perhatian', 'Rusak / Mati / Nihil'] as CheckItemStatus[]).map((status) => (
-                  <button
-                    key={status}
-                    type="button"
-                    onClick={() => setSenterTaktisSearchlight(status)}
-                    className={`px-2.5 py-1 rounded text-[11px] font-bold border transition cursor-pointer ${
-                      senterTaktisSearchlight === status
-                        ? status === 'Baik / Normal'
-                          ? 'bg-emerald-600 text-white border-emerald-600'
-                          : status === 'Kurang / Perhatian'
-                          ? 'bg-amber-600 text-white border-amber-600'
-                          : 'bg-rose-600 text-white border-rose-600'
-                        : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
-                    }`}
-                  >
-                    {status}
-                  </button>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                  Petugas Menerima <span className="text-rose-500">*</span>
+                </label>
+                <input
+                  type="text"
+                  list="whu-master-personel-list"
+                  placeholder="Pilih atau ketik nama petugas"
+                  value={formState.petugasMenerima || ''}
+                  onChange={(e) =>
+                    setFormState((prev) => ({ ...prev, petugasMenerima: e.target.value }))
+                  }
+                  className={`w-full min-h-[44px] px-3 py-2 rounded-xl border bg-white dark:bg-slate-950 text-sm ${inputErrClass('petugasMenerima')}`}
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                Mengetahui (Supervisor / Duty Lead dari Data Master) <span className="text-rose-500">*</span>
+              </label>
+              <select
+                value={formState.supervisorLead || ''}
+                onChange={(e) =>
+                  setFormState((prev) => ({ ...prev, supervisorLead: e.target.value }))
+                }
+                className={`w-full min-h-[44px] px-3 py-2 rounded-xl border bg-white dark:bg-slate-950 text-sm ${inputErrClass('supervisorLead')}`}
+              >
+                <option value="">-- Pilih Supervisor / Duty Lead --</option>
+                {supervisorCandidates.map((p) => (
+                  <option key={p.id} value={p.nama}>
+                    {p.nama}{p.jabatan ? ` (${p.jabatan})` : p.pleton ? ` (${p.pleton})` : ''}
+                  </option>
                 ))}
-              </div>
+              </select>
             </div>
 
-            {/* Jaring / Animal Rescue Net */}
-            <CheckItemRow
-              label="Jaring Tangkap / Animal Handling Kit"
-              description="Jaring tidak robek, sarung tangan pelindung satwa tersedia."
-              value={jaringNetGunHandling}
-              onChange={setJaringNetGunHandling}
-            />
-
-            {/* APAR Kendaraan */}
-            <CheckItemRow
-              label="APAR (Alat Pemadam Api Ringan) Kendaraan"
-              description="Jarum manometer berada di zona hijau, pin pengaman tersegel."
-              value={aparKendaraan}
-              onChange={setAparKendaraan}
-            />
-
-            {/* Kotak P3K */}
-            <CheckItemRow
-              label="Kotak Pertolongan Pertama (P3K) Kendaraan"
-              description="Obat antiseptik, perban, plester luka lengkap dan belum kadaluarsa."
-              value={kotakP3K}
-              onChange={setKotakP3K}
-            />
-
-            {/* Tool Kit & Dongkrak */}
-            <CheckItemRow
-              label="Tool Kit, Dongkrak &amp; Kunci Roda"
-              description="Dongkrak hidrolik berfungsi, kunci roda dan segitiga pengaman lengkap."
-              value={toolKitDongkrak}
-              onChange={setToolKitDongkrak}
-            />
-          </div>
-        </div>
-
-        {/* SECTION 5: KESIMPULAN KELAYAKAN & BERITA ACARA SERAH TERIMA */}
-        <div className="bg-white rounded-xl p-5 border border-slate-200 shadow-sm space-y-5">
-          <div className="flex items-center space-x-2 text-slate-900 font-bold text-sm border-b border-slate-100 pb-3">
-            <FileCheck className="w-4 h-4 text-sky-600" />
-            <span>V. KELAYAKAN OPERASI &amp; PENGESAHAN SERAH TERIMA TUGAS</span>
-          </div>
-
-          {/* Status Kelayakan Armada Selector */}
-          <div>
-            <label className="block text-xs font-bold text-slate-700 mb-2">
-              Status Kelayakan Armada Kendaraan Operasional <span className="text-red-500">*</span>
-            </label>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <button
-                type="button"
-                onClick={() => setStatusKelayakan('SIAP OPERASI (SERVICEABLE)')}
-                className={`p-3.5 rounded-xl border text-left flex items-start space-x-3 transition cursor-pointer ${
-                  statusKelayakan === 'SIAP OPERASI (SERVICEABLE)'
-                    ? 'border-emerald-500 bg-emerald-50 text-emerald-950 font-bold shadow-xs ring-2 ring-emerald-400/40'
-                    : 'border-slate-200 hover:bg-slate-50 text-slate-700'
-                }`}
-              >
-                <CheckCircle2 className={`w-5 h-5 shrink-0 mt-0.5 ${
-                  statusKelayakan === 'SIAP OPERASI (SERVICEABLE)' ? 'text-emerald-600' : 'text-slate-400'
-                }`} />
-                <div>
-                  <p className="text-xs font-bold">SIAP OPERASI (SERVICEABLE)</p>
-                  <p className="text-[11px] text-slate-500 mt-0.5">Semua sistem vital, rotari, dan alat halau satwa normal.</p>
-                </div>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setStatusKelayakan('SIAP DENGAN CATATAN (SERVICEABLE WITH LIMITATION)')}
-                className={`p-3.5 rounded-xl border text-left flex items-start space-x-3 transition cursor-pointer ${
-                  statusKelayakan === 'SIAP DENGAN CATATAN (SERVICEABLE WITH LIMITATION)'
-                    ? 'border-amber-500 bg-amber-50 text-amber-950 font-bold shadow-xs ring-2 ring-amber-400/40'
-                    : 'border-slate-200 hover:bg-slate-50 text-slate-700'
-                }`}
-              >
-                <AlertTriangle className={`w-5 h-5 shrink-0 mt-0.5 ${
-                  statusKelayakan === 'SIAP DENGAN CATATAN (SERVICEABLE WITH LIMITATION)' ? 'text-amber-600' : 'text-slate-400'
-                }`} />
-                <div>
-                  <p className="text-xs font-bold">SIAP DENGAN CATATAN</p>
-                  <p className="text-[11px] text-slate-500 mt-0.5">Ada kekurangan minor yang tidak membahayakan safety.</p>
-                </div>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setStatusKelayakan('TIDAK SIAP OPERASI (UNSERVICEABLE)')}
-                className={`p-3.5 rounded-xl border text-left flex items-start space-x-3 transition cursor-pointer ${
-                  statusKelayakan === 'TIDAK SIAP OPERASI (UNSERVICEABLE)'
-                    ? 'border-rose-500 bg-rose-50 text-rose-950 font-bold shadow-xs ring-2 ring-rose-400/40'
-                    : 'border-slate-200 hover:bg-slate-50 text-slate-700'
-                }`}
-              >
-                <XCircle className={`w-5 h-5 shrink-0 mt-0.5 ${
-                  statusKelayakan === 'TIDAK SIAP OPERASI (UNSERVICEABLE)' ? 'text-rose-600' : 'text-slate-400'
-                }`} />
-                <div>
-                  <p className="text-xs font-bold">TIDAK SIAP OPERASI</p>
-                  <p className="text-[11px] text-slate-500 mt-0.5">Kerusakan berat / rotari mati / rem blong. Dilarang masuk airside.</p>
-                </div>
-              </button>
-            </div>
-          </div>
-
-          {/* Catatan Kendala & Catatan Serah Terima */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">
-                Catatan Temuan Kerusakan / Masalah Kendaraan
-              </label>
-              <textarea
-                value={catatanKerusakanKendala}
-                onChange={(e) => setCatatanKerusakanKendala(e.target.value)}
-                rows={3}
-                className="w-full p-2.5 border border-slate-300 rounded-lg text-xs font-medium focus:ring-2 focus:ring-sky-500 outline-hidden"
-                placeholder="Contoh: Air wiper habis telah diisi, lampu dekat sebelah kiri agak bergetar saat melewati infield."
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">
-                Catatan Instruksi / Pesan Khusus Serah Terima
-              </label>
-              <textarea
-                value={catatanSerahTerima}
-                onChange={(e) => setCatatanSerahTerima(e.target.value)}
-                rows={3}
-                className="w-full p-2.5 border border-slate-300 rounded-lg text-xs font-medium focus:ring-2 focus:ring-sky-500 outline-hidden"
-                placeholder="Contoh: Seluruh amunisi suar lengkap 12 butir, kunci mobil diserahkan kepada Petugas Dinas Pagi."
-              />
-            </div>
-          </div>
-
-          {/* Kolom Serah Terima Petugas */}
-          <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl space-y-3">
-            <div className="flex items-center space-x-2 text-slate-800 font-bold text-xs">
-              <UserCheck className="w-4 h-4 text-sky-600" />
-              <span>BERITA ACARA SERAH TERIMA TUGAS PERSONIL</span>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              {/* Petugas Menyerahkan */}
-              <div className="bg-white p-3 rounded-lg border border-slate-200">
-                <span className="text-[10px] font-bold text-amber-700 uppercase tracking-wider block mb-1">
-                  Petugas yang Menyerahkan (Dinas Sebelumnya) *
-                </span>
-                <input
-                  type="text"
-                  value={petugasMenyerahkan}
-                  onChange={(e) => setPetugasMenyerahkan(e.target.value)}
-                  className="w-full p-2 border border-slate-300 rounded text-xs font-bold text-slate-900 focus:ring-2 focus:ring-sky-500 outline-hidden"
-                  placeholder="Nama Petugas (misal: Rahmat H.)"
-                  required
-                />
-                {previousRoster.personnel.length > 0 && (
-                  <div className="mt-2 pt-2 border-t border-slate-100">
-                    <span className="text-[10px] font-semibold text-amber-900 block mb-1">
-                      Pilih dari {previousRoster.pleton} ({previousRoster.shiftType === 'PAGI' ? 'Dinas Pagi / APME' : 'Dinas Malam / APMG'}):
-                    </span>
-                    <div className="flex items-center gap-1 flex-wrap">
-                      {previousRoster.personnel.map(p => {
-                        const val = `${p.nama} (${p.nik})`;
-                        const isSelected = petugasMenyerahkan === val;
-                        return (
-                          <button
-                            key={p.nik}
-                            type="button"
-                            onClick={() => setPetugasMenyerahkan(val)}
-                            className={`px-1.5 py-0.5 rounded text-[10px] border transition cursor-pointer ${
-                              isSelected
-                                ? 'bg-amber-600 text-white border-amber-700 font-bold'
-                                : 'bg-slate-50 hover:bg-amber-50 text-slate-700 border-slate-200'
-                            }`}
-                          >
-                            {p.nama}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-                <span className="text-[10px] text-slate-400 mt-1 block">Tanda tangan / verifikasi penyerahan</span>
-              </div>
-
-              {/* Petugas Menerima */}
-              <div className="bg-white p-3 rounded-lg border border-slate-200">
-                <span className="text-[10px] font-bold text-emerald-700 uppercase tracking-wider block mb-1">
-                  Petugas yang Menerima (Dinas Selanjutnya) *
-                </span>
-                <input
-                  type="text"
-                  value={petugasMenerima}
-                  onChange={(e) => setPetugasMenerima(e.target.value)}
-                  className="w-full p-2 border border-slate-300 rounded text-xs font-bold text-slate-900 focus:ring-2 focus:ring-sky-500 outline-hidden"
-                  placeholder="Nama Petugas (misal: Achmad Fauzi)"
-                  required
-                />
-                {calculatedRoster.personnel.length > 0 && (
-                  <div className="mt-2 pt-2 border-t border-slate-100">
-                    <span className="text-[10px] font-semibold text-emerald-900 block mb-1">
-                      Pilih dari {calculatedRoster.pleton} ({calculatedRoster.shiftType === 'PAGI' ? 'Dinas Pagi / APME' : 'Dinas Malam / APMG'}):
-                    </span>
-                    <div className="flex items-center gap-1 flex-wrap">
-                      {calculatedRoster.personnel.map(p => {
-                        const val = `${p.nama} (${p.nik})`;
-                        const isSelected = petugasMenerima === val;
-                        return (
-                          <button
-                            key={p.nik}
-                            type="button"
-                            onClick={() => setPetugasMenerima(val)}
-                            className={`px-1.5 py-0.5 rounded text-[10px] border transition cursor-pointer ${
-                              isSelected
-                                ? 'bg-emerald-600 text-white border-emerald-700 font-bold'
-                                : 'bg-slate-50 hover:bg-emerald-50 text-slate-700 border-slate-200'
-                            }`}
-                          >
-                            {p.nama}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-                <span className="text-[10px] text-slate-400 mt-1 block">Tanda tangan / verifikasi penerimaan</span>
-              </div>
-
-              {/* Supervisor / Lead Verifikator */}
-              <div className="bg-white p-3 rounded-lg border border-slate-200">
-                <span className="text-[10px] font-bold text-sky-700 uppercase tracking-wider block mb-1">
-                  Pengawas / Lead WHU (Mengetahui)
-                </span>
-                <input
-                  type="text"
-                  value={supervisorLead}
-                  onChange={(e) => setSupervisorLead(e.target.value)}
-                  className="w-full p-2 border border-slate-300 rounded text-xs font-bold text-slate-900 focus:ring-2 focus:ring-sky-500 outline-hidden"
-                  placeholder="Rachmaditya (Dept Head WHU)"
-                />
-                <span className="text-[10px] text-slate-400 mt-1 block">Otoritas verifikasi bandara</span>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* VI. DOKUMENTASI FISIK KENDARAAN & PERALATAN */}
-        <DocumentationUpload
-          photos={fotos}
-          onPhotosChange={setFotos}
-          keterangan={keteranganDokumentasi}
-          onKeteranganChange={setKeteranganDokumentasi}
-          maxPhotos={5}
-          sectionNumber="VI"
-          title="DOKUMENTASI KONDISI KENDARAAN & PERALATAN"
-          subtitle="Unggah bukti foto kondisi fisik kendaraan dinas, rotary airside, amunisi flare gun, atau kelengkapan halau satwa (maksimal 5 foto)."
-          placeholderKeterangan="Deskripsi dokumentasi fisik kendaraan (misal: Foto 1: Tampilan bodi kendaraan & rotary light aktif, Foto 2: Odometer dan amunisi flare gun lengkap)..."
-          themeColor="teal"
-        />
-
-        {/* Action Buttons */}
-        <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
-          <div className="flex flex-wrap items-center gap-2">
-            {(onCancelEdit || onCancel) && (
-              <button
-                type="button"
-                onClick={onCancelEdit || onCancel}
-                className="px-4 py-2 bg-slate-200 hover:bg-slate-300 text-slate-700 font-semibold rounded-lg text-xs transition cursor-pointer"
-              >
-                Batal {isEditMode ? 'Edit' : ''}
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={handleMarkAllNormal}
-              className="px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium rounded-lg text-xs transition cursor-pointer flex items-center gap-1"
-            >
-              <RotateCcw className="w-3.5 h-3.5" />
-              <span>Reset Standar Normal</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={handleQuickDownloadPDF}
-              className="px-3.5 py-2 bg-rose-50 hover:bg-rose-100 text-rose-800 border border-rose-300 font-bold rounded-lg text-xs flex items-center gap-1.5 transition cursor-pointer shadow-xs"
-              title="Unduh Bukti PDF Resmi untuk arsip dan verifikasi pimpinan"
-            >
-              <Download className="w-4 h-4 text-rose-600" />
-              <span>Unduh Bukti PDF</span>
-            </button>
-          </div>
-
-          <div className="flex items-center gap-2 flex-wrap">
-            {/* Tombol Simpan Draft */}
-            <button
-              type="button"
-              onClick={handleSaveDraft}
-              disabled={isSubmitting}
-              className="px-4 py-2.5 bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 font-bold rounded-lg text-xs sm:text-sm shadow-xs flex items-center gap-1.5 transition cursor-pointer"
-              title="Simpan sementara sebagai draft agar bisa dilanjutkan nanti tanpa validasi serah terima"
-            >
-              <Bookmark className="w-4 h-4 text-amber-600 fill-amber-600/30" />
-              <span>Simpan sebagai Draft</span>
-            </button>
-
-            <button
-              type="submit"
-              disabled={isSubmitting}
-              className={`px-6 py-2.5 text-white font-bold rounded-lg text-xs sm:text-sm shadow-md flex items-center gap-2 transition cursor-pointer ${
-                initialData?.isDraft
-                  ? 'bg-emerald-600 hover:bg-emerald-500'
-                  : 'bg-sky-600 hover:bg-sky-500'
-              }`}
-            >
-              <Save className="w-4 h-4" />
-              <span>
-                {initialData?.isDraft 
-                  ? 'Terbitkan Laporan Resmi & Serah Terima' 
-                  : initialData 
-                  ? 'Perbarui Laporan Serah Terima' 
-                  : 'Simpan Laporan & Serah Terima Kendaraan'}
+            <div className="flex items-center justify-between gap-2 pt-1">
+              <span className="text-xs font-bold text-slate-700 dark:text-slate-300">
+                Catatan Kerusakan &amp; Khusus
               </span>
-            </button>
-          </div>
-        </div>
-      </form>
+              <button
+                type="button"
+                onClick={handleApplyAutoNotes}
+                className="min-h-[36px] px-3 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 text-xs font-bold text-slate-700 dark:text-slate-200 cursor-pointer"
+              >
+                Ringkas Otomatis dari Temuan
+              </button>
+            </div>
 
-      {/* Completion & Leadership WAG Report Modal */}
-      {showCompletionModal && savedReportObj && (
-        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-white rounded-2xl max-w-xl w-full shadow-2xl border border-slate-200 overflow-hidden animate-in fade-in zoom-in-95 duration-200">
-            {/* Header */}
-            <div className="bg-slate-900 text-white p-5 border-b border-slate-800">
-              <div className="flex items-center space-x-3">
-                <div className="p-2.5 rounded-xl bg-teal-600 text-white shadow-md">
-                  <CheckCircle2 className="w-6 h-6" />
-                </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                Catatan Kerusakan / Kendala
+              </label>
+              <textarea
+                rows={3}
+                placeholder="Isi catatan kerusakan atau kendala teknis (jika ada)"
+                value={formState.catatanKerusakanKendala || ''}
+                onChange={(e) =>
+                  setFormState((prev) => ({ ...prev, catatanKerusakanKendala: e.target.value }))
+                }
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                Catatan Khusus
+              </label>
+              <textarea
+                rows={2}
+                placeholder="Catatan khusus serah terima (opsional)"
+                value={formState.catatanSerahTerima || ''}
+                onChange={(e) =>
+                  setFormState((prev) => ({ ...prev, catatanSerahTerima: e.target.value }))
+                }
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm"
+              />
+            </div>
+
+            <DocumentationUpload
+              photos={formState.fotos || []}
+              onPhotosChange={(fotos) => setFormState((prev) => ({ ...prev, fotos }))}
+              keterangan={formState.keteranganDokumentasi || ''}
+              onKeteranganChange={(keteranganDokumentasi) =>
+                setFormState((prev) => ({ ...prev, keteranganDokumentasi }))
+              }
+              maxPhotos={5}
+              sectionNumber="6"
+              title="Foto Armada / Temuan (Opsional)"
+              subtitle="Unggah maksimal 5 foto pendukung pengecekan kendaraan atau temuan kerusakan"
+              themeColor="teal"
+            />
+          </div>
+
+          {/* SAVE ERROR BANNER */}
+          {saveError && (
+            <div className="rounded-2xl bg-rose-50 dark:bg-rose-950/40 border-2 border-rose-500 p-4 flex items-start gap-2.5 text-xs sm:text-sm font-semibold text-rose-900 dark:text-rose-200">
+              <AlertCircle className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" />
+              <span>{saveError}</span>
+            </div>
+          )}
+
+          {/* DRAFT SAVED CONFIRMATION BANNER */}
+          {draftSavedReport && (
+            <div className="rounded-2xl bg-amber-50 dark:bg-amber-950/40 border-2 border-amber-400 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-amber-950 dark:text-amber-100">
+              <div className="flex items-center gap-2.5">
+                <CheckCircle2 className="w-5 h-5 text-amber-600 shrink-0" />
                 <div>
-                  <span className="text-[10px] font-mono bg-teal-500/20 text-teal-300 font-bold px-2 py-0.5 rounded uppercase">
-                    BERHASIL DISIMPAN &amp; TERVERIFIKASI
-                  </span>
-                  <h3 className="font-bold text-lg text-white mt-1">
-                    Laporan Kendaraan Siap Dikirim ke WAG Pimpinan
-                  </h3>
-                  <p className="text-xs text-slate-400">
-                    No. Dokumen: <span className="font-mono text-sky-400 font-bold">{savedReportObj.reportNumber}</span>
+                  <p className="font-bold text-sm">Draf Pengecekan Kendaraan Tersimpan</p>
+                  <p className="text-xs mt-0.5">
+                    No. Dokumen: <span className="font-mono font-semibold">{draftSavedReport.reportNumber}</span> • Tersedia di Arsip Laporan
                   </p>
                 </div>
               </div>
-            </div>
-
-            {/* Body */}
-            <div className="p-5 space-y-4 text-xs text-slate-700">
-              <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-3.5 space-y-1">
-                <p className="font-bold text-emerald-900 text-sm flex items-center gap-1.5">
-                  <Truck className="w-4 h-4 text-emerald-600" />
-                  {savedReportObj.merkModel} ({savedReportObj.nomorLambung}) &bull; {savedReportObj.statusKelayakan}
-                </p>
-                <p className="text-emerald-800 text-[11px]">
-                  Pemeriksaan dinas {savedReportObj.dinas} ({savedReportObj.pleton}) oleh <strong>{savedReportObj.petugasMenerima}</strong> (diserahkan oleh <strong>{savedReportObj.petugasMenyerahkan}</strong>).
-                </p>
-              </div>
-
-              {/* 2 Step reporting guide for WAG */}
-              <div className="bg-gradient-to-r from-sky-50 via-slate-50 to-teal-50 border border-sky-200 rounded-xl p-4 space-y-3">
-                <div className="flex items-center justify-between">
-                  <span className="font-bold text-slate-900 text-xs flex items-center gap-1.5">
-                    <FileText className="w-4 h-4 text-sky-600" />
-                    Instruksi Pelaporan Resmi ke WhatsApp Group (WAG) Pimpinan:
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  <button
-                    type="button"
-                    onClick={handleQuickDownloadPDF}
-                    className="p-3 bg-white hover:bg-rose-50 border-2 border-rose-300 hover:border-rose-500 rounded-xl text-left transition flex items-start gap-2.5 shadow-sm cursor-pointer group"
-                  >
-                    <div className="p-2 bg-rose-100 text-rose-700 rounded-lg group-hover:bg-rose-600 group-hover:text-white transition shrink-0">
-                      <Download className="w-5 h-5" />
-                    </div>
-                    <div>
-                      <p className="font-bold text-slate-900 text-xs group-hover:text-rose-900">
-                        1. Unduh Bukti PDF
-                      </p>
-                      <p className="text-[10px] text-slate-500 mt-0.5 leading-snug">
-                        Simpan bukti PDF resmi Berita Acara &amp; 5 Foto Dokumentasi.
-                      </p>
-                    </div>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setShowCompletionModal(false);
-                      if (onOpenBroadcast) onOpenBroadcast(savedReportObj);
-                    }}
-                    className="p-3 bg-white hover:bg-emerald-50 border-2 border-emerald-400 hover:border-emerald-600 rounded-xl text-left transition flex items-start gap-2.5 shadow-sm cursor-pointer group"
-                  >
-                    <div className="p-2 bg-emerald-100 text-emerald-700 rounded-lg group-hover:bg-emerald-600 group-hover:text-white transition shrink-0">
-                      <Share2 className="w-5 h-5" />
-                    </div>
-                    <div>
-                      <p className="font-bold text-slate-900 text-xs group-hover:text-emerald-900">
-                        2. Buka WAG Pimpinan
-                      </p>
-                      <p className="text-[10px] text-slate-500 mt-0.5 leading-snug">
-                        Kirim ringkasan pesan WhatsApp lalu lampirkan file PDF.
-                      </p>
-                    </div>
-                  </button>
-                </div>
-              </div>
-
-              {pdfDownloadedToast && (
-                <div className="p-2.5 bg-sky-100 border border-sky-300 rounded-lg text-sky-900 flex items-center gap-2 text-xs font-semibold">
-                  <Check className="w-4 h-4 text-sky-700" />
-                  <span>File Bukti PDF Resmi ({savedReportObj.reportNumber}) berhasil diunduh ke perangkat Anda!</span>
-                </div>
-              )}
-            </div>
-
-            {/* Footer */}
-            <div className="p-4 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2">
               {onNavigateToHistory && (
                 <button
                   type="button"
-                  onClick={() => {
-                    setShowCompletionModal(false);
-                    onNavigateToHistory();
-                  }}
-                  className="px-3.5 py-2 bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 rounded-lg text-xs font-semibold transition cursor-pointer"
+                  onClick={onNavigateToHistory}
+                  className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold cursor-pointer shrink-0"
                 >
-                  Buka Arsip Riwayat
+                  Lihat di Arsip
+                </button>
+              )}
+            </div>
+          )}
+
+          {/* VALIDATION ERRORS SUMMARY */}
+          {showErrors && !validation.isValid && (
+            <div className="rounded-2xl bg-rose-50 dark:bg-rose-950/40 border border-rose-300 dark:border-rose-800 p-4 space-y-1.5 text-xs text-rose-900 dark:text-rose-200">
+              <p className="font-extrabold flex items-center gap-1.5">
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                <span>Lengkapi data wajib berikut ({validation.errorList.length}):</span>
+              </p>
+              <ul className="list-disc pl-5 space-y-0.5 max-h-40 overflow-y-auto">
+                {validation.errorList.map((err, idx) => (
+                  <li key={idx}>{err}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          {/* STICKY MOBILE ACTION BAR */}
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-3.5 shadow-sm flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              {(onCancelEdit || onCancel) && isEditMode && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onCancelEdit?.();
+                    onCancel?.();
+                  }}
+                  className="min-h-[44px] px-3.5 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 cursor-pointer"
+                >
+                  Batal
+                </button>
+              )}
+              {!isRevisingFinal && (
+                <button
+                  type="button"
+                  disabled={isSaving}
+                  onClick={handleResetBlank}
+                  className="min-h-[44px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  <RotateCcw className="w-4 h-4" />
+                  <span>Reset</span>
+                </button>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 flex-1 sm:flex-initial justify-end">
+              {!isRevisingFinal && (
+                <button
+                  type="button"
+                  disabled={isSaving}
+                  onClick={() => void persistReport(true)}
+                  className="min-h-[44px] px-4 rounded-xl bg-amber-100 hover:bg-amber-200 text-amber-950 border border-amber-300 text-xs font-extrabold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  <Save className="w-4 h-4" />
+                  <span>{isSaving ? 'Menyimpan...' : 'Simpan Draf'}</span>
                 </button>
               )}
 
               <button
                 type="button"
-                onClick={() => {
-                  setShowCompletionModal(false);
-                }}
-                className="px-5 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-xs font-bold transition cursor-pointer ml-auto"
+                disabled={isSaving}
+                onClick={() => void persistReport(false)}
+                className="min-h-[44px] px-5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs sm:text-sm font-extrabold flex items-center gap-1.5 shadow-xs cursor-pointer disabled:opacity-50"
               >
-                Selesai / Tutup
+                <FileCheck2 className="w-4 h-4" />
+                <span>
+                  {isSaving
+                    ? 'Menyimpan...'
+                    : isRevisingFinal
+                    ? 'Simpan Revisi Final'
+                    : 'Simpan Berita Acara Final'}
+                </span>
               </button>
             </div>
           </div>
         </div>
       )}
-    </div>
-  );
-};
-
-// Subcomponent row for checklist items
-const CheckItemRow: React.FC<{
-  label: string;
-  description: string;
-  value: CheckItemStatus;
-  onChange: (status: CheckItemStatus) => void;
-}> = ({ label, description, value, onChange }) => {
-  return (
-    <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg flex flex-col justify-between gap-2">
-      <div>
-        <p className="font-bold text-slate-900">{label}</p>
-        <p className="text-[11px] text-slate-500 mt-0.5">{description}</p>
-      </div>
-
-      <div className="flex items-center gap-1.5 self-end">
-        {(['Baik / Normal', 'Kurang / Perhatian', 'Rusak / Mati / Nihil'] as CheckItemStatus[]).map((status) => (
-          <button
-            key={status}
-            type="button"
-            onClick={() => onChange(status)}
-            className={`px-2.5 py-1 rounded text-[11px] font-bold border transition cursor-pointer ${
-              value === status
-                ? status === 'Baik / Normal'
-                  ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
-                  : status === 'Kurang / Perhatian'
-                  ? 'bg-amber-600 text-white border-amber-600 shadow-xs'
-                  : 'bg-rose-600 text-white border-rose-600 shadow-xs'
-                : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
-            }`}
-          >
-            {status}
-          </button>
-        ))}
-      </div>
     </div>
   );
 };

@@ -1,13 +1,19 @@
 import express from "express";
 import path from "path";
 import dotenv from "dotenv";
-import { createServer as createViteServer } from "vite";
 import { analyzeHistoricalTrends, parseMonthlyPdfWithGemini, parseDutyRosterWithGemini } from "./server/geminiService";
+import {
+  AiServiceUnavailableError,
+  generateWhrReportWithGemini,
+  generateWorNarrativeWithGemini,
+  generateWsrReportWithGemini
+} from "./server/aiReportGenerator";
 import { getAirportWeather } from "./server/services/weatherService";
 import { authRouter } from "./server/security/authRoutes";
 import {
   authenticate,
   requireAuth,
+  requireRole,
   requireAirportScope,
   checkAiQuotaMiddleware,
   getAiQuotaStatus,
@@ -16,6 +22,7 @@ import {
 import { securityDb } from "./server/security/securityDb";
 import { whmpRouter } from "./server/routes/whmpRiskRoutes";
 import { wbwhiRouter } from "./server/routes/wbwhiRoutes";
+import { regulationRouter } from "./server/routes/regulationRoutes";
 import { startWbwhiWeatherScheduler } from "./server/services/wbwhi/weatherIngestionService";
 
 dotenv.config();
@@ -56,8 +63,11 @@ async function startServer() {
         (process.env.APP_URL && normalizedOrigin === process.env.APP_URL.trim().toLowerCase()) ||
         (process.env.RENDER_EXTERNAL_URL &&
           normalizedOrigin === process.env.RENDER_EXTERNAL_URL.trim().toLowerCase()) ||
+        (process.env.SPACE_HOST &&
+          normalizedOrigin === `https://${process.env.SPACE_HOST.trim().toLowerCase()}`) ||
         /^https:\/\/[a-z0-9-]+\.[a-z0-9.-]+\.run\.app$/i.test(normalizedOrigin) ||
         /^https:\/\/[a-z0-9-]+\.onrender\.com$/i.test(normalizedOrigin) ||
+        /^https:\/\/[a-z0-9-]+\.hf\.space$/i.test(normalizedOrigin) ||
         /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(normalizedOrigin);
 
       if (isAllowed) {
@@ -76,7 +86,8 @@ async function startServer() {
     next();
   });
 
-  // Body parser for JSON payloads
+  // Body parser for JSON payloads (higher limit strictly for Admin PDF upload endpoint)
+  app.use("/api/regulations/process-pdf", express.json({ limit: "35mb" }));
   app.use(express.json({ limit: "10mb" }));
 
   // Global authentication session resolver
@@ -91,7 +102,7 @@ async function startServer() {
       service: "WHU Operational System",
       organization: "PT Angkasa Pura Indonesia",
       unit: "Wildlife Hazard Unit (WHU)",
-      location: "Soekarno-Hatta International Airport (CGK Airside / WIII)",
+      location: "Soekarno-Hatta International Airport (CGK / WIII)",
       targetCustomDomain: CUSTOM_DOMAIN,
       activeHost: requestHost,
       protocol: forwardedProto,
@@ -109,6 +120,9 @@ async function startServer() {
 
   // WBWHI (Weather-Based Wildlife Hazard Intelligence) API
   app.use("/api/wbwhi", wbwhiRouter);
+
+  // Pustaka Regulasi API (Search, Grounded Q&A, Admin PDF/OCR Extraction)
+  app.use("/api/regulations", regulationRouter);
 
   // Current Weather & Bird Activity Conditions Endpoint for Airport WHMS (Authenticated)
   app.get(
@@ -129,6 +143,7 @@ async function startServer() {
       } catch (error: any) {
         console.error("Error in /api/weather endpoint:", error);
         res.status(500).json({
+          errorCode: "WEATHER_FETCH_FAILED",
           error: "Gagal mengambil data cuaca bandara WIII",
           message: error?.message || "Internal server error"
         });
@@ -179,6 +194,7 @@ async function startServer() {
           result: "FAILED"
         });
         res.status(500).json({
+          errorCode: "GEMINI_FAILED",
           error: "Gagal memproses analisis Gemini AI",
           message: error?.message || "Internal server error"
         });
@@ -198,7 +214,10 @@ async function startServer() {
         const { text, filename } = req.body || {};
         const result = await parseMonthlyPdfWithGemini({ text, filename });
         if (!result) {
-          return res.status(404).json({ error: "AI parser tidak dapat mengekstrak data dari dokumen ini" });
+          return res.status(404).json({
+            errorCode: "NOT_FOUND",
+            error: "AI parser tidak dapat mengekstrak data dari dokumen ini"
+          });
         }
         securityDb.appendAuditLog({
           actorUserId: user.id,
@@ -215,6 +234,7 @@ async function startServer() {
       } catch (error: any) {
         console.error("Error in /api/gemini/parse-monthly-pdf:", error);
         res.status(500).json({
+          errorCode: "GEMINI_FAILED",
           error: "Gagal memproses parsing dokumen AI",
           message: error?.message || "Internal server error"
         });
@@ -234,7 +254,10 @@ async function startServer() {
         const { text, filename } = req.body || {};
         const result = await parseDutyRosterWithGemini({ text, filename });
         if (!result) {
-          return res.status(404).json({ error: "AI parser tidak dapat mengekstrak roster dari dokumen ini" });
+          return res.status(404).json({
+            errorCode: "NOT_FOUND",
+            error: "AI parser tidak dapat mengekstrak roster dari dokumen ini"
+          });
         }
         securityDb.appendAuditLog({
           actorUserId: user.id,
@@ -251,7 +274,140 @@ async function startServer() {
       } catch (error: any) {
         console.error("Error in /api/gemini/parse-duty-roster:", error);
         res.status(500).json({
+          errorCode: "GEMINI_FAILED",
           error: "Gagal memproses parsing roster AI",
+          message: error?.message || "Internal server error"
+        });
+      }
+    }
+  );
+
+  // Gemini WHR (Wildlife Hazard Report) Structured Generator API
+  app.post(
+    "/api/gemini/generate-whr",
+    requireAuth,
+    requireAirportScope(),
+    requireRole("SuperAdmin", "AirportAdmin", "DataReviewer", "WildlifeOfficer"),
+    checkAiQuotaMiddleware(),
+    async (req: AuthenticatedRequest, res) => {
+      const user = req.user!;
+      try {
+        const { report, linkedWor } = req.body || {};
+        if (!report || typeof report !== "object") {
+          return res.status(400).json({
+            errorCode: "VALIDATION_ERROR",
+            error: "Payload laporan WHR wajib disertakan."
+          });
+        }
+        const generated = await generateWhrReportWithGemini(report, linkedWor || null);
+        securityDb.appendAuditLog({
+          actorUserId: user.id,
+          actorEmail: user.email,
+          actorIp: req.ip || "unknown",
+          userAgent: req.headers["user-agent"] || "unknown",
+          action: "GEMINI_GENERATE_WHR",
+          entityType: "WHRReport",
+          entityId: String(report.reportNumber || report.id || "draft-whr"),
+          airportId: "WIII",
+          afterValues: { statusData: generated.statusData, modelUsed: generated.modelUsed },
+          result: "SUCCESS"
+        });
+        res.json(generated);
+      } catch (error: any) {
+        console.error("Error in /api/gemini/generate-whr:", error);
+        const statusCode = error instanceof AiServiceUnavailableError ? error.statusCode : 500;
+        const errorCode = error instanceof AiServiceUnavailableError ? error.errorCode : "GEMINI_WHR_FAILED";
+        res.status(statusCode).json({
+          errorCode,
+          error: "Gagal menyusun narasi WHR dengan AI",
+          message: error?.message || "Internal server error"
+        });
+      }
+    }
+  );
+
+  // Gemini WSR (Wildlife Strike Report) Investigation Generator API
+  app.post(
+    "/api/gemini/generate-wsr",
+    requireAuth,
+    requireAirportScope(),
+    requireRole("SuperAdmin", "AirportAdmin", "DataReviewer", "WildlifeOfficer"),
+    checkAiQuotaMiddleware(),
+    async (req: AuthenticatedRequest, res) => {
+      const user = req.user!;
+      try {
+        const { report, linkedWor, linkedWhr } = req.body || {};
+        if (!report || typeof report !== "object") {
+          return res.status(400).json({
+            errorCode: "VALIDATION_ERROR",
+            error: "Payload laporan WSR wajib disertakan."
+          });
+        }
+        const generated = await generateWsrReportWithGemini(report, linkedWor || null, linkedWhr || null);
+        securityDb.appendAuditLog({
+          actorUserId: user.id,
+          actorEmail: user.email,
+          actorIp: req.ip || "unknown",
+          userAgent: req.headers["user-agent"] || "unknown",
+          action: "GEMINI_GENERATE_WSR",
+          entityType: "WSRReport",
+          entityId: String(report.reportNumber || report.id || "draft-wsr"),
+          airportId: "WIII",
+          afterValues: { statusData: generated.statusData, modelUsed: generated.modelUsed },
+          result: "SUCCESS"
+        });
+        res.json(generated);
+      } catch (error: any) {
+        console.error("Error in /api/gemini/generate-wsr:", error);
+        const statusCode = error instanceof AiServiceUnavailableError ? error.statusCode : 500;
+        const errorCode = error instanceof AiServiceUnavailableError ? error.errorCode : "GEMINI_WSR_FAILED";
+        res.status(statusCode).json({
+          errorCode,
+          error: "Gagal menyusun narasi investigasi WSR dengan AI",
+          message: error?.message || "Internal server error"
+        });
+      }
+    }
+  );
+
+  // Gemini WOR (Wildlife Observation Report) Formal Redaction API
+  app.post(
+    "/api/gemini/generate-wor",
+    requireAuth,
+    requireAirportScope(),
+    requireRole("SuperAdmin", "AirportAdmin", "DataReviewer", "WildlifeOfficer"),
+    checkAiQuotaMiddleware(),
+    async (req: AuthenticatedRequest, res) => {
+      const user = req.user!;
+      try {
+        const { report } = req.body || {};
+        if (!report || typeof report !== "object") {
+          return res.status(400).json({
+            errorCode: "VALIDATION_ERROR",
+            error: "Payload laporan WOR wajib disertakan."
+          });
+        }
+        const generated = await generateWorNarrativeWithGemini(report);
+        securityDb.appendAuditLog({
+          actorUserId: user.id,
+          actorEmail: user.email,
+          actorIp: req.ip || "unknown",
+          userAgent: req.headers["user-agent"] || "unknown",
+          action: "GEMINI_GENERATE_WOR",
+          entityType: "WORReport",
+          entityId: String(report.reportNumber || report.id || "draft-wor"),
+          airportId: "WIII",
+          afterValues: { computedTotalPopulasi: generated.computedTotalPopulasi, modelUsed: generated.modelUsed },
+          result: "SUCCESS"
+        });
+        res.json(generated);
+      } catch (error: any) {
+        console.error("Error in /api/gemini/generate-wor:", error);
+        const statusCode = error instanceof AiServiceUnavailableError ? error.statusCode : 500;
+        const errorCode = error instanceof AiServiceUnavailableError ? error.errorCode : "GEMINI_WOR_FAILED";
+        res.status(statusCode).json({
+          errorCode,
+          error: "Gagal menyusun redaksi WOR dengan AI",
           message: error?.message || "Internal server error"
         });
       }
@@ -261,16 +417,33 @@ async function startServer() {
   // Ensure unmatched /api/* routes always return JSON instead of HTML or empty body
   app.all("/api/*", (req, res) => {
     res.status(404).json({
+      errorCode: "ENDPOINT_NOT_FOUND",
       error: `Endpoint API tidak ditemukan: ${req.method} ${req.originalUrl}`
     });
   });
 
   // Vite middleware for development vs static serve for production
   if (process.env.NODE_ENV !== "production") {
-    const vite = await createViteServer({
-      server: { middlewareMode: true, host: "0.0.0.0", port: PORT, hmr: false },
-      appType: "spa",
-    });
+    let resolvedVite: Awaited<ReturnType<typeof import("vite")["createServer"]>> | null = null;
+    let viteInitError: unknown = null;
+
+    const viteReadyPromise = import("vite")
+      .then(({ createServer: createViteServer }) =>
+        createViteServer({
+          server: { middlewareMode: true, host: "0.0.0.0", port: PORT, hmr: false },
+          appType: "spa",
+        })
+      )
+      .then((vite) => {
+        resolvedVite = vite;
+        return vite;
+      })
+      .catch((err) => {
+        viteInitError = err;
+        console.error("Failed to initialize Vite dev middleware:", err);
+        process.exit(1);
+      });
+
     // In dev mode, intercept /sw.js so any previously installed browser Service Worker self-unregisters cleanly
     app.get("/sw.js", (_req, res) => {
       res.setHeader("Content-Type", "application/javascript; charset=utf-8");
@@ -281,6 +454,7 @@ async function startServer() {
         "self.addEventListener('install',()=>self.skipWaiting());self.addEventListener('activate',(e)=>{e.waitUntil(caches.keys().then((k)=>Promise.all(k.map((n)=>caches.delete(n)))).then(()=>self.registration.unregister()));});"
       );
     });
+
     // Ensure index.html is not cached by browser in dev
     app.use((req, res, next) => {
       if (req.path === "/" || req.path.endsWith(".html")) {
@@ -290,7 +464,20 @@ async function startServer() {
       }
       next();
     });
-    app.use(vite.middlewares);
+
+    app.use(async (req, res, next) => {
+      if (resolvedVite) {
+        return resolvedVite.middlewares(req, res, next);
+      }
+      if (viteInitError) {
+        return next(viteInitError);
+      }
+      const vite = await viteReadyPromise;
+      if (!vite) {
+        return res.status(503).send("Vite dev middleware unavailable");
+      }
+      return vite.middlewares(req, res, next);
+    });
   } else {
     const distPath = path.join(process.cwd(), "dist");
     app.use(express.static(distPath, {

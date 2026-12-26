@@ -16,9 +16,16 @@ import {
   WbwhiAnalyticsSummaryResponse,
   WbwhiOperationalBriefingResponse
 } from '../types/wbwhi';
-import { authFetch } from '../utils/apiClient';
+import { authFetch, isJsonApiResponse } from '../utils/apiClient';
 
 async function parseApiJson<T>(res: Response): Promise<T> {
+  if (!isJsonApiResponse(res)) {
+    throw new Error(
+      res.ok || res.status === 404 || res.status === 405
+        ? 'Modul WBWHI lanjutan memerlukan server Node.js (saat ini berjalan di mode hosting statis gratis).'
+        : `Server mengembalikan respons tidak valid (HTTP ${res.status}).`
+    );
+  }
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     throw new Error((data as any)?.error || (data as any)?.message || `HTTP ${res.status}`);

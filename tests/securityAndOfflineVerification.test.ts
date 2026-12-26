@@ -175,8 +175,10 @@ async function main() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ identifier: '99999999_unknown' })
     });
-    assert.equal(unknownResolveRes.status, 404, 'NIK tidak dikenal wajib mengembalikan HTTP 404');
-    console.log('  ✓ POST /api/auth/resolve-identifier (NIK tidak dikenal) -> HTTP 404');
+    assert.equal(unknownResolveRes.status, 401, 'NIK tidak dikenal wajib mengembalikan HTTP 401 generik (anti-enumerasi)');
+    const unknownPayload = (await unknownResolveRes.json()) as { errorCode?: string };
+    assert.equal(unknownPayload.errorCode, 'AUTH_LOGIN_FAILED');
+    console.log('  ✓ POST /api/auth/resolve-identifier (NIK tidak dikenal) -> HTTP 401 (AUTH_LOGIN_FAILED)');
 
     const rbacAdminRes = await fetch(`${baseUrl}/api/test-rbac/admin-only`);
     assert.equal(rbacAdminRes.status, 403, 'Petugas wajib ditolak (403) pada endpoint Administrasi Pengguna');

@@ -13,7 +13,17 @@
  *   - Cek & Serah Kendaraan: WHU/VEH/2026/09/0001, WHU/VEH/2026/09/0002
  */
 
-export type ReportTypeKey = 'PATROL' | 'OCC' | 'STRIKE' | 'VEH';
+export type ReportTypeKey = 'WOR' | 'PATROL' | 'WHR' | 'OCC' | 'WSR' | 'STRIKE' | 'VEH';
+
+export type ReportTypeInput =
+  | ReportTypeKey
+  | 'wor'
+  | 'patrol'
+  | 'whr'
+  | 'occurrence'
+  | 'wsr'
+  | 'strike'
+  | 'vehicle';
 
 export interface ReportWithMeta {
   id?: string;
@@ -25,13 +35,23 @@ export interface ReportWithMeta {
 /**
  * Normalisasi tipe laporan menjadi kode prefix dokumen standar
  */
-export function getReportPrefix(type: ReportTypeKey | 'patrol' | 'occurrence' | 'strike' | 'vehicle'): ReportTypeKey {
+export function getReportPrefix(type: ReportTypeInput): ReportTypeKey {
   const t = String(type).toUpperCase();
+  if (t.includes('WOR')) return 'WOR';
   if (t.includes('PATROL')) return 'PATROL';
+  if (t.includes('WHR')) return 'WHR';
   if (t.includes('OCC')) return 'OCC';
+  if (t.includes('WSR')) return 'WSR';
   if (t.includes('STRIKE')) return 'STRIKE';
   if (t.includes('VEH')) return 'VEH';
-  return 'PATROL';
+  return 'WOR';
+}
+
+function getEquivalentPrefixes(prefixKey: ReportTypeKey): string[] {
+  if (prefixKey === 'WOR' || prefixKey === 'PATROL') return ['WHU/WOR/', 'WHU/PATROL/'];
+  if (prefixKey === 'WHR' || prefixKey === 'OCC') return ['WHU/WHR/', 'WHU/OCC/'];
+  if (prefixKey === 'WSR' || prefixKey === 'STRIKE') return ['WHU/WSR/', 'WHU/STRIKE/'];
+  return [`WHU/${prefixKey}/`];
 }
 
 /**
@@ -57,7 +77,7 @@ export function parseReportDate(dateOrIso?: string | Date): { year: number; mont
 
 /**
  * Ekstrak komponen dari nomor laporan yang ada:
- * misal: "WHU/PATROL/2026/09/0004" -> { prefix: 'WHU/PATROL', year: 2026, month: '09', seq: 4, raw: '...' }
+ * misal: "WHU/WOR/2026/09/0004" -> { prefix: 'WHU/WOR', year: 2026, month: '09', seq: 4 }
  */
 export function parseExistingDocNumber(docNum?: string): {
   isValid: boolean;
@@ -85,25 +105,25 @@ export function parseExistingDocNumber(docNum?: string): {
  * Nomor diurutkan berdasarkan laporan yang dibuat pada bulan dan tahun tersebut.
  */
 export function generateSequentialReportNumber(
-  type: ReportTypeKey | 'patrol' | 'occurrence' | 'strike' | 'vehicle',
+  type: ReportTypeInput,
   existingReports: ReportWithMeta[] = [],
   createdAtOrDate?: string | Date
 ): string {
   const prefixKey = getReportPrefix(type);
-  const { year, monthStr, dateObj } = parseReportDate(createdAtOrDate);
+  const { year, monthStr } = parseReportDate(createdAtOrDate);
 
-  // Target prefix bulan dan tahun: misal "WHU/PATROL/2026/09/"
+  // Target prefix bulan dan tahun: misal "WHU/WOR/2026/09/"
   const periodPrefix = `WHU/${prefixKey}/${year}/${monthStr}/`;
+  const equivPeriodPrefixes = getEquivalentPrefixes(prefixKey).map((p) => `${p}${year}/${monthStr}/`);
 
   // Filter laporan yang dibuat pada tahun dan bulan yang sama
   const sameMonthReports = (existingReports || []).filter(r => {
-    // Cek apakah tanggal pembuatan (createdAt) berada di bulan dan tahun yang sama
     const rDate = parseReportDate(r.createdAt);
     if (rDate.year === year && rDate.monthStr === monthStr) return true;
-
-    // Atau cek apakah reportNumber sudah menggunakan format periode yang sama
-    if (r.reportNumber && r.reportNumber.toUpperCase().startsWith(periodPrefix)) return true;
-
+    const upperNum = r.reportNumber ? r.reportNumber.toUpperCase() : '';
+    if (equivPeriodPrefixes.some((p) => upperNum.startsWith(p))) {
+      return true;
+    }
     return false;
   });
 
@@ -114,27 +134,29 @@ export function generateSequentialReportNumber(
     return timeA - timeB;
   });
 
-  // Cari nomor urut terbesar yang terdaftar di periode ini yang merupakan sequential number (bukan nomor acak > 500)
+  // Cari nomor urut terbesar yang terdaftar di periode ini yang merupakan sequential number (< 1000)
   let maxSeq = 0;
   const usedNumbers = new Set<string>();
 
   sameMonthReports.forEach(r => {
     if (!r.reportNumber) return;
-    usedNumbers.add(r.reportNumber.toUpperCase().trim());
+    const upperNum = r.reportNumber.toUpperCase().trim();
+    usedNumbers.add(upperNum);
+    getEquivalentPrefixes(prefixKey).forEach((eqPrefix) => {
+      if (upperNum.startsWith(eqPrefix)) {
+        usedNumbers.add(upperNum.replace(eqPrefix, `WHU/${prefixKey}/`));
+      }
+    });
     const parsed = parseExistingDocNumber(r.reportNumber);
     if (parsed.isValid && parsed.year === year && parsed.month === monthStr && parsed.seq !== undefined) {
-      // Hanya hitung angka urut wajar (< 1000) sebagai sequential base, untuk mengabaikan legacy random 4 digit (1000-9999)
       if (parsed.seq < 1000 && parsed.seq > maxSeq) {
         maxSeq = parsed.seq;
       }
     }
   });
 
-  // Tentukan urutan berikutnya:
-  // Harus minimal sama dengan jumlah laporan kronologis + 1, atau maxSeq + 1
   let nextSeq = Math.max(sameMonthReports.length + 1, maxSeq + 1);
 
-  // Pastikan nomor unik dan belum pernah dipakai
   let candidate = `${periodPrefix}${String(nextSeq).padStart(4, '0')}`;
   while (usedNumbers.has(candidate.toUpperCase())) {
     nextSeq++;
@@ -146,30 +168,35 @@ export function generateSequentialReportNumber(
 
 /**
  * Dapatkan nomor dokumen berurutan sesuai kapan laporan dibuat (chronological index).
- * Berguna untuk menormalkan laporan yang awalnya memiliki nomor acak (legacy Math.random)
- * atau memastikan PDF dicetak dengan nomor urut kronologis yang tepat.
  */
 export function getChronologicalDocNumber(
   currentReport: ReportWithMeta,
   allReportsOfType: ReportWithMeta[] = [],
-  fallbackType: ReportTypeKey = 'PATROL'
+  fallbackType: ReportTypeKey = 'WOR'
 ): string {
   if (!currentReport) return '';
 
   const { year, monthStr } = parseReportDate(currentReport.createdAt);
   const parsedCurrent = parseExistingDocNumber(currentReport.reportNumber);
-  
-  // Tentukan prefix kode laporan
+
+  // Tentukan prefix kode laporan (normalkan legacy PATROL->WOR, OCC->WHR, STRIKE->WSR sesuai fallbackType)
   let prefixKey: ReportTypeKey = fallbackType;
   if (parsedCurrent.isValid && parsedCurrent.prefix) {
     const rawType = parsedCurrent.prefix.replace('WHU/', '');
-    prefixKey = getReportPrefix(rawType as any);
+    const parsedPrefix = getReportPrefix(rawType as any);
+    if (fallbackType === 'WOR' && parsedPrefix === 'PATROL') {
+      prefixKey = 'WOR';
+    } else if (fallbackType === 'WHR' && parsedPrefix === 'OCC') {
+      prefixKey = 'WHR';
+    } else if (fallbackType === 'WSR' && parsedPrefix === 'STRIKE') {
+      prefixKey = 'WSR';
+    } else {
+      prefixKey = parsedPrefix;
+    }
   }
 
   const periodPrefix = `WHU/${prefixKey}/${year}/${monthStr}/`;
 
-  // Jika currentReport sudah memiliki nomor urut resmi yang rapi dan < 1000 (misal 0001, 0002),
-  // cek apakah nomor tersebut valid
   if (
     parsedCurrent.isValid &&
     parsedCurrent.year === year &&
@@ -177,7 +204,6 @@ export function getChronologicalDocNumber(
     parsedCurrent.seq !== undefined &&
     parsedCurrent.seq < 1000
   ) {
-    // Nomor sudah sequential rapi, kembalikan dengan padding 4 digit standar
     return `${periodPrefix}${String(parsedCurrent.seq).padStart(4, '0')}`;
   }
 
@@ -202,23 +228,27 @@ export function getChronologicalDocNumber(
 }
 
 /**
- * Format tanggal dan waktu pembuatan laporan secara resmi dalam Bahasa Indonesia
+ * Format tanggal dan waktu pembuatan laporan secara resmi sesuai locale dokumen/antarmuka
  */
-export function formatReportCreationTime(createdAt?: string | Date): string {
+export function formatReportCreationTime(createdAt?: string | Date, lang: 'id' | 'en' = 'id'): string {
   if (!createdAt) return '-';
   const d = typeof createdAt === 'string' ? new Date(createdAt) : createdAt;
   if (isNaN(d.getTime())) return '-';
 
-  const dateStr = d.toLocaleDateString('id-ID', {
+  const locale = lang === 'en' ? 'en-US' : 'id-ID';
+  const dateStr = d.toLocaleDateString(locale, {
     day: 'numeric',
     month: 'long',
-    year: 'numeric'
+    year: 'numeric',
+    timeZone: 'Asia/Jakarta'
   });
 
-  const timeStr = d.toLocaleTimeString('id-ID', {
+  const timeStr = d.toLocaleTimeString(locale, {
     hour: '2-digit',
-    minute: '2-digit'
+    minute: '2-digit',
+    hour12: false,
+    timeZone: 'Asia/Jakarta'
   });
 
-  return `${dateStr}, ${timeStr} WIB`;
+  return `${dateStr}, ${timeStr} ${lang === 'en' ? 'WIB (UTC+7)' : 'WIB'}`;
 }

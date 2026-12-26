@@ -1,4 +1,5 @@
 import { BASELINE_2025_START_MONTH_INDEX } from '../data/wildlifePopulationAnalyticsData';
+import type { AppLanguage } from '../i18n/types';
 
 export type MonthRowDataState = 'populated' | 'current_month' | 'no_data';
 
@@ -29,7 +30,8 @@ export interface MonthRowDisplayMeta {
 export function classifyMonthRowData(
   row: MonthMetricSnapshot,
   yearNum: number,
-  referenceDate: Date = new Date()
+  referenceDate: Date = new Date(),
+  lang: AppLanguage = 'id'
 ): MonthRowDisplayMeta {
   const strike = Number(row.totalStrike) || 0;
   const dmg = Number(row.strikeWithDamage) || 0;
@@ -51,7 +53,11 @@ export function classifyMonthRowData(
       isCurrentMonth,
       isPreBaseline2025,
       emptyPlaceholder: '',
-      noteFallback: isCurrentMonth ? 'Bulan berjalan (data aktif)' : '-'
+      noteFallback: isCurrentMonth
+        ? lang === 'en'
+          ? 'Current month (active data)'
+          : 'Bulan berjalan (data aktif)'
+        : '-'
     };
   }
 
@@ -61,8 +67,8 @@ export function classifyMonthRowData(
       hasData: false,
       isCurrentMonth: true,
       isPreBaseline2025,
-      emptyPlaceholder: 'Bulan berjalan',
-      noteFallback: 'Bulan berjalan (pencatatan berlangsung)'
+      emptyPlaceholder: lang === 'en' ? 'Current month' : 'Bulan berjalan',
+      noteFallback: lang === 'en' ? 'Current month (recording in progress)' : 'Bulan berjalan (pencatatan berlangsung)'
     };
   }
 
@@ -71,9 +77,13 @@ export function classifyMonthRowData(
     hasData: false,
     isCurrentMonth: false,
     isPreBaseline2025,
-    emptyPlaceholder: 'Belum ada data',
+    emptyPlaceholder: lang === 'en' ? 'No data yet' : 'Belum ada data',
     noteFallback: isPreBaseline2025
-      ? 'Belum ada data (Pra-baseline, mulai Jul 2025)'
+      ? lang === 'en'
+        ? 'No data yet (Pre-baseline, begins Jul 2025)'
+        : 'Belum ada data (Pra-baseline, mulai Jul 2025)'
+      : lang === 'en'
+      ? 'No data yet'
       : 'Belum ada data'
   };
 }
@@ -86,11 +96,12 @@ export function classifyMonthRowData(
 export function formatMonthlyCellForReport(
   value: number,
   meta: MonthRowDisplayMeta,
-  options?: { compactEmptyText?: string; suffix?: string }
+  options?: { compactEmptyText?: string; suffix?: string; lang?: AppLanguage }
 ): string {
   if (!meta.hasData) {
     return options?.compactEmptyText || meta.emptyPlaceholder;
   }
-  const formatted = Math.max(0, Math.round(Number(value) || 0)).toLocaleString('id-ID');
+  const locale = options?.lang === 'en' ? 'en-US' : 'id-ID';
+  const formatted = Math.max(0, Math.round(Number(value) || 0)).toLocaleString(locale);
   return options?.suffix ? `${formatted}${options.suffix}` : formatted;
 }

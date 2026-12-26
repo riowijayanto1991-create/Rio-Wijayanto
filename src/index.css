@@ -8,35 +8,109 @@
 
 @custom-variant dark (&:where(.dark, .dark *));
 
-/* Design Tokens */
+/* ============================================================================
+   WHU Operational System — Theme Design Tokens (Light & Dark)
+   ============================================================================ */
 :root {
-  --bg-page: #F5F7FA;
+  --bg-page: #F4F7FA;
   --bg-card: #FFFFFF;
+  --bg-muted: #EEF2F6;
+  --bg-header: #0B1B34;
+  --bg-header-elevated: #13284A;
   --border-color: #E2E8F0;
+  --border-subtle: #EDF2F7;
   --text-primary: #0F172A;
-  --text-secondary: #64748B;
-  --accent-primary: #2563EB;
-  --color-safe: #10B981;
-  --color-occurrence: #F59E0B;
-  --color-danger: #EF4444;
-  --color-ai: #8B5CF6;
+  --text-secondary: #475569;
+  --text-muted: #64748B;
+
+  /* Single Primary Accent: Teal / Deep Operational Green */
+  --accent-primary: #0D9488;
+  --accent-primary-hover: #0F766E;
+  --accent-soft: #CCFBF1;
+  --accent-text: #0F766E;
+
+  /* 3 Semantic Status Colors (Always paired with icon + text) */
+  --status-green-bg: #ECFDF5;
+  --status-green-border: #A7F3D0;
+  --status-green-text: #15803D;
+
+  --status-yellow-bg: #FFFBEB;
+  --status-yellow-border: #FDE68A;
+  --status-yellow-text: #B45309;
+
+  --status-red-bg: #FEF2F2;
+  --status-red-border: #FECACA;
+  --status-red-text: #B91C1C;
+
+  /* Legacy aliases preserved for sub-modules */
+  --color-safe: #15803D;
+  --color-occurrence: #B45309;
+  --color-danger: #B91C1C;
+  --color-ai: #0D9488;
+
+  --card-radius: 16px;
+  --card-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 4px 12px rgba(15, 23, 42, 0.03);
 }
 
 html {
   color-scheme: light;
   background-color: var(--bg-page);
   color: var(--text-primary);
+  font-family: 'Plus Jakarta Sans', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   overflow-x: clip;
 }
 
 body {
-  background-color: #F5F7FA;
-  color: #0F172A;
+  background-color: var(--bg-page);
+  color: var(--text-primary);
   font-family: inherit;
   margin: 0;
   padding: 0;
   overflow-x: clip;
   -webkit-font-smoothing: antialiased;
+}
+
+/* Dark mode design tokens when .dark is active */
+html.dark {
+  color-scheme: dark;
+  --bg-page: #09111E;
+  --bg-card: #111C2E;
+  --bg-muted: #182740;
+  --bg-header: #071326;
+  --bg-header-elevated: #0F223D;
+  --border-color: #24354F;
+  --border-subtle: #1C2B42;
+  --text-primary: #F1F5F9;
+  --text-secondary: #CBD5E1;
+  --text-muted: #94A3B8;
+
+  --accent-primary: #14B8A6;
+  --accent-primary-hover: #0D9488;
+  --accent-soft: rgba(20, 184, 166, 0.16);
+  --accent-text: #5EEAD4;
+
+  --status-green-bg: rgba(22, 163, 74, 0.14);
+  --status-green-border: rgba(34, 197, 94, 0.35);
+  --status-green-text: #4ADE80;
+
+  --status-yellow-bg: rgba(217, 119, 6, 0.15);
+  --status-yellow-border: rgba(245, 158, 11, 0.35);
+  --status-yellow-text: #FBBF24;
+
+  --status-red-bg: rgba(220, 38, 38, 0.16);
+  --status-red-border: rgba(248, 113, 113, 0.35);
+  --status-red-text: #F87171;
+
+  --card-shadow: 0 1px 3px rgba(0, 0, 0, 0.28), 0 6px 16px rgba(0, 0, 0, 0.18);
+}
+
+html.dark body {
+  background-color: var(--bg-page);
+  color: var(--text-primary);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
 }
 
 @media screen and (max-width: 640px) {
@@ -57,26 +131,11 @@ body {
   }
 }
 
-/* Dark mode design tokens when .dark is active */
-html.dark {
-  color-scheme: dark;
-  --bg-page: #020617;
-  --bg-card: #0F172A;
-  --border-color: #334155;
-  --text-primary: #F8FAFC;
-  --text-secondary: #94A3B8;
-}
-
-html.dark body {
-  background-color: #020617;
-  color: #f1f5f9;
-}
-
-/* Tab transition animation (smooth fade-in & slide-up) */
+/* Tab transition animation (subtle & compositor-only) */
 @keyframes tabFadeSlideUp {
   0% {
     opacity: 0;
-    transform: translateY(16px);
+    transform: translateY(8px);
   }
   100% {
     opacity: 1;
@@ -85,7 +144,23 @@ html.dark body {
 }
 
 .tab-transition-enter {
-  animation: tabFadeSlideUp 0.28s cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: tabFadeSlideUp 0.18s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+/* Respect user preference for reduced motion */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+
+  .tab-transition-enter {
+    animation: none !important;
+  }
 }
 
 /* Penanda Arsir Radius 3 km (Merah - Zona Bahaya Kritis) */
@@ -246,13 +321,11 @@ html.dark body {
     transition-duration: 0s !important;
   }
 
-  /* Show print-only kop surat, executive print summaries, and static inline SVG charts */
   .print-only,
   .print-chart-static-only {
     display: block !important;
   }
 
-  /* Hide interactive screen charts (ResponsiveContainer/ResizeObserver), app chrome, and buttons */
   aside,
   header,
   footer,
@@ -261,7 +334,6 @@ html.dark body {
     display: none !important;
   }
 
-  /* Expand main container to full printable width without clipping */
   main {
     max-width: 100% !important;
     width: 100% !important;
@@ -270,13 +342,11 @@ html.dark body {
     overflow: visible !important;
   }
 
-  /* Prevent charts, KPI cards, and table rows from splitting across page breaks */
   .print-avoid-break {
     break-inside: avoid !important;
     page-break-inside: avoid !important;
   }
 
-  /* Fixed dimensions & overflow protection for static print chart containers */
   .print-chart-box,
   .print-static-chart-wrapper {
     width: 100% !important;
@@ -311,7 +381,6 @@ html.dark body {
     max-width: 100% !important;
   }
 
-  /* Clean table styling on print: repeat headers, keep rows intact, avoid awkward single-row overflow */
   .print-table-wrapper {
     overflow: visible !important;
     break-inside: avoid !important;
@@ -339,7 +408,6 @@ html.dark body {
     page-break-inside: avoid !important;
   }
 
-  /* Isolate target chart card when printing via "Cetak" */
   body.has-print-target * {
     visibility: hidden !important;
   }
@@ -367,7 +435,3 @@ html.dark body {
     display: none !important;
   }
 }
-
-
-
-

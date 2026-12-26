@@ -22,9 +22,8 @@ import {
   Loader2, 
   AlertCircle,
   Download,
-  FileText,
-  Maximize2
 } from 'lucide-react';
+import { useI18n } from '../i18n/I18nContext';
 
 interface PdfCanvasViewerProps {
   pdfData: string; // Base64 data URL or raw URL
@@ -35,10 +34,12 @@ interface PdfCanvasViewerProps {
 
 export const PdfCanvasViewer: React.FC<PdfCanvasViewerProps> = ({
   pdfData,
-  title = 'Dokumen PDF',
+  title,
   onDownload,
   className = ''
 }) => {
+  const { t } = useI18n();
+  const displayTitle = title || t('pdfViewer.defaultTitle');
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
 
@@ -48,8 +49,7 @@ export const PdfCanvasViewer: React.FC<PdfCanvasViewerProps> = ({
   const [scale, setScale] = useState<number>(1.2);
   const [rotation, setRotation] = useState<number>(0);
   const [loading, setLoading] = useState<boolean>(true);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [fallbackText, setFallbackText] = useState<string | null>(null);
+  const [errorKey, setErrorKey] = useState<'emptyError' | 'fallbackError' | null>(null);
 
   // Load PDF Document
   useEffect(() => {
@@ -57,14 +57,13 @@ export const PdfCanvasViewer: React.FC<PdfCanvasViewerProps> = ({
 
     async function loadPdf() {
       if (!pdfData) {
-        setErrorMessage('Data dokumen PDF tidak ditemukan atau kosong.');
+        setErrorKey('emptyError');
         setLoading(false);
         return;
       }
 
       setLoading(true);
-      setErrorMessage(null);
-      setFallbackText(null);
+      setErrorKey(null);
 
       try {
         let uint8Data: Uint8Array;
@@ -108,7 +107,7 @@ export const PdfCanvasViewer: React.FC<PdfCanvasViewerProps> = ({
       } catch (err: any) {
         console.warn('PDF.js canvas viewer load error, preparing text fallback:', err);
         if (isCancelled) return;
-        setErrorMessage('Pratinjau visual PDF sedang dimuat atau browser memerlukan format tampilan teks.');
+        setErrorKey('fallbackError');
         setLoading(false);
       }
     }
@@ -211,7 +210,7 @@ export const PdfCanvasViewer: React.FC<PdfCanvasViewerProps> = ({
         {/* Title & Page Navigation */}
         <div className="flex items-center space-x-2">
           <span className="font-bold truncate max-w-[180px] sm:max-w-xs text-slate-200">
-            {title}
+            {displayTitle}
           </span>
           {totalPages > 0 && (
             <div className="flex items-center space-x-1 bg-slate-900 px-2 py-1 rounded-md border border-slate-700">
@@ -220,7 +219,7 @@ export const PdfCanvasViewer: React.FC<PdfCanvasViewerProps> = ({
                 onClick={handlePrevPage}
                 disabled={currentPage <= 1}
                 className="p-0.5 rounded text-slate-300 hover:text-white disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"
-                title="Halaman Sebelumnya"
+                title={t('pdfViewer.prevPageTitle')}
               >
                 <ChevronLeft className="w-4 h-4" />
               </button>
@@ -232,7 +231,7 @@ export const PdfCanvasViewer: React.FC<PdfCanvasViewerProps> = ({
                 onClick={handleNextPage}
                 disabled={currentPage >= totalPages}
                 className="p-0.5 rounded text-slate-300 hover:text-white disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"
-                title="Halaman Selanjutnya"
+                title={t('pdfViewer.nextPageTitle')}
               >
                 <ChevronRight className="w-4 h-4" />
               </button>
@@ -246,7 +245,7 @@ export const PdfCanvasViewer: React.FC<PdfCanvasViewerProps> = ({
             type="button"
             onClick={handleZoomOut}
             className="p-1.5 rounded-md bg-slate-700 hover:bg-slate-600 text-slate-200 hover:text-white transition cursor-pointer"
-            title="Perkecil (Zoom Out)"
+            title={t('pdfViewer.zoomOutTitle')}
           >
             <ZoomOut className="w-3.5 h-3.5" />
           </button>
@@ -257,7 +256,7 @@ export const PdfCanvasViewer: React.FC<PdfCanvasViewerProps> = ({
             type="button"
             onClick={handleZoomIn}
             className="p-1.5 rounded-md bg-slate-700 hover:bg-slate-600 text-slate-200 hover:text-white transition cursor-pointer"
-            title="Perbesar (Zoom In)"
+            title={t('pdfViewer.zoomInTitle')}
           >
             <ZoomIn className="w-3.5 h-3.5" />
           </button>
@@ -266,7 +265,7 @@ export const PdfCanvasViewer: React.FC<PdfCanvasViewerProps> = ({
             type="button"
             onClick={handleRotate}
             className="p-1.5 rounded-md bg-slate-700 hover:bg-slate-600 text-slate-200 hover:text-white transition cursor-pointer ml-1"
-            title="Putar Dokumen 90°"
+            title={t('pdfViewer.rotateTitle')}
           >
             <RotateCw className="w-3.5 h-3.5" />
           </button>
@@ -276,10 +275,10 @@ export const PdfCanvasViewer: React.FC<PdfCanvasViewerProps> = ({
               type="button"
               onClick={onDownload}
               className="px-2.5 py-1.5 rounded-md bg-sky-600 hover:bg-sky-500 text-white font-medium text-xs flex items-center gap-1 transition shadow-xs cursor-pointer ml-2"
-              title="Unduh Berkas PDF Asli"
+              title={t('pdfViewer.downloadTitle')}
             >
               <Download className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Unduh PDF</span>
+              <span className="hidden sm:inline">{t('pdfViewer.downloadBtn')}</span>
             </button>
           )}
         </div>
@@ -293,14 +292,14 @@ export const PdfCanvasViewer: React.FC<PdfCanvasViewerProps> = ({
         {loading ? (
           <div className="flex flex-col items-center justify-center text-slate-400 space-y-2 p-8">
             <Loader2 className="w-8 h-8 animate-spin text-sky-400" />
-            <p className="text-xs font-medium">Memuat dan merender halaman dokumen PDF...</p>
+            <p className="text-xs font-medium">{t('pdfViewer.loadingText')}</p>
           </div>
-        ) : errorMessage ? (
+        ) : errorKey ? (
           <div className="flex flex-col items-center justify-center text-center p-6 max-w-md bg-slate-900 border border-slate-800 rounded-xl text-slate-300 space-y-3">
             <AlertCircle className="w-8 h-8 text-amber-400" />
             <div>
-              <h4 className="font-bold text-sm text-white">Pratinjau PDF Terbuka</h4>
-              <p className="text-xs text-slate-400 mt-1">{errorMessage}</p>
+              <h4 className="font-bold text-sm text-white">{t('pdfViewer.errorHeading')}</h4>
+              <p className="text-xs text-slate-400 mt-1">{t(`pdfViewer.${errorKey}`)}</p>
             </div>
             {onDownload && (
               <button
@@ -309,7 +308,7 @@ export const PdfCanvasViewer: React.FC<PdfCanvasViewerProps> = ({
                 className="px-3.5 py-2 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-semibold text-xs flex items-center gap-1.5 transition cursor-pointer shadow-md"
               >
                 <Download className="w-4 h-4" />
-                <span>Unduh &amp; Buka Berkas PDF Langsung</span>
+                <span>{t('pdfViewer.downloadDirectBtn')}</span>
               </button>
             )}
           </div>

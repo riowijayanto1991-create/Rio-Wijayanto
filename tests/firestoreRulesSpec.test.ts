@@ -37,4 +37,53 @@ for (const colPath of collections) {
   );
 }
 
+assert(
+  rulesText.includes("'bbmPersen'") && rulesText.includes("'itemKeterangan'") && rulesText.includes("'revisionHistory'"),
+  'vehicle_reports validation supports bbmPersen, itemKeterangan, and revisionHistory'
+);
+
+assert(
+  rulesText.includes("'damageStatus'") &&
+    rulesText.includes("'damageConfirmationSource'") &&
+    rulesText.includes("'strikeCost'") &&
+    rulesText.includes("'monthlyMovementDetails'") &&
+    rulesText.includes("'periodMovementTotals'") &&
+    rulesText.includes('match /strike_rate_proposals/{proposalId}'),
+  'Strike Rate damage classification, movements details, and strike_rate_proposals rules present'
+);
+
+assert(
+  rulesText.includes('allow create: if (isOfficer() || isSupervisor() || isAdmin())') &&
+    rulesText.includes('(isOfficer() || isSupervisor()) && isOwnerResource()'),
+  'Supervisor (DataReviewer) is authorized to create and update own operational reports'
+);
+
+assert(
+  rulesText.includes("isValidString(data.lokasi, ('isDraft' in data && data.isDraft == true) ? 0 : 1, 500)") &&
+    rulesText.includes("isValidString(data.operatorAirline, ('isDraft' in data && data.isDraft == true) ? 0 : 1, 200)"),
+  'Draft mode relaxes required string fields on Occurrence and Strike reports'
+);
+
+assert(
+  rulesText.includes('function isViewer()') &&
+    rulesText.includes("'Viewer'") &&
+    rulesText.includes('!isViewer()') &&
+    rulesText.includes('isReaderRole()'),
+  'Viewer role is strictly read-only across operational reports and audit logs'
+);
+
+assert(
+  rulesText.includes('match /report_counters/{counterId}') &&
+    rulesText.includes('incoming().lastSeq >= existing().lastSeq'),
+  'Report counter collection prevents counter rollback and validates counter schema'
+);
+
+assert(
+  rulesText.includes('function isApprovedLockedResource()') &&
+    rulesText.includes('function isFormalRevisionUpdate()') &&
+    rulesText.includes('isApprovedLockedResource()'),
+  'Approved (VALIDATED) reports enforce formal revision lock rules'
+);
+
 console.log('\nALL FIRESTORE RULES SPEC CHECKS PASSED!\n');
+

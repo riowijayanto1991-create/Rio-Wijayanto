@@ -1,4 +1,11 @@
 import { PatrolReport, OccurrenceReport, WildlifeStrikeReport, VehicleCheckReport, ManagementRecipient, NotificationLog } from '../types';
+import {
+  evaluateVehicleServiceability,
+  formatFuelDisplay,
+  formatVehicleCheckWhatsApp,
+  formatVehicleTimeSingleWib
+} from './vehicleCheckEngine';
+import { fmtDec } from './numberFormat';
 
 export const playNotificationSound = () => {
   try {
@@ -34,124 +41,230 @@ export const playNotificationSound = () => {
 };
 
 import {
-  computeZoneSummaries,
+  checkPelumpuhanLethalMismatch,
+  computeDistinctSpeciesCount,
+  computeSpeciesCrossZoneRecap,
   computeTotalPopulasiFromFindings,
+  computeZoneSummaries,
   isLegacyPatrolReport,
   resolveZonesForReport
 } from './patrolZoneCalculator';
 import { getLocalZoneConfig } from '../services/firestoreService';
 
+const resolveWorStatusLabel = (p: PatrolReport): 'Draf' | 'Diajukan' | 'Tervalidasi' => {
+  if (p.isDraft || p.reportStatusCode === 'DRAFT') return 'Draf';
+  if (p.reportStatusCode === 'VALIDATED' || Boolean(p.signatures?.supervisor?.signedAt)) return 'Tervalidasi';
+  return 'Diajukan';
+};
+
+const formatWorDinasHeading = (dinas?: string): string => {
+  const d = (dinas || '').toLowerCase();
+  if (d.includes('pagi')) return 'DINAS PAGI';
+  if (d.includes('malam')) return 'DINAS MALAM';
+  return dinas ? dinas.toUpperCase() : '-';
+};
+
 /**
- * Generates clean, natural Indonesian WhatsApp message for WOR (Stage 1: Zona 1-6 & Sub-area)
- * without horizontal divider lines.
+ * Generates clean, structured Indonesian WhatsApp message for WOR (Wildlife Observation Report)
+ * with complete Data Kegiatan + Weather/METAR, Route, Zona 1-6 (3.1-3.7), Pengendalian (IV), Habitat (V),
+ * Kesimpulan (VI), and Mitigasi (VII). Zero hidden defaults.
  */
 export const generateDetailedPatrolWhatsApp = (p: PatrolReport): string => {
   const isLegacy = isLegacyPatrolReport(p);
   const activeZones = resolveZonesForReport(p, getLocalZoneConfig().zones);
+  const statusText = resolveWorStatusLabel(p);
+  const podList = Array.isArray(p.pod) ? p.pod.map((item) => item.trim()).filter(Boolean) : p.pod ? [String(p.pod).trim()] : [];
+  const podDisplay = podList.length > 0 ? podList.join(', ') : '-';
 
-  let bagianIIIContent = '';
+  const periodeLabel = p.periodePatroli ? `${p.periodePatroli.toUpperCase()} ` : '';
+  const dinasHeading = formatWorDinasHeading(p.dinas);
+  const sapaanLine = p.sapaanWhatsApp?.trim() ? `${p.sapaanWhatsApp.trim()}\n` : '';
+
+  const sumberMetar = [
+    p.sumberCuaca?.trim(),
+    p.jamMetar?.trim() ? `METAR ${p.jamMetar.trim()}` : ''
+  ]
+    .filter(Boolean)
+    .join(' • ');
+
+  const coordsInfo = p.coordinates
+    ? `• Koordinat GPS: Lat ${fmtDec(p.coordinates.latitude, 5, 'id')}, Long ${fmtDec(p.coordinates.longitude, 5, 'id')} (${fmtDec(p.coordinates.distanceFromArpKm, 2, 'id')} km dari ARP WIII)`
+    : '';
+
+  const ruteZoneSummary =
+    p.ruteZonaIds && p.ruteZonaIds.length > 0
+      ? p.ruteZonaIds
+          .slice()
+          .sort((a, b) => a - b)
+          .map((id) => `Zona ${id}`)
+          .join(', ')
+      : '-';
+
   let totalPopulasi = p.totalPopulasiTeramati || 0;
+  let jumlahJenis = 0;
+  let zoneSectionsText = '';
+  let recapText = '';
+  let mismatchNote = '';
 
   if (isLegacy) {
-    const legacyLines =
-      p.temuanSatwa && p.temuanSatwa.length > 0
-        ? p.temuanSatwa.map((s) => `• ${s.spesies}: ${s.jumlah} ekor${s.keterangan ? ` (${s.keterangan})` : ''}`).join('\n')
-        : '• Nihil temuan populasi satwa liar';
-    bagianIIIContent = `• Status Data: Tanpa zona (data lama)\n${legacyLines}`;
+    const legacyRows = p.temuanSatwa || [];
+    jumlahJenis = new Set(legacyRows.map((s) => s.spesies.trim().toLowerCase()).filter(Boolean)).size;
+    zoneSectionsText =
+      legacyRows.length > 0
+        ? legacyRows.map((s) => `• ${s.spesies}: ${s.jumlah} ekor${s.keterangan ? ` (${s.keterangan})` : ''}`).join('\n')
+        : '• Nihil temuan populasi satwa liar (data tanpa zona)';
+    recapText = `• Total Individu: ${totalPopulasi} ekor\n• Jumlah Jenis: ${jumlahJenis} jenis`;
   } else {
     const summaries = computeZoneSummaries(activeZones, p.zoneEntries || [], p.zoneFindings || []);
     const findings = p.zoneFindings || [];
+    const recap = computeSpeciesCrossZoneRecap(activeZones, findings);
     totalPopulasi = computeTotalPopulasiFromFindings(findings);
+    jumlahJenis = computeDistinctSpeciesCount(findings);
+    const mismatch = checkPelumpuhanLethalMismatch(
+      findings,
+      p.selectiveLethal?.items || [],
+      p.selectiveLethal?.totalLethal
+    );
 
-    const findingLines: string[] = [];
-    summaries
-      .filter((s) => s.status === 'ada_temuan')
-      .forEach((s) => {
-        const zoneRows = findings.filter((f) => f.zoneId === s.zoneId && f.count >= 1);
-        const itemText = zoneRows
-          .map((f) => {
-            const subPart = f.subAreaNama ? ` [${f.subAreaNama}]` : '';
-            const behaviorPart = f.behavior ? `, ${f.behavior}` : '';
-            const notePart = f.note ? ` (${f.note})` : '';
-            return `${f.speciesNama} ${f.count} ekor${subPart}${behaviorPart}${notePart}`;
-          })
-          .join('; ');
-        findingLines.push(`• Zona ${s.zoneId}: ${itemText} (Subtotal ${s.totalEkor} ekor)`);
-      });
+    const perZoneBlocks = activeZones.map((zone, idx) => {
+      const s = summaries.find((item) => item.zoneId === zone.id);
+      const secTitle = `*3.${idx + 1} ${zone.nama}*`;
+      if (!s || s.status === 'belum') {
+        return `${secTitle}\n• Status: Belum diamati`;
+      }
+      if (s.status === 'tidak_diamati') {
+        return `${secTitle}\n• Status: Tidak diamati${s.alasan ? ` (Alasan: ${s.alasan})` : ''}`;
+      }
+      const zoneRows = findings.filter((f) => f.zoneId === zone.id && Number(f.count) >= 1);
+      const findingLines =
+        zoneRows.length > 0
+          ? zoneRows
+              .map((f) => {
+                const subPart = f.subAreaNama ? ` [${f.subAreaNama}]` : '';
+                const sidePart = f.sisi ? ` (Sisi: ${f.sisi})` : '';
+                const behaviorPart = f.behavior ? `, perilaku: ${f.behavior}` : '';
+                const notePart = f.note ? ` — ${f.note}` : '';
+                return `  - ${f.speciesNama}: ${f.count} ekor${subPart}${sidePart}${behaviorPart}${notePart}`;
+              })
+              .join('\n')
+          : '  - Nihil (0 ekor)';
+      return `${secTitle}\n• Status: ${s.status === 'ada_temuan' ? 'Ada temuan' : 'Nihil'} (${s.durasiMenit} mnt / ${s.jumlahTitik} titik)\n• Subtotal: ${s.totalEkor} ekor (${s.speciesCount} jenis)\n${findingLines}`;
+    });
 
-    const nihilZones = summaries
-      .filter((s) => s.status === 'nihil')
-      .map((s) => `Zona ${s.zoneId}`);
+    zoneSectionsText = perZoneBlocks.join('\n\n');
 
-    const notObservedZones = summaries
-      .filter((s) => s.status === 'tidak_diamati')
-      .map((s) => `Zona ${s.zoneId}${s.alasan ? ` (${s.alasan})` : ''}`);
+    const recapLines =
+      recap.length > 0
+        ? recap.map((r, idx) => `  ${idx + 1}. ${r.speciesName}: ${r.totalEkor} ekor (${r.zoneSpreadText})`).join('\n')
+        : '  - Nihil temuan satwa liar pada zona yang diamati';
 
-    const parts: string[] = [];
-    if (findingLines.length > 0) {
-      parts.push(...findingLines);
-    } else {
-      parts.push('• Tidak ada temuan satwa liar di seluruh zona yang diamati.');
+    recapText = `*3.7 Rekapitulasi Jenis Satwa*\n${recapLines}\n• *Total Individu: ${totalPopulasi} ekor*\n• *Jumlah Jenis: ${jumlahJenis} jenis*`;
+
+    if (mismatch.hasMismatch) {
+      mismatchNote = `\n• ⚠️ Catatan Konsistensi: Perilaku pelumpuhan tercatat (${mismatch.speciesNames.join(', ')} di Zona ${mismatch.zonesAffected.join(', ')}), namun selective lethal control masih nihil.`;
     }
-    if (nihilZones.length > 0) {
-      parts.push(`• Zona nihil: ${nihilZones.join(', ')}`);
-    }
-    if (notObservedZones.length > 0) {
-      parts.push(`• Zona tidak diamati: ${notObservedZones.join(', ')}`);
-    }
-    bagianIIIContent = parts.join('\n');
   }
 
-  const lethalItems = p.selectiveLethal?.items && p.selectiveLethal.items.length > 0
-    ? p.selectiveLethal.items
-        .map((item) => {
-          const zInfo = item.zoneId ? ` [Z${item.zoneId}${item.subAreaNama ? ` - ${item.subAreaNama}` : ''}]` : '';
-          return `• ${item.spesies}: ${item.jumlah} ekor${zInfo}`;
-        })
-        .join('\n')
-    : '• Nihil tindakan selective lethal';
+  const lethalItems =
+    p.selectiveLethal?.items && p.selectiveLethal.items.length > 0
+      ? p.selectiveLethal.items
+          .map((item) => {
+            const zInfo = item.zoneId ? ` [Zona ${item.zoneId}${item.subAreaNama ? ` - ${item.subAreaNama}` : ''}]` : '';
+            const methodPart = item.metode ? `, metode: ${item.metode}` : '';
+            return `  - ${item.spesies}: ${item.jumlah} ekor${zInfo}${methodPart}`;
+          })
+          .join('\n') + `\n• Total Selective Lethal: ${p.selectiveLethal.totalLethal || 0} ekor`
+      : '• Nihil (0 ekor)';
 
-  const kesimpulanList = p.kesimpulan && p.kesimpulan.length > 0
-    ? p.kesimpulan.map((k, idx) => `• ${idx + 1}. ${k}`).join('\n')
-    : '• Pergerakan satwa di airside terpantau aman dan terkendali.';
+  const kesimpulanItems = (p.kesimpulan || []).map((k) => k.trim()).filter(Boolean);
+  const kesimpulanText =
+    kesimpulanItems.length > 0
+      ? kesimpulanItems.map((k, idx) => `${idx + 1}. ${k}`).join('\n')
+      : '-';
 
-  const mitigasiList = p.mitigasi && p.mitigasi.length > 0
-    ? p.mitigasi.map((m, idx) => `• ${idx + 1}. ${m}`).join('\n')
-    : '• Melanjutkan patroli rutin dan monitoring berkala pada titik rawan.';
+  const mitigasiItems = (p.mitigasi || []).map((m) => m.trim()).filter(Boolean);
+  const mitigasiText =
+    mitigasiItems.length > 0
+      ? mitigasiItems.map((m, idx) => `${idx + 1}. ${m}`).join('\n')
+      : '-';
 
-  const coordsInfo = p.coordinates
-    ? `• Koordinat GPS: Lat ${p.coordinates.latitude.toFixed(5)}, Long ${p.coordinates.longitude.toFixed(5)} (${p.coordinates.distanceFromArpKm.toFixed(2)} km dari ARP WIII)`
-    : '';
+  const windLine = [
+    p.arahAngin?.trim() || '-',
+    p.variasiArahAngin?.trim() ? `(Variasi: ${p.variasiArahAngin.trim()})` : ''
+  ]
+    .filter(Boolean)
+    .join(' ');
 
-  return `*WOR — WILDLIFE OBSERVATION REPORT*
-*PT Angkasa Pura Indonesia • Wildlife Hazard Unit (CGK/WIII)*
-No. Dokumen: ${p.reportNumber}
+  return `*PT ANGKASA PURA INDONESIA*
+*ARFF DIVISION – WILDLIFE HAZARD UNIT*
+*BANDAR UDARA INTERNASIONAL SOEKARNO-HATTA (CGK/WIII)*
+📋 *WILDLIFE OBSERVATION REPORT (WOR)*
+*LAPORAN PATROLI ${periodeLabel}${dinasHeading}*
 
-*Identitas Kegiatan*
-• Hari / Tanggal: ${p.hariTanggal}
-• Waktu Patroli: ${p.waktuPatroli} (Durasi: ${p.durasi})
-• Pleton / Dinas: ${p.pleton} (${p.dinas})
-• Cuaca / Suhu: ${p.cuaca}, ${p.suhu}
-• Situasi Operasional: ${p.situasiOperasional || 'Normal'}
-• Person on Duty (POD): ${Array.isArray(p.pod) ? p.pod.join(', ') : p.pod}
-• Rute Patroli: ${p.rutePatroli || '-'}${p.gridLocation ? ` (${p.gridLocation})` : ''}
-${coordsInfo ? coordsInfo + '\n' : ''}
-*Temuan Satwa Liar (Zona 1–6)*
-${bagianIIIContent}
-• *Total Populasi Teramati: ${totalPopulasi} ekor*
+Assalamu'alaikum wr. wb.
+${sapaanLine}Mohon izin menyampaikan laporan patroli pengamatan satwa liar (WOR) No. Dokumen *${p.reportNumber || '-'}* (${statusText}).
 
-*Monitoring Habitat & Tindakan Pengendalian*
-• Vegetasi / Drainase: ${p.kondisiVegetasi || '-'} | ${p.kondisiDrainase || '-'}
-• Potensi Attractant: ${p.potensiAttractant || 'Nihil'}
-• Non-Lethal Control: ${p.nonLethal?.mobileDispersal || 'Patroli mobile rutin'}
-• Selective Lethal (${p.selectiveLethal?.totalLethal || 0} ekor):
+*I. DATA KEGIATAN*
+• No. Dokumen: ${p.reportNumber || '-'}
+• Status Laporan: ${statusText}
+• Hari / Tanggal: ${p.hariTanggal || '-'}
+• Dinas / Pleton: ${p.dinas || '-'} / ${p.pleton || '-'}
+• Periode Patroli: ${p.periodePatroli || '-'}
+• Waktu Patroli: ${p.waktuPatroli || '-'} (Durasi: ${p.durasi || '-'})
+• Kendaraan: ${p.kendaraanKode ? `${p.kendaraanKode}${p.kendaraanPlat ? ` (${p.kendaraanPlat})` : ''}` : '-'}
+• POD: ${podDisplay}
+• Situasi Operasional: ${p.situasiOperasional?.trim() || '-'}
+
+*Informasi Cuaca & METAR*
+• Kondisi Cuaca: ${p.cuaca || '-'}
+• Suhu Udara: ${p.suhu || '-'}
+• Arah Angin: ${windLine}
+• Kecepatan Angin: ${p.kecepatanAngin?.trim() || '-'}
+• Visibilitas: ${p.visibilitas?.trim() || '-'}
+• Awan: ${p.awan?.trim() || '-'}
+• Fenomena Cuaca: ${p.fenomenaCuaca?.trim() || '-'}
+• Sumber / Jam METAR: ${sumberMetar || '-'}
+
+*II. RUTE PATROLI*
+• Rute Patroli: ${p.rutePatroli?.trim() || '-'}
+• Fokus Grid: ${p.gridLocation?.trim() || '-'}
+• Cakupan Zona: ${ruteZoneSummary}
+${coordsInfo ? `${coordsInfo}\n` : ''}
+*III. TEMUAN SATWA LIAR BERDASARKAN ZONA*
+${zoneSectionsText}
+
+${recapText}${mismatchNote}
+
+*IV. TINDAKAN PENGENDALIAN*
+*4.1 Pengendalian Non-Lethal*
+• Mobile Dispersal: ${p.nonLethal?.mobileDispersal?.trim() || '-'}
+• Auditory Deterrent: ${p.nonLethal?.auditoryDeterrent?.trim() || '-'}
+• Visual Deterrent: ${p.nonLethal?.visualDeterrent?.trim() || '-'}
+• Monitoring Flyway Movement: ${p.nonLethal?.monitoringFlyway?.trim() || '-'}
+
+*4.2 Selective Lethal Control*
 ${lethalItems}
 
-*Kesimpulan & Mitigasi*
-${kesimpulanList}
-${mitigasiList}
+*V. PENGAWASAN HABITAT MANAGEMENT*
+• Kondisi Vegetasi: ${p.kondisiVegetasi?.trim() || '-'}
+• Kondisi Drainase: ${p.kondisiDrainase?.trim() || '-'}
+• Potensi Attractant: ${p.potensiAttractant?.trim() || '-'}
+• Tindakan Habitat Management: ${p.habitatManagement?.trim() || '-'}
+• Area Perhatian: ${p.areaPerhatian?.trim() || '-'}
 
-• Dokumentasi Foto: ${p.fotos && p.fotos.length > 0 ? `${p.fotos.length} foto terlampir` : 'Nihil'}`;
+*VI. KESIMPULAN*
+${kesimpulanText}
+
+*VII. MITIGASI*
+${mitigasiText}
+
+• Lampiran Foto: ${p.fotos && p.fotos.length > 0 ? `${p.fotos.length} foto terlampir` : 'Nihil'}
+
+Demikian laporan yang dapat kami sampaikan, mohon arahan dan petunjuk lebih lanjut.
+Wassalamu'alaikum wr. wb.
+
+*UNIT WILDLIFE HAZARD*
+POD: ${podDisplay}`;
 };
 
 export const generateDetailedOccurrenceWhatsApp = (o: OccurrenceReport): string => {
@@ -160,7 +273,7 @@ export const generateDetailedOccurrenceWhatsApp = (o: OccurrenceReport): string 
     : '  1. Peningkatan intensitas patroli mobile di sektor kejadian.';
 
   return `*PT ANGKASA PURA INDONESIA*
-*ARFF DIVISION & SAFETY - WILDLIFE HAZARD MANAGEMENT UNIT*
+*ARFF DIVISION - WILDLIFE HAZARD MANAGEMENT UNIT*
 *BANDAR UDARA INTERNASIONAL SOEKARNO-HATTA (CGK/WIII)*
 ━━━━━━━━━━━━━━━━━━━━━━━━━━
 ⚠️ *WHR — WILDLIFE HAZARD REPORT*
@@ -214,7 +327,7 @@ ${mitigasiList}
 *IX. DOKUMENTASI & EVIDENCE*
 • Status Bukti Fisik : ${o.fotoVideoAda || (o.fotos && o.fotos.length > 0) ? `Ada (${o.fotos?.length || 1} file terlampir)` : 'Tidak Ada'}
 ${o.keteranganDokumentasi ? `• Catatan Dokumentasi : ${o.keteranganDokumentasi}\n` : ''}━━━━━━━━━━━━━━━━━━━━━━━━━━
-_Laporan resmi tersimpan pada Sistem Monitoring Airside & Wildlife Hazard Management PT Angkasa Pura Indonesia._`;
+_Laporan resmi tersimpan pada Sistem Monitoring & Wildlife Hazard Management (ARFF Division) PT Angkasa Pura Indonesia._`;
 };
 
 export const generateDetailedStrikeWhatsApp = (s: WildlifeStrikeReport): string => {
@@ -223,7 +336,7 @@ export const generateDetailedStrikeWhatsApp = (s: WildlifeStrikeReport): string 
     : '  1. Peningkatan sweeping landasan pacu pasca pergerakan pesawat.';
 
   return `*PT ANGKASA PURA INDONESIA*
-*ARFF DIVISION & SAFETY - WILDLIFE HAZARD MANAGEMENT UNIT*
+*ARFF DIVISION - WILDLIFE HAZARD MANAGEMENT UNIT*
 *BANDAR UDARA INTERNASIONAL SOEKARNO-HATTA (CGK/WIII)*
 ━━━━━━━━━━━━━━━━━━━━━━━━━━
 🚨 *WSR — WILDLIFE STRIKE REPORT (ICAO DOC 9388)*
@@ -293,7 +406,7 @@ ${mitigasiList}
 • Evidence Lainnya : ${s.evidence?.evidenceLain || '-'}
 ${s.keteranganDokumentasi ? `• Catatan Dokumentasi : ${s.keteranganDokumentasi}\n` : ''}
 *X. STATUS LAPORAN & RUNWAY STATUS*
-• Status Laporan : *${s.statusLaporan.toUpperCase()}*
+• Status Laporan : *${(s.statusLaporan || 'FINAL').toUpperCase()}*
 • Tindak Lanjut Diperlukan : ${s.tindakLanjut ? 'Ya' : 'Tidak'}
 • Keterangan Status : ${s.keteranganStatus || '-'}
 • Status Landasan Pacu : *CLEAR & OPERASIONAL NORMAL*
@@ -301,63 +414,11 @@ ${s.keteranganDokumentasi ? `• Catatan Dokumentasi : ${s.keteranganDokumentasi
 _Laporan resmi digital telah diinput ke ICAO IBIS Database & Sistem WHMS PT Angkasa Pura Indonesia._`;
 };
 
-export const generateDetailedVehicleWhatsApp = (v: VehicleCheckReport): string => {
-  const kmStr = typeof v.odometerKM === 'number' ? v.odometerKM.toLocaleString('id-ID') : (v.odometerKM || '0');
-  const amunisiStr = typeof v.amunisiFlareButir === 'number' ? `${v.amunisiFlareButir} Butir` : (v.amunisiFlareButir ? `${v.amunisiFlareButir} Butir` : '0 Butir');
-
-  return `*PT ANGKASA PURA INDONESIA*
-*ARFF DIVISION & SAFETY - WILDLIFE HAZARD MANAGEMENT UNIT*
-*BANDAR UDARA INTERNASIONAL SOEKARNO-HATTA (CGK/WIII)*
-━━━━━━━━━━━━━━━━━━━━━━━━━━
-🚙 *BERITA ACARA & PENGECEKAN KENDARAAN OPERASIONAL AIRSIDE*
-*No. Dokumen:* ${v.reportNumber}
-*Hari / Tanggal:* ${v.hariTanggal}
-*Waktu Pengecekan:* Pukul ${v.waktuPengecekan || '-'} WIB
-*Dinas / Pleton:* ${v.dinas} (${v.pleton})
-*STATUS KELAYAKAN:* *${(v.statusKelayakan || 'SIAP OPERASI (SERVICEABLE)').toUpperCase()}*
-━━━━━━━━━━━━━━━━━━━━━━━━━━
-
-*I. DATA IDENTITAS ARMADA*
-• Nomor Lambung : *${v.nomorLambung}*
-• Plat Nomor Polisi : *${v.platNomor}*
-• Merk / Tipe Kendaraan : ${v.merkModel}
-• Odometer Tercatat : *${kmStr} KM*
-• Level BBM Tangki : *${v.levelBBM}*
-
-*II.A PEMERIKSAAN KELAYAKAN MEKANIKAL, FISIK & KELISTRIKAN AIRSIDE*
-1. Oli Mesin & Coolant Radiator : ${v.oliMesinCoolant || 'Normal / Cukup'}
-2. Sistem Rem Kaki & Handbrake : ${v.sistemRemTangan || 'Berfungsi Baik'}
-3. Kondisi Ban (4 Roda + Serep) : ${v.kondisiBanTekanan || 'Tekanan Baik & Tebal'}
-4. Lampu Utama (Jauh / Dekat) & Fog : ${v.lampuUtamaJauhDekat || 'Menyala Terang'}
-5. Lampu Rotary Strobo Amber (Airside) : *${v.lampuRotaryStroboAirside || 'Menyala Normal'}*
-6. Lampu Sein, Hazard & Rem : ${v.lampuSeinHazardRem || 'Berfungsi Normal'}
-7. Wiper & Air Pembersih Kaca : ${v.wiperAirPembersih || 'Normal & Bersih'}
-8. Klakson & Sirine Suara Airside : ${v.klaksonSirineAirside || 'Berfungsi Keras'}
-9. AC Kabin & Kelistrikan 12V : ${v.acKabinKelistrikan || 'Dingin & Normal'}
-10. Kebersihan Fisik Kendaraan : ${v.kebersihanKendaraan || 'Bersih Siap Operasi'}
-
-*II.B INVENTARIS PERALATAN HALAU SATWA & SAFETY AIRSIDE*
-1. Radio Airside HT (VHF Bandara) : *${v.radioAirsideHT || 'Ada & Standby VHF 118.1'}*
-2. Bird Scarer Megaphone Sound System : ${v.birdScarerSoundMegaphone || 'Siap Digunakan'}
-3. Laser Pengusir Satwa (Bird Laser) : ${v.laserBirdDisperser || 'Baterai Penuh & Normal'}
-4. Pistol Suar (Flare Gun) : ${v.pyroFlareGun || 'Lengkap & Siap Operasi'}
-5. Sisa Amunisi Flare Gun : *${amunisiStr}*
-6. Teropong / Binokular 10x50 : ${v.binokularTeropong || 'Lensa Bersih'}
-7. Senter Taktis High-Beam Searchlight : ${v.senterTaktisSearchlight || 'Baterai Penuh'}
-8. Jaring Tangkap & Handling Gloves : ${v.jaringNetGunHandling || 'Tersedia di Armada'}
-9. APAR Kendaraan (Pemadam Api) : ${v.aparKendaraan || 'Tekanan Hijau / Standby'}
-10. Kotak P3K Airside First Aid : ${v.kotakP3K || 'Lengkap Segel'}
-11. Tool Kit, Kunci Roda & Dongkrak : ${v.toolKitDongkrak || 'Lengkap di Bagasi'}
-
-*III. BERITA ACARA SERAH TERIMA TUGAS*
-• Petugas Menyerahkan (Dinas Sebelumnya) : *${v.petugasMenyerahkan}*
-• Petugas Menerima (Dinas Aktif) : *${v.petugasMenerima}*
-• Mengetahui (Supervisor / Duty Lead) : *${v.supervisorLead}*
-• Catatan Kerusakan / Kendala Fisik : ${v.catatanKerusakanKendala || 'Tidak ada catatan kerusakan teknis.'}
-• Catatan Khusus Serah Terima : ${v.catatanSerahTerima || 'Armada dan seluruh kelengkapan checklist diserahterimakan dalam kondisi lengkap dan prima.'}
-━━━━━━━━━━━━━━━━━━━━━━━━━━
-📎 *BUKTI PDF RESMI:* Telah diekspor dan dilampirkan bersama pesan ini untuk verifikasi pimpinan.
-_Dokumen resmi tervalidasi standar keselamatan ICAO Doc 9137 & ARFF Division PT Angkasa Pura Indonesia._`;
+export const generateDetailedVehicleWhatsApp = (
+  v: VehicleCheckReport,
+  options?: { withPdfAttachment?: boolean }
+): string => {
+  return formatVehicleCheckWhatsApp(v, options);
 };
 
 /**
@@ -379,17 +440,18 @@ export const generateWhatsAppMessage = (
   // CONCISE format
   if (type === 'VEHICLE') {
     const v = report as VehicleCheckReport;
-    const kmStr = typeof v.odometerKM === 'number' ? v.odometerKM.toLocaleString('id-ID') : (v.odometerKM || '0');
+    const kmStr = typeof v.odometerKM === 'number' ? v.odometerKM.toLocaleString('id-ID') : '-';
+    const evalRes = evaluateVehicleServiceability(v);
     return `📋 *[LAPORAN PENGECEKAN KENDARAAN WHU]*
 *PT ANGKASA PURA INDONESIA - CGK*
 ----------------------------------------
-*No. Dokumen:* ${v.reportNumber}
-*Tanggal / Waktu:* ${v.hariTanggal} | Pukul ${v.waktuPengecekan || '-'}
-*Armada:* ${v.nomorLambung} (${v.platNomor}) - ${v.merkModel}
-*Odometer / BBM:* ${kmStr} KM | BBM: ${v.levelBBM}
-*Status Kelayakan:* *${(v.statusKelayakan || 'SIAP OPERASI').toUpperCase()}*
-*Serah Terima:* ${v.petugasMenyerahkan} ➔ ${v.petugasMenerima}
-*Mengetahui:* ${v.supervisorLead}`;
+*No. Dokumen:* ${v.reportNumber || '-'}
+*Tanggal / Jam:* ${v.hariTanggal || '-'} | ${formatVehicleTimeSingleWib(v.waktuPengecekan)}
+*Armada:* ${v.nomorLambung || '-'} (${v.platNomor || '-'})${v.merkModel?.trim() ? ` - ${v.merkModel}` : ''}
+*Odometer / BBM:* ${kmStr} KM | BBM: ${formatFuelDisplay(v)}
+*Status Kelayakan:* *${evalRes.status}*
+*Serah Terima:* ${v.petugasMenyerahkan || '-'} -> ${v.petugasMenerima || '-'}
+*Mengetahui:* ${v.supervisorLead || '-'}`;
   }
 
   if (type === 'STRIKE') {
@@ -422,35 +484,39 @@ export const generateWhatsAppMessage = (
   // PATROL (Ringkas tanpa garis pemisah)
   const p = report as PatrolReport;
   const isLegacy = isLegacyPatrolReport(p);
+  const statusText = resolveWorStatusLabel(p);
+  const podDisplay = Array.isArray(p.pod) ? (p.pod.filter(Boolean).join(', ') || '-') : (p.pod || '-');
+
   if (isLegacy) {
-    return `*WOR — WILDLIFE OBSERVATION REPORT*
-No. Laporan: ${p.reportNumber}
-• Tanggal: ${p.hariTanggal} (${p.waktuPatroli})
-• Pleton / Dinas: ${p.pleton} - ${p.dinas}
-• POD: ${Array.isArray(p.pod) ? p.pod.join(', ') : p.pod}
+    return `*WOR — WILDLIFE OBSERVATION REPORT* (${statusText})
+No. Dokumen: ${p.reportNumber || '-'}
+• Tanggal: ${p.hariTanggal || '-'} (${p.waktuPatroli || '-'})
+• Pleton / Dinas: ${p.pleton || '-'} - ${p.dinas || '-'}
+• POD: ${podDisplay}
 • Data Zona: Tanpa zona (data lama)
-• Total Populasi Teramati: ${p.totalPopulasiTeramati} ekor`;
+• Total Populasi Teramati: ${p.totalPopulasiTeramati || 0} ekor`;
   }
 
   const activeZones = resolveZonesForReport(p, getLocalZoneConfig().zones);
   const summaries = computeZoneSummaries(activeZones, p.zoneEntries || [], p.zoneFindings || []);
   const findings = p.zoneFindings || [];
   const totalPopulasi = computeTotalPopulasiFromFindings(findings);
+  const distinctSpecies = computeDistinctSpeciesCount(findings);
   const zoneHighlights = summaries
     .filter((s) => s.status === 'ada_temuan')
-    .map((s) => `• Zona ${s.zoneId}: ${s.totalEkor} ekor (${s.speciesCount} spesies)`)
+    .map((s) => `• Zona ${s.zoneId}: ${s.totalEkor} ekor (${s.speciesCount} jenis)`)
     .join('\n');
   const nihil = summaries.filter((s) => s.status === 'nihil').map((s) => `Zona ${s.zoneId}`);
   const notObs = summaries
     .filter((s) => s.status === 'tidak_diamati')
-    .map((s) => `Zona ${s.zoneId}${s.alasan ? ` (${s.alasan})` : ''}`);
+    .map((s) => `Zona ${s.zoneId}: Tidak diamati${s.alasan ? ` (${s.alasan})` : ''}`);
 
-  return `*WOR — WILDLIFE OBSERVATION REPORT*
-No. Laporan: ${p.reportNumber}
-• Tanggal: ${p.hariTanggal} (${p.waktuPatroli})
-• Pleton / Dinas: ${p.pleton} - ${p.dinas}
-• POD: ${Array.isArray(p.pod) ? p.pod.join(', ') : p.pod}
-${zoneHighlights ? zoneHighlights + '\n' : ''}${nihil.length > 0 ? `• Zona nihil: ${nihil.join(', ')}\n` : ''}${notObs.length > 0 ? `• Zona tidak diamati: ${notObs.join(', ')}\n` : ''}• Total Populasi Teramati: ${totalPopulasi} ekor`;
+  return `*WOR — WILDLIFE OBSERVATION REPORT* (${statusText})
+No. Dokumen: ${p.reportNumber || '-'}
+• Tanggal: ${p.hariTanggal || '-'} (${p.waktuPatroli || '-'})
+• Pleton / Dinas: ${p.pleton || '-'} - ${p.dinas || '-'}
+• POD: ${podDisplay}
+${zoneHighlights ? zoneHighlights + '\n' : ''}${nihil.length > 0 ? `• Zona nihil: ${nihil.join(', ')}\n` : ''}${notObs.length > 0 ? `• ${notObs.join('; ')}\n` : ''}• Total Individu: ${totalPopulasi} ekor | Jumlah Jenis: ${distinctSpecies} jenis`;
 };
 
 export const createNotificationLogsForRecipients = (
@@ -488,3 +554,33 @@ export const createNotificationLogsForRecipients = (
     messageSummary: messageSummary.slice(0, 140) + '...'
   }));
 };
+
+/**
+ * Normalize Indonesian / international phone input into digits-only format for wa.me links.
+ * Returns empty string if input has fewer than 8 or more than 15 digits.
+ */
+export function normalizeWhatsAppPhone(rawPhone?: string | null): string {
+  if (!rawPhone || typeof rawPhone !== 'string') return '';
+  let digits = rawPhone.replace(/[^\d]/g, '');
+  if (!digits) return '';
+  if (digits.startsWith('00')) {
+    digits = digits.slice(2);
+  }
+  if (digits.startsWith('0')) {
+    digits = `62${digits.slice(1)}`;
+  } else if (digits.startsWith('8') && digits.length >= 9 && digits.length <= 13) {
+    digits = `62${digits}`;
+  }
+  if (digits.length < 8 || digits.length > 15) return '';
+  return digits;
+}
+
+/**
+ * Build a WhatsApp Web / Mobile intent URL targeting either a normalized recipient phone or open group picker.
+ */
+export function buildWhatsAppShareUrl(message: string, phone?: string | null): string {
+  const normalized = normalizeWhatsAppPhone(phone);
+  const encoded = encodeURIComponent(message || '');
+  return normalized ? `https://wa.me/${normalized}?text=${encoded}` : `https://wa.me/?text=${encoded}`;
+}
+

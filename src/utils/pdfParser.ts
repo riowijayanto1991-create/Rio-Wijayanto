@@ -713,7 +713,7 @@ export async function parseMonthlyReportPdf(
           filename
         })
       });
-      if (resp.ok) {
+      if (resp.ok && (resp.headers.get('content-type') || '').toLowerCase().includes('application/json')) {
         aiResult = await resp.json();
       }
     } catch (err) {

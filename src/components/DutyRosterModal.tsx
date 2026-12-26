@@ -2175,7 +2175,7 @@ export const DutyRosterModal: React.FC<DutyRosterModalProps> = ({
         <div className="bg-slate-100 px-5 py-3 border-t border-slate-200 flex items-center justify-between">
           <div className="text-xs text-slate-500">
             {activeTab === 'calendar' && (
-              <span>Roster Dinas Terintegrasi KP 326 &amp; Manual Operasi WHU CGK</span>
+              <span>Roster Dinas Terintegrasi Manual Operasi WHU CGK (ARFF Division)</span>
             )}
             {activeTab === 'upload' && (
               <span>Format didukung: Microsoft Excel (.xlsx / .xls) &amp; Adobe PDF (.pdf)</span>

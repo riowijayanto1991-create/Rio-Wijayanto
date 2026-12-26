@@ -1,6 +1,10 @@
 import React from 'react';
 import { computeNiceChartAxisMax } from '../utils/corporatePdfReport';
 import { classifyMonthRowData, MonthRowDisplayMeta } from '../utils/monthlyReportStatus';
+import { useOptionalI18n } from '../i18n/I18nContext';
+import { translateStatic } from '../i18n/translator';
+import { AppLanguage, DEFAULT_LANGUAGE } from '../i18n/types';
+import { formatLocaleNumber } from '../utils/i18nFormat';
 
 export type StaticPrintMetric = 'strikes' | 'occurrences' | 'patrols' | 'satwa' | 'multi';
 
@@ -11,6 +15,8 @@ export interface StaticMonthlyBarRow {
   totalStrike: number;
   strikeWithDamage: number;
   strikeNoDamage: number;
+  confirmedNoDamage?: number;
+  damageUnknown?: number;
   totalOccurrence: number;
   totalPatroli: number;
   totalSatwa: number;
@@ -48,30 +54,36 @@ interface PrintStaticBarChartProps {
   metric: StaticPrintMetric;
   rows: StaticMonthlyBarRow[];
   referenceDate?: Date;
+  lang?: AppLanguage;
 }
-
-const METRIC_UNIT_LABELS: Record<StaticPrintMetric, string> = {
-  strikes: 'Satuan: Kejadian Strike (WSR)',
-  occurrences: 'Satuan: Kasus Occurrence (WHR)',
-  patrols: 'Satuan: Giat Patroli (WOR)',
-  satwa: 'Satuan: Individu Satwa (Ekor)',
-  multi: 'Satuan: Jumlah Kejadian / Giat'
-};
 
 /**
  * Grafik Batang SVG Inline Statis Khusus Cetak Browser (Chrome Skia/PDF).
- * - Bebas ResizeObserver, bebas animasi, lebar/viewBox tetap A4 Landscape (980x310).
+ * - Bebas ResizeObserver, bebas animasi, lebar/viewBox tetap A4 Landscape (980x314).
  * - Pola arsir <pattern> SVG berbeda untuk cetak hitam-putih (B&W readable).
- * - Legenda diletakkan di pita bawah SVG yang terisolasi agar tidak menimpa garis border.
- * - Bulan tanpa data atau bulan berjalan ditandai "Belum ada data" / "Bulan berjalan".
+ * - Memisahkan secara tegas Ada Kerusakan, No Damage (Terkonfirmasi), dan Damage Unknown (Belum Terverifikasi).
+ * - Bulan tanpa data atau bulan berjalan ditandai sesuai kamus bahasa aktif.
  */
 export const PrintStaticBarChart: React.FC<PrintStaticBarChartProps> = ({
   title,
   yearLabel,
   metric,
   rows,
-  referenceDate
+  referenceDate,
+  lang
 }) => {
+  const i18nCtx = useOptionalI18n();
+  const activeLang = lang ?? i18nCtx?.lang ?? DEFAULT_LANGUAGE;
+  const tr = (k: string, params?: Record<string, string | number>) => translateStatic(activeLang, k, params);
+
+  const metricUnitLabels: Record<StaticPrintMetric, string> = {
+    strikes: tr('charts.staticUnitStrikes'),
+    occurrences: tr('charts.staticUnitOccurrences'),
+    patrols: tr('charts.staticUnitPatrols'),
+    satwa: tr('charts.staticUnitSatwa'),
+    multi: tr('charts.staticUnitMulti')
+  };
+
   const yearNum = Number(yearLabel) || 2026;
   const W = 980;
   const H = 314;
@@ -83,16 +95,31 @@ export const PrintStaticBarChart: React.FC<PrintStaticBarChartProps> = ({
   const plotH = plotBottom - plotTop;
 
   const rowStates: MonthRowDisplayMeta[] = rows.map((r) =>
-    classifyMonthRowData(r, yearNum, referenceDate)
+    classifyMonthRowData(r, yearNum, referenceDate, activeLang)
   );
   const anyPopulated = rowStates.some((s) => s.hasData);
+
+  const getStrikeSplit = (r: StaticMonthlyBarRow) => {
+    const dmgVal = Math.max(0, r.strikeWithDamage);
+    const hasExplicitSplit = r.confirmedNoDamage !== undefined || r.damageUnknown !== undefined;
+    const noDmgVal = hasExplicitSplit ? Math.max(0, r.confirmedNoDamage ?? 0) : 0;
+    const unkVal = hasExplicitSplit
+      ? Math.max(0, r.damageUnknown ?? Math.max(0, r.totalStrike - dmgVal - noDmgVal))
+      : Math.max(0, r.totalStrike - dmgVal);
+    return {
+      dmgVal,
+      noDmgVal,
+      unkVal,
+      totalVal: Math.max(r.totalStrike, dmgVal + noDmgVal + unkVal)
+    };
+  };
 
   // Collect all series values for axis scaling (matching table values 1:1)
   const allValues: number[] = [];
   rows.forEach((r, idx) => {
     if (!rowStates[idx].hasData) return;
     if (metric === 'strikes') {
-      allValues.push(r.strikeWithDamage + r.strikeNoDamage);
+      allValues.push(getStrikeSplit(r).totalVal);
     } else if (metric === 'occurrences') {
       allValues.push(r.totalOccurrence);
     } else if (metric === 'patrols') {
@@ -112,32 +139,37 @@ export const PrintStaticBarChart: React.FC<PrintStaticBarChartProps> = ({
     metric === 'strikes'
       ? [
           {
-            label: 'Strike (Ada Kerusakan — Arsir Diagonal)',
+            label: activeLang === 'en' ? 'Damaging (Confirmed)' : 'Ada Kerusakan (Terkonfirmasi)',
             fill: 'url(#whu-pat-damage)',
             stroke: '#881337'
           },
           {
-            label: 'Strike (Tanpa Kerusakan — Pola Titik)',
+            label: activeLang === 'en' ? 'No Damage (Confirmed)' : 'No Damage (Terkonfirmasi)',
             fill: 'url(#whu-pat-nodamage)',
-            stroke: '#92400e'
+            stroke: '#047857'
           },
           {
-            label: 'Belum ada data / Bulan berjalan',
+            label: activeLang === 'en' ? 'Damage Unknown (Unverified)' : 'Damage Unknown (Belum Terverifikasi)',
+            fill: 'url(#whu-pat-unknown)',
+            stroke: '#475569'
+          },
+          {
+            label: tr('charts.staticLegendEmpty'),
             fill: 'url(#whu-pat-empty)',
             stroke: '#64748b'
           }
         ]
       : metric === 'multi'
       ? [
-          { label: 'Total Strike (WSR)', fill: 'url(#whu-pat-damage)', stroke: '#881337' },
-          { label: 'WHR (Occurrence)', fill: 'url(#whu-pat-nodamage)', stroke: '#92400e' },
-          { label: 'Patroli (WOR)', fill: 'url(#whu-pat-patrol)', stroke: '#075985' }
+          { label: tr('population.seriesTotalStrike'), fill: 'url(#whu-pat-damage)', stroke: '#881337' },
+          { label: tr('population.seriesOcc'), fill: 'url(#whu-pat-nodamage)', stroke: '#92400e' },
+          { label: tr('population.seriesPatrol'), fill: 'url(#whu-pat-patrol)', stroke: '#075985' }
         ]
       : metric === 'occurrences'
-      ? [{ label: 'WHR (Occurrence)', fill: 'url(#whu-pat-patrol)', stroke: '#075985' }]
+      ? [{ label: tr('population.seriesOcc'), fill: 'url(#whu-pat-patrol)', stroke: '#075985' }]
       : metric === 'patrols'
-      ? [{ label: 'Total Patroli (WOR)', fill: 'url(#whu-pat-indigo)', stroke: '#312e81' }]
-      : [{ label: 'Populasi Satwa (Ekor)', fill: 'url(#whu-pat-emerald)', stroke: '#065f46' }];
+      ? [{ label: tr('population.seriesPatrol'), fill: 'url(#whu-pat-indigo)', stroke: '#312e81' }]
+      : [{ label: tr('population.seriesSatwa'), fill: 'url(#whu-pat-emerald)', stroke: '#065f46' }];
 
   return (
     <div
@@ -160,10 +192,16 @@ export const PrintStaticBarChart: React.FC<PrintStaticBarChartProps> = ({
             <line x1="0" y1="0" x2="0" y2="8" stroke="#ffffff" strokeWidth="2.4" />
           </pattern>
 
-          {/* Pola titik renggang untuk Strike Tanpa Kerusakan — jelas berbeda di B&W */}
+          {/* Pola titik renggang untuk Strike No Damage (Terkonfirmasi) — jelas berbeda di B&W */}
           <pattern id="whu-pat-nodamage" width="8" height="8" patternUnits="userSpaceOnUse">
-            <rect width="8" height="8" fill="#fbbf24" />
-            <circle cx="4" cy="4" r="1.4" fill="#78350f" />
+            <rect width="8" height="8" fill="#10b981" />
+            <circle cx="4" cy="4" r="1.4" fill="#064e3b" />
+          </pattern>
+
+          {/* Pola silang netral untuk Strike Damage Unknown (Belum Terverifikasi) */}
+          <pattern id="whu-pat-unknown" width="7" height="7" patternUnits="userSpaceOnUse">
+            <rect width="7" height="7" fill="#cbd5e1" />
+            <path d="M 0 0 L 7 7 M 7 0 L 0 7" stroke="#64748b" strokeWidth="0.9" />
           </pattern>
 
           {/* Pola horizontal garis untuk WHR / Patroli Sky Blue */}
@@ -199,7 +237,7 @@ export const PrintStaticBarChart: React.FC<PrintStaticBarChartProps> = ({
           {title}
         </text>
         <text x="18" y="40" fontSize="10.5" fontWeight="600" fill="#475569" fontFamily="Arial, Helvetica, sans-serif">
-          Periode Tahun {yearLabel} (Januari - Desember) · Angka Grafik Sinkron Dengan Tabel Rekapitulasi
+          {tr('charts.staticPeriodLine', { year: yearLabel })}
         </text>
         <text
           x={plotRight}
@@ -210,7 +248,7 @@ export const PrintStaticBarChart: React.FC<PrintStaticBarChartProps> = ({
           fill="#0369a1"
           fontFamily="Arial, Helvetica, sans-serif"
         >
-          {METRIC_UNIT_LABELS[metric]}
+          {metricUnitLabels[metric]}
         </text>
 
         {/* Garis Grid Horizontal & Skala Sumbu Y */}
@@ -237,7 +275,7 @@ export const PrintStaticBarChart: React.FC<PrintStaticBarChartProps> = ({
                 fill="#334155"
                 fontFamily="Arial, Helvetica, sans-serif"
               >
-                {tickVal.toLocaleString('id-ID')}
+                {formatLocaleNumber(tickVal, activeLang)}
               </text>
             </g>
           );
@@ -254,7 +292,7 @@ export const PrintStaticBarChart: React.FC<PrintStaticBarChartProps> = ({
 
           if (!meta.hasData) {
             const slotW = Math.min(44, groupW - 14);
-            const tagText = meta.isCurrentMonth ? 'Berjalan' : 'Belum ada';
+            const tagText = meta.isCurrentMonth ? tr('charts.staticTagCurrent') : tr('charts.staticTagEmpty');
             return (
               <g key={`bar-${r.monthIndex}`}>
                 <rect
@@ -295,15 +333,15 @@ export const PrintStaticBarChart: React.FC<PrintStaticBarChartProps> = ({
           }
 
           if (metric === 'strikes') {
-            const dmgVal = Math.max(0, r.strikeWithDamage);
-            const noDmgVal = Math.max(0, r.strikeNoDamage);
-            const totalVal = dmgVal + noDmgVal;
+            const { dmgVal, noDmgVal, unkVal, totalVal } = getStrikeSplit(r);
             const dmgH = (dmgVal / max) * plotH;
             const noDmgH = (noDmgVal / max) * plotH;
+            const unkH = (unkVal / max) * plotH;
             const bx = slotCenterX - barW / 2;
             const dmgY = plotBottom - dmgH;
             const noDmgY = dmgY - noDmgH;
-            const topY = totalVal > 0 ? noDmgY : plotBottom;
+            const unkY = noDmgY - unkH;
+            const topY = totalVal > 0 ? unkY : plotBottom;
 
             return (
               <g key={`bar-${r.monthIndex}`}>
@@ -351,9 +389,22 @@ export const PrintStaticBarChart: React.FC<PrintStaticBarChartProps> = ({
                     y={noDmgY}
                     width={barW}
                     height={noDmgH}
-                    rx={dmgVal === 0 ? 3 : 0}
+                    rx={dmgVal === 0 && unkVal === 0 ? 3 : 0}
                     fill="url(#whu-pat-nodamage)"
-                    stroke="#92400e"
+                    stroke="#047857"
+                    strokeWidth="1.1"
+                  />
+                )}
+
+                {unkVal > 0 && unkH > 0.5 && (
+                  <rect
+                    x={bx}
+                    y={unkY}
+                    width={barW}
+                    height={unkH}
+                    rx={3}
+                    fill="url(#whu-pat-unknown)"
+                    stroke="#475569"
                     strokeWidth="1.1"
                   />
                 )}
@@ -488,7 +539,7 @@ export const PrintStaticBarChart: React.FC<PrintStaticBarChartProps> = ({
                 fill="#0f172a"
                 fontFamily="Arial, Helvetica, sans-serif"
               >
-                {val.toLocaleString('id-ID')}
+                {formatLocaleNumber(val, activeLang)}
               </text>
               <text
                 x={slotCenterX}
@@ -527,18 +578,29 @@ export const PrintStaticBarChart: React.FC<PrintStaticBarChartProps> = ({
               fill="#334155"
               fontFamily="Arial, Helvetica, sans-serif"
             >
-              Belum ada data tercatat untuk tahun {yearLabel}
+              {tr('charts.staticNoDataYear', { year: yearLabel })}
             </text>
           </g>
         )}
 
         {/* Pita Legenda Terisolasi di Bawah — Tidak Pernah Menimpa Garis Bawah Kotak Grafik */}
-        <line x1="16" y1="262" x2={W - 16} y2="262" stroke="#e2e8f0" strokeWidth="1" />
-        <g transform="translate(20, 274)">
+        <line
+          x1="16"
+          y1={legendItems.length >= 4 ? 255 : 262}
+          x2={W - 16}
+          y2={legendItems.length >= 4 ? 255 : 262}
+          stroke="#e2e8f0"
+          strokeWidth="1"
+        />
+        <g transform={`translate(20, ${legendItems.length >= 4 ? 263 : 274})`}>
           {legendItems.map((item, i) => {
-            const xOff = i * (legendItems.length <= 2 ? 290 : 300);
+            const isGrid = legendItems.length >= 4;
+            const col = isGrid ? i % 2 : i;
+            const row = isGrid ? Math.floor(i / 2) : 0;
+            const xOff = isGrid ? col * 370 : i * (legendItems.length <= 2 ? 290 : 300);
+            const yOff = row * 18;
             return (
-              <g key={`leg-${i}`} transform={`translate(${xOff}, 0)`}>
+              <g key={`leg-${i}`} transform={`translate(${xOff}, ${yOff})`}>
                 <rect
                   x="0"
                   y="0"
@@ -573,14 +635,20 @@ interface PrintStaticComparisonChartProps {
   selectedYear: string;
   metric: 'strikes' | 'occurrences' | 'birds';
   rows: StaticComparisonBarRow[];
+  lang?: AppLanguage;
 }
 
 export const PrintStaticComparisonChart: React.FC<PrintStaticComparisonChartProps> = ({
   title,
   selectedYear,
   metric,
-  rows
+  rows,
+  lang
 }) => {
+  const i18nCtx = useOptionalI18n();
+  const activeLang = lang ?? i18nCtx?.lang ?? DEFAULT_LANGUAGE;
+  const tr = (k: string, params?: Record<string, string | number>) => translateStatic(activeLang, k, params);
+
   const W = 980;
   const H = 306;
   const plotLeft = 64;
@@ -593,23 +661,23 @@ export const PrintStaticComparisonChart: React.FC<PrintStaticComparisonChartProp
   const seriesMeta =
     metric === 'strikes'
       ? [
-          { key: 'strikes2025' as const, label: '2025 (Jul-Des)', fill: 'url(#cmp-pat-25)', stroke: '#475569' },
-          { key: 'strikes2026' as const, label: '2026 (Sistem)', fill: 'url(#cmp-pat-26)', stroke: '#075985' },
-          { key: 'manualStrike' as const, label: `Manual (${selectedYear})`, fill: 'url(#cmp-pat-man)', stroke: '#92400e' },
-          { key: 'strikes2027' as const, label: 'Target 2027', fill: 'url(#cmp-pat-27)', stroke: '#5b21b6' }
+          { key: 'strikes2025' as const, label: tr('population.seriesStrike2025'), fill: 'url(#cmp-pat-25)', stroke: '#475569' },
+          { key: 'strikes2026' as const, label: tr('population.seriesStrike2026'), fill: 'url(#cmp-pat-26)', stroke: '#075985' },
+          { key: 'manualStrike' as const, label: tr('population.seriesManualYear', { year: selectedYear }), fill: 'url(#cmp-pat-man)', stroke: '#92400e' },
+          { key: 'strikes2027' as const, label: tr('population.seriesTarget2027'), fill: 'url(#cmp-pat-27)', stroke: '#5b21b6' }
         ]
       : metric === 'occurrences'
       ? [
-          { key: 'occurrences2025' as const, label: 'WHR 2025', fill: 'url(#cmp-pat-25)', stroke: '#475569' },
-          { key: 'occurrences2026' as const, label: 'WHR 2026', fill: 'url(#cmp-pat-26)', stroke: '#075985' },
-          { key: 'manualOccurrence' as const, label: `Manual (${selectedYear})`, fill: 'url(#cmp-pat-man)', stroke: '#92400e' },
-          { key: 'occurrences2027' as const, label: 'Target 2027', fill: 'url(#cmp-pat-27)', stroke: '#5b21b6' }
+          { key: 'occurrences2025' as const, label: tr('population.seriesOcc2025'), fill: 'url(#cmp-pat-25)', stroke: '#475569' },
+          { key: 'occurrences2026' as const, label: tr('population.seriesOcc2026'), fill: 'url(#cmp-pat-26)', stroke: '#075985' },
+          { key: 'manualOccurrence' as const, label: tr('population.seriesManualYear', { year: selectedYear }), fill: 'url(#cmp-pat-man)', stroke: '#92400e' },
+          { key: 'occurrences2027' as const, label: tr('population.seriesTarget2027'), fill: 'url(#cmp-pat-27)', stroke: '#5b21b6' }
         ]
       : [
-          { key: 'birds2025' as const, label: 'Populasi 2025', fill: 'url(#cmp-pat-25)', stroke: '#475569' },
-          { key: 'birds2026' as const, label: 'Populasi 2026', fill: 'url(#cmp-pat-26)', stroke: '#065f46' },
-          { key: 'manualSatwa' as const, label: `Manual (${selectedYear})`, fill: 'url(#cmp-pat-man)', stroke: '#92400e' },
-          { key: 'birds2027' as const, label: 'Target 2027', fill: 'url(#cmp-pat-27)', stroke: '#5b21b6' }
+          { key: 'birds2025' as const, label: tr('population.seriesBirds2025'), fill: 'url(#cmp-pat-25)', stroke: '#475569' },
+          { key: 'birds2026' as const, label: tr('population.seriesBirds2026'), fill: 'url(#cmp-pat-26)', stroke: '#065f46' },
+          { key: 'manualSatwa' as const, label: tr('population.seriesManualYear', { year: selectedYear }), fill: 'url(#cmp-pat-man)', stroke: '#92400e' },
+          { key: 'birds2027' as const, label: tr('population.seriesTarget2027'), fill: 'url(#cmp-pat-27)', stroke: '#5b21b6' }
         ];
 
   const allVals = rows.flatMap((r) => seriesMeta.map((s) => Number(r[s.key] || 0)));
@@ -653,7 +721,7 @@ export const PrintStaticComparisonChart: React.FC<PrintStaticComparisonChartProp
           {title}
         </text>
         <text x={plotRight} y="24" textAnchor="end" fontSize="11" fontWeight="700" fill="#0369a1" fontFamily="Arial, Helvetica, sans-serif">
-          {metric === 'birds' ? 'Satuan: Ekor' : 'Satuan: Kejadian'}
+          {metric === 'birds' ? tr('charts.staticUnitEkor') : tr('charts.staticUnitKejadian')}
         </text>
 
         {ticks.map((t) => {
@@ -670,7 +738,7 @@ export const PrintStaticComparisonChart: React.FC<PrintStaticComparisonChartProp
                 strokeDasharray={t === 0 ? undefined : '4 3'}
               />
               <text x={plotLeft - 8} y={yPos + 4} textAnchor="end" fontSize="10.5" fontWeight="600" fill="#334155">
-                {t.toLocaleString('id-ID')}
+                {formatLocaleNumber(t, activeLang)}
               </text>
             </g>
           );
@@ -728,9 +796,14 @@ export const PrintStaticComparisonChart: React.FC<PrintStaticComparisonChartProp
 interface PrintStaticSpeciesChartProps {
   title: string;
   species: StaticSpeciesBarRow[];
+  lang?: AppLanguage;
 }
 
-export const PrintStaticSpeciesChart: React.FC<PrintStaticSpeciesChartProps> = ({ title, species }) => {
+export const PrintStaticSpeciesChart: React.FC<PrintStaticSpeciesChartProps> = ({ title, species, lang }) => {
+  const i18nCtx = useOptionalI18n();
+  const activeLang = lang ?? i18nCtx?.lang ?? DEFAULT_LANGUAGE;
+  const tr = (k: string, params?: Record<string, string | number>) => translateStatic(activeLang, k, params);
+
   const list = species.slice(0, 10);
   const W = 980;
   const rowH = 26;
@@ -768,7 +841,7 @@ export const PrintStaticSpeciesChart: React.FC<PrintStaticSpeciesChartProps> = (
           {title}
         </text>
         <text x={plotRight} y="24" textAnchor="end" fontSize="11" fontWeight="700" fill="#059669">
-          Satuan: Ekor (Top 10 Spesies)
+          {tr('charts.staticUnitTop10')}
         </text>
 
         {list.map((sp, idx) => {
@@ -784,7 +857,7 @@ export const PrintStaticSpeciesChart: React.FC<PrintStaticSpeciesChartProps> = (
               <rect x={plotLeft} y={ry + 4} width={Math.max(1, w25)} height="8" fill="url(#sp-pat-25)" stroke="#475569" strokeWidth="0.7" />
               <rect x={plotLeft} y={ry + 14} width={Math.max(1, w26)} height="9" fill="#059669" stroke="#064e3b" strokeWidth="0.7" />
               <text x={plotLeft + Math.max(w25, w26) + 8} y={ry + 17} fontSize="10" fontWeight="700" fill="#0f172a">
-                {sp.populasi2025.toLocaleString('id-ID')} / {sp.populasi2026.toLocaleString('id-ID')}
+                {formatLocaleNumber(sp.populasi2025, activeLang)} / {formatLocaleNumber(sp.populasi2026, activeLang)}
               </text>
             </g>
           );
@@ -794,11 +867,11 @@ export const PrintStaticSpeciesChart: React.FC<PrintStaticSpeciesChartProps> = (
         <g transform={`translate(24, ${plotBottom + 24})`}>
           <rect x="0" y="0" width="16" height="12" fill="url(#sp-pat-25)" stroke="#475569" strokeWidth="0.9" />
           <text x="22" y="10" fontSize="11" fontWeight="700" fill="#1e293b">
-            Populasi 2025 (Baseline Jul-Des)
+            {tr('charts.staticPop25Legend')}
           </text>
           <rect x="260" y="0" width="16" height="12" fill="#059669" stroke="#064e3b" strokeWidth="0.9" />
           <text x="282" y="10" fontSize="11" fontWeight="700" fill="#1e293b">
-            Populasi 2026 (Realisasi &amp; Sistem)
+            {tr('charts.staticPop26Legend')}
           </text>
         </g>
       </svg>

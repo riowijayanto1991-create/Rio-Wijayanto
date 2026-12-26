@@ -2,7 +2,7 @@
   "entities": {
     "PatrolReport": {
       "title": "PatrolReport",
-      "description": "Laporan harian patroli dan inspeksi satwa liar airside (WOR)",
+      "description": "Laporan harian patroli dan inspeksi satwa liar di area pergerakan pesawat (WOR)",
       "type": "object",
       "properties": {
         "id": { "type": "string", "maxLength": 128 },
@@ -10,6 +10,7 @@
         "createdAt": { "type": "string", "maxLength": 64 },
         "updatedAt": { "type": "string", "maxLength": 64 },
         "isDraft": { "type": "boolean" },
+        "draftSavedAt": { "type": "string", "maxLength": 64 },
         "createdByUid": { "type": "string", "maxLength": 128 },
         "createdByEmail": { "type": "string", "maxLength": 160 },
         "createdByName": { "type": "string", "maxLength": 160 },
@@ -17,26 +18,70 @@
         "isTestData": { "type": "boolean" },
         "hariTanggal": { "type": "string", "maxLength": 64 },
         "pleton": { "type": "string", "maxLength": 64 },
+        "pletonCode": { "type": "string", "maxLength": 64 },
         "dinas": { "type": "string", "maxLength": 64 },
+        "dinasCode": { "type": "string", "maxLength": 64 },
+        "periodePatroli": { "type": "string", "maxLength": 16 },
+        "kendaraanId": { "type": "string", "maxLength": 64 },
+        "kendaraanKode": { "type": "string", "maxLength": 64 },
+        "kendaraanPlat": { "type": "string", "maxLength": 64 },
+        "pod": { "type": "array" },
         "waktuPatroli": { "type": "string", "maxLength": 64 },
         "durasi": { "type": "string", "maxLength": 64 },
         "cuaca": { "type": "string", "maxLength": 64 },
+        "cuacaCode": { "type": "string", "maxLength": 64 },
         "suhu": { "type": "string", "maxLength": 32 },
+        "arahAngin": { "type": "string", "maxLength": 64 },
+        "variasiArahAngin": { "type": "string", "maxLength": 64 },
+        "kecepatanAngin": { "type": "string", "maxLength": 64 },
+        "visibilitas": { "type": "string", "maxLength": 64 },
+        "awan": { "type": "string", "maxLength": 160 },
+        "fenomenaCuaca": { "type": "string", "maxLength": 160 },
+        "sumberCuaca": { "type": "string", "maxLength": 128 },
+        "jamMetar": { "type": "string", "maxLength": 64 },
+        "sapaanWhatsApp": { "type": "string", "maxLength": 300 },
         "situasiOperasional": { "type": "string", "maxLength": 2000 },
         "rutePatroli": { "type": "string", "maxLength": 2000 },
+        "ruteZonaIds": { "type": "array" },
         "gridLocation": { "type": "string", "maxLength": 128 },
+        "whmpZoneId": { "type": "string", "maxLength": 64 },
+        "whmpZoneName": { "type": "string", "maxLength": 160 },
+        "whmpZoneIsCritical": { "type": "boolean" },
+        "coordinates": { "type": "object" },
+        "kkopInfo": { "type": "object" },
+        "patrolTrack": { "type": "object" },
+        "zoneConfigVersion": { "type": "number" },
+        "zoneConfigSnapshot": { "type": "array" },
+        "zoneEntries": { "type": "array" },
+        "zoneFindings": { "type": "array" },
+        "temuanSatwa": { "type": "array" },
         "totalPopulasiTeramati": { "type": "number" },
         "kondisiVegetasi": { "type": "string", "maxLength": 1000 },
         "kondisiDrainase": { "type": "string", "maxLength": 1000 },
         "potensiAttractant": { "type": "string", "maxLength": 1000 },
         "habitatManagement": { "type": "string", "maxLength": 1000 },
-        "areaPerhatian": { "type": "string", "maxLength": 1000 }
+        "areaPerhatian": { "type": "string", "maxLength": 1000 },
+        "nonLethal": { "type": "object" },
+        "selectiveLethal": { "type": "object" },
+        "kesimpulan": { "type": "array" },
+        "mitigasi": { "type": "array" },
+        "keteranganDokumentasi": { "type": "string", "maxLength": 1000 },
+        "fotos": { "type": "array" },
+        "signatures": { "type": "object" },
+        "reportStatusCode": { "type": "string", "enum": ["DRAFT", "PENDING_VERIFICATION", "VALIDATED"], "maxLength": 32 },
+        "validatedBy": { "type": "string", "maxLength": 200 },
+        "validatedByNip": { "type": "string", "maxLength": 64 },
+        "validatedAt": { "type": "string", "maxLength": 64 },
+        "revisionNumber": { "type": "number" },
+        "alasanRevisi": { "type": "string", "maxLength": 1000 },
+        "revisionHistory": { "type": "array" },
+        "aiGeneratedReport": { "type": "object" }
       },
-      "required": ["id", "reportNumber", "createdAt", "hariTanggal", "pleton", "dinas", "createdByUid", "createdByEmail"]
+      "required": ["id", "reportNumber", "createdAt", "createdByUid", "createdByEmail"]
     },
     "OccurrenceReport": {
       "title": "OccurrenceReport",
-      "description": "Laporan kejadian perjumpaan satwa liar di runway / taxiway (WHR)",
+      "description": "Laporan identifikasi, analisis faktor bahaya, dan mitigasi risiko satwa liar (WHR)",
       "type": "object",
       "properties": {
         "id": { "type": "string", "maxLength": 128 },
@@ -49,6 +94,9 @@
         "createdByName": { "type": "string", "maxLength": 160 },
         "createdByPleton": { "type": "string", "maxLength": 80 },
         "isTestData": { "type": "boolean" },
+        "linkedWorId": { "type": "string", "maxLength": 128 },
+        "linkedWorNumber": { "type": "string", "maxLength": 64 },
+        "sumberInformasi": { "type": "string", "maxLength": 200 },
         "hariTanggal": { "type": "string", "maxLength": 64 },
         "waktuKejadian": { "type": "string", "maxLength": 64 },
         "pleton": { "type": "string", "maxLength": 64 },
@@ -57,17 +105,36 @@
         "lokasi": { "type": "string", "maxLength": 500 },
         "gridLocation": { "type": "string", "maxLength": 128 },
         "runwayTaxiwayArea": { "type": "string", "maxLength": 200 },
+        "koordinatDeskripsi": { "type": "string", "maxLength": 240 },
         "jenisOccurrence": { "type": "string", "maxLength": 200 },
         "kronologi": { "type": "string", "maxLength": 4000 },
         "jenisSatwa": { "type": "string", "maxLength": 200 },
         "jumlahSatwa": { "type": "number" },
-        "status": { "type": "string", "maxLength": 64 }
+        "perilakuSatwa": { "type": "string", "maxLength": 500 },
+        "frekuensiKemunculan": { "type": "string", "maxLength": 160 },
+        "durasiKeberadaan": { "type": "string", "maxLength": 160 },
+        "hazardFactors": { "type": "object" },
+        "riskAssessment": { "type": "object" },
+        "operationalExposure": { "type": "object" },
+        "mitigationPlan": { "type": "array" },
+        "monitoringPlan": { "type": "string", "maxLength": 2000 },
+        "conclusionAndRecommendations": { "type": "string", "maxLength": 3000 },
+        "aiGeneratedReport": { "type": "object" },
+        "status": { "type": "string", "maxLength": 64 },
+        "reportStatusCode": { "type": "string", "enum": ["DRAFT", "PENDING_VERIFICATION", "VALIDATED"], "maxLength": 32 },
+        "validatedBy": { "type": "string", "maxLength": 200 },
+        "validatedByNip": { "type": "string", "maxLength": 64 },
+        "validatedAt": { "type": "string", "maxLength": 64 },
+        "revisionNumber": { "type": "number" },
+        "alasanRevisi": { "type": "string", "maxLength": 1000 },
+        "revisionHistory": { "type": "array" },
+        "dasarRujukan": { "type": "array" }
       },
       "required": ["id", "reportNumber", "createdAt", "hariTanggal", "waktuKejadian", "lokasi", "createdByUid", "createdByEmail"]
     },
     "WildlifeStrikeReport": {
       "title": "WildlifeStrikeReport",
-      "description": "Laporan insiden tabrakan satwa dengan pesawat udara (WSR / ICAO Doc 9388)",
+      "description": "Laporan investigasi insiden tabrakan satwa dengan pesawat udara (WSR / ICAO Doc 9388)",
       "type": "object",
       "properties": {
         "id": { "type": "string", "maxLength": 128 },
@@ -80,8 +147,14 @@
         "createdByName": { "type": "string", "maxLength": 160 },
         "createdByPleton": { "type": "string", "maxLength": 80 },
         "isTestData": { "type": "boolean" },
+        "linkedWorId": { "type": "string", "maxLength": 128 },
+        "linkedWorNumber": { "type": "string", "maxLength": 64 },
+        "linkedWhrId": { "type": "string", "maxLength": 128 },
+        "linkedWhrNumber": { "type": "string", "maxLength": 64 },
         "hariTanggal": { "type": "string", "maxLength": 64 },
         "waktuKejadian": { "type": "string", "maxLength": 64 },
+        "waktuPenerimaanLaporan": { "type": "string", "maxLength": 64 },
+        "waktuInvestigasi": { "type": "string", "maxLength": 64 },
         "pleton": { "type": "string", "maxLength": 64 },
         "dinas": { "type": "string", "maxLength": 64 },
         "pod": { "type": "string", "maxLength": 200 },
@@ -89,21 +162,65 @@
         "gridLocation": { "type": "string", "maxLength": 128 },
         "runwayTaxiway": { "type": "string", "maxLength": 200 },
         "sumberInformasi": { "type": "string", "maxLength": 64 },
+        "cctvInfo": { "type": "string", "maxLength": 500 },
+        "weatherCondition": { "type": "string", "maxLength": 500 },
         "operatorAirline": { "type": "string", "maxLength": 200 },
         "flightNumber": { "type": "string", "maxLength": 64 },
         "aircraftType": { "type": "string", "maxLength": 128 },
         "registration": { "type": "string", "maxLength": 64 },
         "jenisWildlife": { "type": "string", "maxLength": 200 },
         "jumlahWildlife": { "type": "number" },
+        "wildlifeDetails": { "type": "object" },
         "kronologiStrike": { "type": "string", "maxLength": 4000 },
+        "chronologyBySource": { "type": "object" },
         "indikasiKerusakan": { "type": "string", "maxLength": 64 },
-        "statusLaporan": { "type": "string", "maxLength": 64 }
+        "operationalImpactStatus": { "type": "string", "maxLength": 64 },
+        "damageStatus": { "type": "string", "enum": ["No Damage", "Minor Damage", "Substantial Damage", "Severe Damage", "Damage Unknown"], "maxLength": 64 },
+        "damageConfirmationSource": { "type": "string", "enum": ["Operator Pesawat", "Organisasi Perawatan"], "maxLength": 64 },
+        "damageConfirmationDate": { "type": "string", "maxLength": 64 },
+        "damageConfirmationNote": { "type": "string", "maxLength": 1000 },
+        "damagedComponents": { "type": "object" },
+        "engineeringInspectionRef": { "type": "string", "maxLength": 200 },
+        "operationalDelayMinutes": { "type": "number" },
+        "operationalCancelled": { "type": "boolean" },
+        "damageAuditHistory": { "type": "array" },
+        "strikeCost": { "type": "object" },
+        "evidenceRegister": { "type": "array" },
+        "investigationAnalysis": { "type": "object" },
+        "incidentClassification": { "type": "string", "maxLength": 64 },
+        "capaActions": { "type": "array" },
+        "conclusionAndRecommendations": { "type": "string", "maxLength": 3000 },
+        "aiGeneratedReport": { "type": "object" },
+        "statusLaporan": { "type": "string", "maxLength": 64 },
+        "reportStatusCode": { "type": "string", "enum": ["DRAFT", "PENDING_VERIFICATION", "VALIDATED"], "maxLength": 32 },
+        "validatedBy": { "type": "string", "maxLength": 200 },
+        "validatedByNip": { "type": "string", "maxLength": 64 },
+        "validatedAt": { "type": "string", "maxLength": 64 },
+        "revisionNumber": { "type": "number" },
+        "alasanRevisi": { "type": "string", "maxLength": 1000 },
+        "revisionHistory": { "type": "array" },
+        "dasarRujukan": { "type": "array" }
       },
       "required": ["id", "reportNumber", "createdAt", "hariTanggal", "operatorAirline", "flightNumber", "createdByUid", "createdByEmail"]
     },
+    "ReportCounter": {
+      "title": "ReportCounter",
+      "description": "Penghitung urutan nomor dokumen resmi per tipe dan periode bulan",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64 },
+        "type": { "type": "string", "maxLength": 16 },
+        "year": { "type": "number" },
+        "month": { "type": "string", "maxLength": 8 },
+        "lastSeq": { "type": "number" },
+        "updatedAt": { "type": "string", "maxLength": 64 },
+        "updatedBy": { "type": "string", "maxLength": 160 }
+      },
+      "required": ["id", "type", "year", "month", "lastSeq", "updatedAt"]
+    },
     "VehicleCheckReport": {
       "title": "VehicleCheckReport",
-      "description": "Laporan pengecekan kendaraan operasional WHU tiap dinas pagi dan malam untuk serah terima tugas",
+      "description": "Berita Acara Pengecekan Kendaraan Operasional Airside WHU tiap dinas pagi dan malam untuk serah terima tugas",
       "type": "object",
       "properties": {
         "id": { "type": "string", "maxLength": 128 },
@@ -111,11 +228,15 @@
         "createdAt": { "type": "string", "maxLength": 64 },
         "updatedAt": { "type": "string", "maxLength": 64 },
         "isDraft": { "type": "boolean" },
+        "isFinal": { "type": "boolean" },
+        "finalizedAt": { "type": "string", "maxLength": 64 },
         "createdByUid": { "type": "string", "maxLength": 128 },
         "createdByEmail": { "type": "string", "maxLength": 160 },
         "createdByName": { "type": "string", "maxLength": 160 },
         "createdByPleton": { "type": "string", "maxLength": 80 },
         "isTestData": { "type": "boolean" },
+        "tanggal": { "type": "string", "maxLength": 16 },
+        "hari": { "type": "string", "maxLength": 32 },
         "hariTanggal": { "type": "string", "maxLength": 64 },
         "dinas": { "type": "string", "maxLength": 64 },
         "waktuPengecekan": { "type": "string", "maxLength": 64 },
@@ -123,15 +244,24 @@
         "petugasMenyerahkan": { "type": "string", "maxLength": 200 },
         "petugasMenerima": { "type": "string", "maxLength": 200 },
         "supervisorLead": { "type": "string", "maxLength": 200 },
+        "kendaraanId": { "type": "string", "maxLength": 64 },
         "nomorLambung": { "type": "string", "maxLength": 64 },
         "platNomor": { "type": "string", "maxLength": 64 },
         "merkModel": { "type": "string", "maxLength": 160 },
         "odometerKM": { "type": "number" },
+        "bbmPersen": { "type": "number" },
         "levelBBM": { "type": "string", "maxLength": 64 },
+        "itemKeterangan": { "type": "object" },
         "statusKelayakan": { "type": "string", "maxLength": 128 },
-        "catatanSerahTerima": { "type": "string", "maxLength": 2000 }
+        "temuanKritis": { "type": "array" },
+        "temuanNonKritis": { "type": "array" },
+        "catatanKerusakanKendala": { "type": "string", "maxLength": 2000 },
+        "catatanSerahTerima": { "type": "string", "maxLength": 2000 },
+        "revisionNumber": { "type": "number" },
+        "alasanRevisi": { "type": "string", "maxLength": 1000 },
+        "revisionHistory": { "type": "array" }
       },
-      "required": ["id", "reportNumber", "createdAt", "hariTanggal", "dinas", "nomorLambung", "petugasMenyerahkan", "petugasMenerima", "createdByUid", "createdByEmail"]
+      "required": ["id", "reportNumber", "createdAt", "hariTanggal", "dinas", "nomorLambung"]
     },
     "ManagementRecipient": {
       "title": "ManagementRecipient",
@@ -244,6 +374,28 @@
       },
       "required": ["id", "year", "entries", "updatedAt"]
     },
+    "ExecutiveReportConfig": {
+      "title": "ExecutiveReportConfig",
+      "description": "Konfigurasi penguncian bulan, pergerakan pesawat bulanan, target SPI 2027 (dengan referensi dokumen), dan opsi proyeksi indikatif Laporan Eksekutif WHU",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "monthLocks": { "type": "object" },
+        "monthlyAircraftMovements": { "type": "object" },
+        "monthlyMovementDetails": { "type": "object" },
+        "periodMovementTotals": { "type": "object" },
+        "strikeRateSettings": { "type": "object" },
+        "movementAuditHistory": { "type": "array" },
+        "targets2027": { "type": "object" },
+        "spiDefinitionLabel": { "type": "string", "maxLength": 1000 },
+        "acuanRegulasi": { "type": "string", "maxLength": 240 },
+        "kopNamaDivisi": { "type": "string", "maxLength": 240 },
+        "showIndicativeProjection": { "type": "boolean" },
+        "updatedAt": { "type": "string", "maxLength": 64 },
+        "updatedBy": { "type": "string", "maxLength": 160 }
+      },
+      "required": ["id", "monthLocks", "monthlyAircraftMovements", "targets2027", "spiDefinitionLabel", "showIndicativeProjection", "updatedAt"]
+    },
     "ZoneConfig": {
       "title": "ZoneConfig",
       "description": "Konfigurasi dinamis Zona 1-6 dan sub-area untuk formulir WOR",
@@ -314,19 +466,92 @@
       "properties": {
         "email": { "type": "string", "maxLength": 160 },
         "fullName": { "type": "string", "maxLength": 160 },
-        "role": { "type": "string", "enum": ["SuperAdmin", "AirportAdmin", "DataReviewer", "WildlifeOfficer"] },
+        "role": { "type": "string", "enum": ["SuperAdmin", "AirportAdmin", "DataReviewer", "WildlifeOfficer", "Viewer"] },
         "nip": { "type": "string", "maxLength": 64 },
         "jabatan": { "type": "string", "maxLength": 160 },
         "pleton": { "type": "string", "maxLength": 64 },
         "assignedAirports": { "type": "array" },
         "isActive": { "type": "boolean" },
         "isTestAccount": { "type": "boolean" },
+        "bahasa": { "type": "string", "enum": ["id", "en"] },
         "createdAt": { "type": "string", "maxLength": 64 },
         "createdBy": { "type": "string", "maxLength": 160 },
         "updatedAt": { "type": "string", "maxLength": 64 },
         "updatedBy": { "type": "string", "maxLength": 160 }
       },
       "required": ["email", "fullName", "role", "assignedAirports", "isActive", "isTestAccount", "createdAt", "createdBy", "updatedAt", "updatedBy"]
+    },
+    "UserPreference": {
+      "title": "UserPreference",
+      "description": "Preferensi bahasa UI per pengguna (id atau en)",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "bahasa": { "type": "string", "enum": ["id", "en"] },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["uid", "bahasa", "updatedAt"]
+    },
+    "TranslationOverride": {
+      "title": "TranslationOverride",
+      "description": "Koreksi/tinjauan teks kamus bahasa Admin WHU",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "key": { "type": "string", "maxLength": 160 },
+        "idText": { "type": "string", "maxLength": 2000 },
+        "enText": { "type": "string", "maxLength": 2000 },
+        "needsReview": { "type": "boolean" },
+        "reviewedBy": { "type": "string", "maxLength": 160 },
+        "reviewedAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 },
+        "updatedBy": { "type": "string", "maxLength": 160 }
+      },
+      "required": ["id", "key", "updatedAt", "updatedBy"]
+    },
+    "TranslationAuditLog": {
+      "title": "TranslationAuditLog",
+      "description": "Audit log perubahan kamus bahasa dan nama_inggris spesies (append-only)",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "key": { "type": "string", "maxLength": 160 },
+        "targetType": { "type": "string", "enum": ["TRANSLATION_OVERRIDE", "SPECIES_ENGLISH_NAME"] },
+        "lang": { "type": "string", "enum": ["id", "en", "species"] },
+        "oldValue": { "type": "string", "maxLength": 2000 },
+        "newValue": { "type": "string", "maxLength": 2000 },
+        "actorUid": { "type": "string", "maxLength": 128 },
+        "actorEmail": { "type": "string", "maxLength": 160 },
+        "actorName": { "type": "string", "maxLength": 160 },
+        "timestamp": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "key", "targetType", "lang", "oldValue", "newValue", "actorUid", "actorEmail", "actorName", "timestamp"]
+    },
+    "SpeciesCatalogOverride": {
+      "title": "SpeciesCatalogOverride",
+      "description": "Kolom opsional nama_inggris spesies BAB 2 yang diisi oleh Administrator",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "speciesId": { "type": "string", "maxLength": 128 },
+        "nama_inggris": { "type": "string", "maxLength": 160 },
+        "updatedAt": { "type": "string", "maxLength": 64 },
+        "updatedBy": { "type": "string", "maxLength": 160 }
+      },
+      "required": ["id", "speciesId", "nama_inggris", "updatedAt", "updatedBy"]
+    },
+    "MigrationSnapshot": {
+      "title": "MigrationSnapshot",
+      "description": "Catatan audit dan ringkasan migrasi kode netral bahasa",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "actorEmail": { "type": "string", "maxLength": 160 },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "summary": { "type": "object" },
+        "unknownReport": { "type": "array" }
+      },
+      "required": ["id", "actorEmail", "createdAt", "summary"]
     },
     "AuditLog": {
       "title": "AuditLog",
@@ -346,6 +571,176 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "actorUid", "actorEmail", "actorRole", "action", "entityType", "entityId", "result", "timestamp", "createdAt"]
+    },
+    "DailyActivityReport": {
+      "title": "DailyActivityReport",
+      "description": "Laporan Kegiatan Harian Unit Wildlife Hazard (WHU) dengan sesi patroli, peak count, pemeriksaan kendaraan opsional, dan ringkasan",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "reportNumber": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 },
+        "isDraft": { "type": "boolean" },
+        "createdByUid": { "type": "string", "maxLength": 128 },
+        "createdByEmail": { "type": "string", "maxLength": 160 },
+        "createdByName": { "type": "string", "maxLength": 160 },
+        "createdByPleton": { "type": "string", "maxLength": 80 },
+        "isTestData": { "type": "boolean" },
+        "tanggal": { "type": "string", "maxLength": 16 },
+        "hari": { "type": "string", "maxLength": 32 },
+        "peleton": { "type": "string", "maxLength": 64 },
+        "dinas": { "type": "string", "enum": ["", "Pagi 08.00–20.00", "Malam 20.00–08.00"] },
+        "personel": { "type": "array" },
+        "tidakHadir": { "type": "array" },
+        "timeline": { "type": "array" },
+        "patroli": { "type": "array" },
+        "pemeriksaanKendaraan": { "type": "object" },
+        "statusKendaraan": { "type": "array" },
+        "kejadianOccurrence": { "type": "string", "enum": ["", "Ada", "Nihil"] },
+        "catatanOccurrence": { "type": "string", "maxLength": 2000 },
+        "ringkasan": { "type": "string", "maxLength": 5000 },
+        "tindakLanjut": { "type": "string", "maxLength": 5000 },
+        "ringkasanDieditManual": { "type": "boolean" }
+      },
+      "required": ["id", "reportNumber", "createdAt", "isDraft"]
+    },
+    "DailyMasterConfig": {
+      "title": "DailyMasterConfig",
+      "description": "Data master Laporan Harian (Personel, Pleton, Kendaraan, Item Pemeriksaan, Zona, Jenis Satwa)",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64 },
+        "version": { "type": "number" },
+        "updatedAt": { "type": "string", "maxLength": 64 },
+        "updatedBy": { "type": "string", "maxLength": 160 },
+        "personel": { "type": "array" },
+        "pleton": { "type": "array" },
+        "kendaraan": { "type": "array" },
+        "itemPemeriksaan": { "type": "array" },
+        "zona": { "type": "array" },
+        "jenisSatwa": { "type": "array" }
+      },
+      "required": ["id", "version", "updatedAt", "personel", "pleton", "kendaraan", "itemPemeriksaan", "zona", "jenisSatwa"]
+    },
+    "StrikeRateProposal": {
+      "title": "StrikeRateProposal",
+      "description": "Usulan perubahan pergerakan pesawat atau status kerusakan strike oleh Petugas untuk persetujuan Supervisor/Administrator",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "type": { "type": "string", "enum": ["AIRCRAFT_MOVEMENT_MONTHLY", "AIRCRAFT_MOVEMENT_PERIOD", "STRIKE_DAMAGE_STATUS"] },
+        "status": { "type": "string", "enum": ["PENDING", "APPROVED", "REJECTED"] },
+        "targetYear": { "type": "string", "maxLength": 16 },
+        "monthIndex": { "type": "number" },
+        "strikeReportId": { "type": "string", "maxLength": 128 },
+        "strikeReportNumber": { "type": "string", "maxLength": 64 },
+        "proposedPayload": { "type": "object" },
+        "previousSummary": { "type": "string", "maxLength": 500 },
+        "proposedSummary": { "type": "string", "maxLength": 500 },
+        "reason": { "type": "string", "maxLength": 1000 },
+        "submittedByUid": { "type": "string", "maxLength": 128 },
+        "submittedByName": { "type": "string", "maxLength": 160 },
+        "submittedByRole": { "type": "string", "maxLength": 64 },
+        "submittedAt": { "type": "string", "maxLength": 64 },
+        "reviewedByUid": { "type": "string", "maxLength": 128 },
+        "reviewedByName": { "type": "string", "maxLength": 160 },
+        "reviewedAt": { "type": "string", "maxLength": 64 },
+        "reviewNote": { "type": "string", "maxLength": 1000 }
+      },
+      "required": ["id", "type", "status", "proposedPayload", "previousSummary", "proposedSummary", "reason", "submittedByUid", "submittedByName", "submittedByRole", "submittedAt"]
+    },
+    "RegulationDoc": {
+      "title": "RegulationDoc",
+      "description": "Entri dokumen regulasi nasional, internasional, dan internal pada Pustaka Regulasi WHU",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "jenis": { "type": "string", "enum": ["Nasional", "Internasional", "Internal"] },
+        "judulResmi": { "type": "string", "maxLength": 500 },
+        "nomor": { "type": "string", "maxLength": 160 },
+        "tahun": { "type": "string", "maxLength": 64 },
+        "edisiAmandemen": { "type": "string", "maxLength": 400 },
+        "penerbit": { "type": "string", "maxLength": 300 },
+        "relevansi": { "type": "array" },
+        "status": { "type": "string", "enum": ["Berlaku", "Diubah", "Dicabut", "Perlu dicek"] },
+        "digantikanOleh": { "type": "string", "maxLength": 500 },
+        "digantikanOlehId": { "type": "string", "maxLength": 128 },
+        "tautanSumberResmi": { "type": "string", "maxLength": 600 },
+        "berkasPdf": { "type": "object" },
+        "hashBerkas": { "type": "string", "maxLength": 128 },
+        "pengunggah": { "type": "string", "maxLength": 160 },
+        "diverifikasiOleh": { "type": "string", "maxLength": 160 },
+        "tanggalVerifikasi": { "type": "string", "maxLength": 64 },
+        "catatan": { "type": "string", "maxLength": 2000 },
+        "isLicensedDoc": { "type": "boolean" },
+        "textStatus": { "type": "string", "enum": ["Belum diunggah", "Tersedia"] },
+        "textQuality": { "type": "string", "maxLength": 80 },
+        "totalPages": { "type": "number" },
+        "totalChunks": { "type": "number" },
+        "revisionHistory": { "type": "array" },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 },
+        "updatedBy": { "type": "string", "maxLength": 160 }
+      },
+      "required": ["id", "jenis", "judulResmi", "nomor", "tahun", "edisiAmandemen", "penerbit", "relevansi", "status", "textStatus", "createdAt", "updatedAt"]
+    },
+    "RegulationChunk": {
+      "title": "RegulationChunk",
+      "description": "Potongan teks terindeks per halaman dan bab/pasal dari berkas PDF Pustaka Regulasi",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 160 },
+        "regId": { "type": "string", "maxLength": 128 },
+        "judulResmi": { "type": "string", "maxLength": 500 },
+        "nomor": { "type": "string", "maxLength": 160 },
+        "tahun": { "type": "string", "maxLength": 64 },
+        "edisiAmandemen": { "type": "string", "maxLength": 400 },
+        "jenis": { "type": "string", "enum": ["Nasional", "Internasional", "Internal"] },
+        "relevansi": { "type": "array" },
+        "status": { "type": "string", "enum": ["Berlaku", "Diubah", "Dicabut", "Perlu dicek"] },
+        "pageNumber": { "type": "number" },
+        "chunkIndex": { "type": "number" },
+        "sectionTitle": { "type": "string", "maxLength": 400 },
+        "clauseRefs": { "type": "array" },
+        "text": { "type": "string", "maxLength": 16000 },
+        "charCount": { "type": "number" },
+        "textQuality": { "type": "string", "maxLength": 80 },
+        "isLicensedDoc": { "type": "boolean" },
+        "embedding": { "type": "array" },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "regId", "judulResmi", "pageNumber", "chunkIndex", "text", "charCount", "createdAt"]
+    },
+    "RegulationAuditLog": {
+      "title": "RegulationAuditLog",
+      "description": "Jejak audit perubahan, unggahan, verifikasi, dan pertanyaan AI Pustaka Regulasi (append-only)",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "regId": { "type": "string", "maxLength": 128 },
+        "regTitle": { "type": "string", "maxLength": 500 },
+        "action": { "type": "string", "maxLength": 80 },
+        "actorUid": { "type": "string", "maxLength": 128 },
+        "actorEmail": { "type": "string", "maxLength": 160 },
+        "actorName": { "type": "string", "maxLength": 160 },
+        "actorRole": { "type": "string", "maxLength": 64 },
+        "details": { "type": "string", "maxLength": 1500 },
+        "timestamp": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "regId", "regTitle", "action", "actorUid", "actorEmail", "timestamp"]
+    },
+    "RegulationLibraryConfig": {
+      "title": "RegulationLibraryConfig",
+      "description": "Konfigurasi batas kedaluwarsa verifikasi Pustaka Regulasi",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64 },
+        "staleVerificationMonths": { "type": "number" },
+        "updatedAt": { "type": "string", "maxLength": 64 },
+        "updatedBy": { "type": "string", "maxLength": 160 }
+      },
+      "required": ["id", "staleVerificationMonths", "updatedAt"]
     }
   },
   "firestore": {
@@ -355,7 +750,7 @@
     },
     "/occurrence_reports/{reportId}": {
       "schema": "OccurrenceReport",
-      "description": "Koleksi insiden perjumpaan satwa liar di airside (WHR)"
+      "description": "Koleksi insiden hazard dan perjumpaan satwa liar di kawasan operasional bandara (WHR)"
     },
     "/strike_reports/{reportId}": {
       "schema": "WildlifeStrikeReport",
@@ -390,8 +785,8 @@
       "description": "Koleksi data manual input kejadian WSR bulanan tersinkronisasi real-time"
     },
     "/whms_settings/{settingId}": {
-      "schema": "ManualMonthlyWSRDoc",
-      "description": "Koleksi pengaturan dan baseline manual WSR tahunan"
+      "schema": "ManualMonthlyWSRDoc | ExecutiveReportConfig",
+      "description": "Koleksi pengaturan tahunan manual WSR (manual_wsr_*) dan konfigurasi Laporan Eksekutif (executive_report_config)"
     },
     "/zone_config/{configId}": {
       "schema": "ZoneConfig",
@@ -416,6 +811,54 @@
     "/audit_logs/{logId}": {
       "schema": "AuditLog",
       "description": "Koleksi catatan audit login dan tindakan operasional penting (append-only)"
+    },
+    "/user_preferences/{uid}": {
+      "schema": "UserPreference",
+      "description": "Preferensi bahasa antarmuka per pengguna"
+    },
+    "/i18n_overrides/{keyId}": {
+      "schema": "TranslationOverride",
+      "description": "Kamus koreksi dan tinjauan terjemahan Admin WHU"
+    },
+    "/translation_audit_logs/{logId}": {
+      "schema": "TranslationAuditLog",
+      "description": "Audit log perubahan terjemahan dan nama Inggris spesies"
+    },
+    "/species_catalog_overrides/{speciesId}": {
+      "schema": "SpeciesCatalogOverride",
+      "description": "Override nama_inggris opsional untuk katalog spesies BAB 2"
+    },
+    "/migration_snapshots/{docId}": {
+      "schema": "MigrationSnapshot",
+      "description": "Riwayat audit dan eksekusi migrasi kode netral bahasa"
+    },
+    "/daily_reports/{reportId}": {
+      "schema": "DailyActivityReport",
+      "description": "Koleksi Laporan Kegiatan Harian Unit Wildlife Hazard (WHU)"
+    },
+    "/daily_master_config/{configId}": {
+      "schema": "DailyMasterConfig",
+      "description": "Konfigurasi data master Laporan Harian (Personel, Pleton, Kendaraan, Item Pemeriksaan, Zona, Jenis Satwa)"
+    },
+    "/strike_rate_proposals/{proposalId}": {
+      "schema": "StrikeRateProposal",
+      "description": "Antrean usulan perubahan pergerakan pesawat dan status kerusakan strike untuk persetujuan Supervisor/Admin"
+    },
+    "/report_counters/{counterId}": {
+      "schema": "ReportCounter",
+      "description": "Penghitung urutan nomor dokumen resmi per tipe laporan dan periode bulan"
+    },
+    "/regulations/{regId}": {
+      "schema": "RegulationDoc",
+      "description": "Katalog dan metadata Pustaka Regulasi nasional, internasional, dan internal WHU"
+    },
+    "/regulation_chunks/{chunkId}": {
+      "schema": "RegulationChunk",
+      "description": "Potongan teks terindeks per halaman dan bab/pasal dari berkas PDF regulasi"
+    },
+    "/regulation_audit_logs/{logId}": {
+      "schema": "RegulationAuditLog",
+      "description": "Jejak audit perubahan, unggahan, verifikasi, dan kueri AI Pustaka Regulasi (append-only)"
     }
   }
 }

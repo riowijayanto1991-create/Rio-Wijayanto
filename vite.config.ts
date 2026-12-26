@@ -260,9 +260,30 @@ export default defineConfig(({ command }) => {
       }),
     ],
     resolve: {
+      dedupe: ['react', 'react-dom', 'react/jsx-runtime', 'react/jsx-dev-runtime'],
       alias: {
         '@': path.resolve(__dirname, '.'),
       },
+    },
+    optimizeDeps: {
+      include: [
+        'react',
+        'react-dom',
+        'react-dom/client',
+        'react/jsx-runtime',
+        'react/jsx-dev-runtime',
+        'recharts',
+        'lucide-react',
+        'leaflet',
+        'jspdf',
+        'jspdf-autotable',
+        'xlsx',
+        'qrcode',
+        'firebase/app',
+        'firebase/auth',
+        'firebase/firestore',
+        'pdfjs-dist/legacy/build/pdf.mjs',
+      ],
     },
     build: {
       target: 'es2020',

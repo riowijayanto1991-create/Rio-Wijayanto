@@ -1,4 +1,4 @@
-export type OfflineQueuedReportType = 'patrol' | 'occurrence' | 'strike' | 'vehicle';
+export type OfflineQueuedReportType = 'patrol' | 'occurrence' | 'strike' | 'vehicle' | 'daily';
 
 export interface OfflineQueuedReport {
   id: string;
@@ -92,24 +92,97 @@ export const getPendingQueuedReportIds = (uid?: string | null): Set<string> => {
   return new Set(items.map((item) => item.id));
 };
 
+export const extractFirestoreErrorText = (error: unknown): string => {
+  if (!error) return '';
+  const errObj = error as { code?: string; message?: string; name?: string } | null;
+  const rawMessage = error instanceof Error ? error.message : String(errObj?.message || error || '');
+  const code = String(errObj?.code || '');
+  // handleFirestoreError wraps error details in JSON string `{ error, operationType, path }`
+  let innerError = '';
+  if (rawMessage.trim().startsWith('{')) {
+    try {
+      const parsed = JSON.parse(rawMessage);
+      if (parsed && typeof parsed.error === 'string') {
+        innerError = parsed.error;
+      }
+    } catch {
+      // ignore non-JSON message
+    }
+  }
+  return `${code} ${rawMessage} ${innerError}`.trim();
+};
+
 export const isLikelyOfflineOrNetworkError = (error: unknown): boolean => {
   if (typeof navigator !== 'undefined' && !navigator.onLine) {
     return true;
   }
-  const errObj = error as { code?: string; message?: string; name?: string } | null;
+  const combined = extractFirestoreErrorText(error).toLowerCase();
+  if (
+    combined.includes('permission-denied') ||
+    combined.includes('insufficient permissions') ||
+    combined.includes('invalid-argument') ||
+    combined.includes('payload_too_large') ||
+    combined.includes('exceeds the maximum') ||
+    combined.includes('document exceeds')
+  ) {
+    return false;
+  }
+  const errObj = error as { code?: string } | null;
   const code = String(errObj?.code || '').toLowerCase();
-  const message = String(errObj?.message || '').toLowerCase();
   return (
     code === 'unavailable' ||
     code === 'deadline-exceeded' ||
     code === 'aborted' ||
-    message.includes('failed to fetch') ||
-    message.includes('network') ||
-    message.includes('offline') ||
-    message.includes('unavailable') ||
-    message.includes('timeout') ||
-    message.includes('tidak ada koneksi')
+    combined.includes('unavailable') ||
+    combined.includes('deadline-exceeded') ||
+    combined.includes('failed to fetch') ||
+    combined.includes('network') ||
+    combined.includes('client is offline') ||
+    combined.includes('offline') ||
+    combined.includes('timeout') ||
+    combined.includes('tidak ada koneksi')
   );
+};
+
+export const mergeWithOfflineQueue = <
+  T extends { id: string; createdAt?: string; updatedAt?: string }
+>(
+  serverItems: T[],
+  uid: string | undefined | null,
+  type: OfflineQueuedReportType
+): T[] => {
+  const queued = readOfflineSyncQueue(uid).filter((item) => item.type === type);
+  if (queued.length === 0) return serverItems;
+
+  const byId = new Map<string, T>();
+  for (const srv of serverItems) {
+    if (srv && srv.id) {
+      byId.set(srv.id, srv);
+    }
+  }
+
+  for (const qItem of queued) {
+    const queuedDoc = {
+      ...(qItem.report as T),
+      syncStatus: 'pending_offline',
+    };
+    const existing = byId.get(qItem.id);
+    if (!existing) {
+      byId.set(qItem.id, queuedDoc);
+      continue;
+    }
+    const qTime = Date.parse(queuedDoc.updatedAt || qItem.queuedAt || queuedDoc.createdAt || '') || 0;
+    const sTime = Date.parse(existing.updatedAt || existing.createdAt || '') || 0;
+    if (qTime >= sTime) {
+      byId.set(qItem.id, queuedDoc);
+    }
+  }
+
+  return Array.from(byId.values()).sort((a, b) => {
+    const ta = Date.parse(a.updatedAt || a.createdAt || '') || 0;
+    const tb = Date.parse(b.updatedAt || b.createdAt || '') || 0;
+    return tb - ta;
+  });
 };
 
 export const flushOfflineSyncQueue = async (
@@ -119,6 +192,7 @@ export const flushOfflineSyncQueue = async (
     occurrence: (report: any) => Promise<void>;
     strike: (report: any) => Promise<void>;
     vehicle: (report: any) => Promise<void>;
+    daily?: (report: any) => Promise<void>;
   }
 ): Promise<{
   syncedCount: number;

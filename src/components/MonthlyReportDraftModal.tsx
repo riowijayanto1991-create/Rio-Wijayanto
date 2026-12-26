@@ -31,6 +31,7 @@ import {
 } from '../utils/monthlyReportDraftGenerator';
 import { saveDocumentLocally } from '../utils/documentStorage';
 import { exportMonthlyDraftCorporatePDF } from '../utils/corporatePdfReport';
+import { useI18n } from '../i18n/I18nContext';
 
 interface MonthlyReportDraftModalProps {
   isOpen: boolean;
@@ -57,6 +58,7 @@ export const MonthlyReportDraftModal: React.FC<MonthlyReportDraftModalProps> = (
   onDraftSavedToArchive,
   onSavedToArchive
 }) => {
+  const { lang } = useI18n();
   const effectivePatrols = propPatrolReports || patrols;
   const effectiveOccurrences = propOccurrenceReports || occurrences;
   const effectiveStrikes = propStrikeReports || strikes;
@@ -112,7 +114,7 @@ export const MonthlyReportDraftModal: React.FC<MonthlyReportDraftModalProps> = (
   };
 
   const handleDownloadCorporatePDF = () => {
-    exportMonthlyDraftCorporatePDF(draftJSON);
+    exportMonthlyDraftCorporatePDF(draftJSON, lang);
   };
 
   const handleSaveToArchive = async () => {
@@ -339,7 +341,7 @@ export const MonthlyReportDraftModal: React.FC<MonthlyReportDraftModalProps> = (
                 <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
                   <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wide">Total Populasi</span>
                   <div className="text-2xl font-black text-slate-800 mt-1">{draftJSON.populasiSatwaLiar.totalPopulasiBulanan}</div>
-                  <span className="text-[10px] text-slate-500">Satwa teramati di airside</span>
+                  <span className="text-[10px] text-slate-500">Satwa teramati di area patroli WHU</span>
                 </div>
                 <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
                   <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wide">Pelumpuhan (Lethal)</span>

@@ -41,7 +41,7 @@ const ZONE_LABELS: Record<number, string> = {
   2: 'Zona 2 (Runway Tengah 07L/25R)',
   3: 'Zona 3 (Runway Utara 06/24)',
   4: 'Zona 4 (Taxiway West/East & Apron)',
-  5: 'Zona 5 (Area Penunjang & Drainase Airside)',
+  5: 'Zona 5 (Area Penunjang & Drainase Operasional)',
   6: 'Zona 6 (Terminal, Kargo & Buffer)'
 };
 

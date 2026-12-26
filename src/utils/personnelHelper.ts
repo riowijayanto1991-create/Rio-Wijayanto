@@ -114,3 +114,31 @@ export const lookupPersonnelNip = (name?: string, fallbackRole?: 'supervisor' | 
   if (fallbackRole === 'receiver') return '20244166';   // MOHAMAD DANIL
   return '20243777';                                   // RIO WIJAYANTO
 };
+
+/**
+ * Looks up NIP strictly from OFFICIAL_PERSONNEL_LIST without falling back to a hardcoded default officer.
+ */
+export const findExactPersonnelNip = (name?: string): string | undefined => {
+  if (!name || !name.trim()) return undefined;
+  const clean = name.trim().toUpperCase();
+  const exact = OFFICIAL_PERSONNEL_LIST.find((p) => p.name.toUpperCase() === clean);
+  if (exact) return exact.nip;
+  const partial = OFFICIAL_PERSONNEL_LIST.find(
+    (p) => clean.includes(p.name.toUpperCase()) || p.name.toUpperCase().includes(clean)
+  );
+  return partial?.nip;
+};
+
+/**
+ * Extracts display name and optional inline NIP from strings like "NURJAYA (20242880)".
+ */
+export const parseNameAndNip = (raw?: string): { name: string; nip?: string } => {
+  const clean = (raw || '').trim();
+  if (!clean) return { name: '' };
+  const match = clean.match(/^(.*?)\s*\((?:NIP[.:]?\s*)?([A-Za-z0-9./-]{3,})\)\s*$/i);
+  if (match) {
+    return { name: match[1].trim(), nip: match[2].trim() };
+  }
+  return { name: clean, nip: findExactPersonnelNip(clean) };
+};
+

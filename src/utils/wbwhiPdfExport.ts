@@ -6,11 +6,13 @@
  * Asia/Jakarta timestamps, data-staleness disclosures, and non-causal correlation wording.
  */
 
-import jsPDF from 'jspdf';
+import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { WbwhiAnalyticsSummaryResponse, WbwhiOperationalBriefingResponse } from '../types/wbwhi';
 import { getAirsideSafetySealDataUrl, getSoekarnoHattaLogoDataUrl } from './airportAssets';
 import { finalizeCorporatePages, toAsciiPdfSafe } from './corporatePdfReport';
+import { getRuntimeKopNamaDivisi } from './corporateTextRules';
+import { fmtDec, fmtInt } from './numberFormat';
 
 const WBWHI_TABLE_MARGIN = { top: 21, right: 14, bottom: 19, left: 14 };
 
@@ -42,14 +44,14 @@ function drawSectionHeading(doc: jsPDF, y: number, title: string): number {
 
 function fmtNum(val: number | null | undefined, unit: string = '', decimals: number = 1): string {
   if (val === null || val === undefined || !Number.isFinite(val)) return 'N/A';
-  const rounded = decimals === 0 ? Math.round(val).toString() : val.toFixed(decimals);
+  const rounded = decimals === 0 ? fmtInt(Math.round(val), 'id') : fmtDec(val, decimals, 'id');
   return unit ? `${rounded} ${unit}` : rounded;
 }
 
-export function exportWbwhiAnalyticsPdf(
+export function buildWbwhiAnalyticsPdfDocument(
   analytics: WbwhiAnalyticsSummaryResponse,
   options?: { periodLabel?: string; operatorName?: string }
-): void {
+): jsPDF {
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
   const pageWidth = doc.internal.pageSize.getWidth();
 
@@ -85,7 +87,7 @@ export function exportWbwhiAnalyticsPdf(
   y += 5.2;
   doc.setFontSize(8.2);
   doc.setTextColor(51, 65, 85);
-  doc.text('AIRPORT OPERATION, SAFETY & ARFF DIVISION - CGK / WIII', pageWidth / 2, y, { align: 'center' });
+  doc.text(`${getRuntimeKopNamaDivisi().toUpperCase()} - CGK / WIII`, pageWidth / 2, y, { align: 'center' });
 
   y += 4.2;
   doc.setFontSize(7.6);
@@ -161,21 +163,21 @@ export function exportWbwhiAnalyticsPdf(
       ],
       [
         'Total Kejadian Satwa (Evaluasi)',
-        `${analytics.kpis.totalEvents} laporan (${analytics.kpis.totalIndividuals.toLocaleString('id-ID')} ekor)`,
+        `${fmtInt(analytics.kpis.totalEvents, 'id')} laporan (${fmtInt(analytics.kpis.totalIndividuals, 'id')} ekor)`,
         'Angin Rata-rata & Hujan Kumulatif',
-        `${fmtNum(analytics.kpis.avgWindKt, 'kt', 1)} · Hujan ${analytics.kpis.cumulativeRainfallMm.toFixed(1)} mm`
+        `${fmtNum(analytics.kpis.avgWindKt, 'kt', 1)} · Hujan ${fmtNum(analytics.kpis.cumulativeRainfallMm, 'mm', 1)}`
       ],
       [
         'Insiden Wildlife Strike (WSR)',
-        `${analytics.kpis.totalStrikes} kejadian`,
+        `${fmtInt(analytics.kpis.totalStrikes, 'id')} kejadian`,
         'Visibilitas Min & Kejadian TS',
-        `${fmtNum(analytics.kpis.minVisibilityM, 'm', 0)} · ${analytics.kpis.thunderstormObsCount} obs TS`
+        `${fmtNum(analytics.kpis.minVisibilityM, 'm', 0)} · ${fmtInt(analytics.kpis.thunderstormObsCount, 'id')} obs TS`
       ],
       [
         'Event Tertaut Cuaca (Window ±90m)',
-        `${analytics.dataQuality.matchedWeatherEvents}/${analytics.dataQuality.totalEventsEvaluated} (${analytics.dataQuality.matchedActualCount} METAR, ${analytics.dataQuality.matchedModelCount} NWP)`,
+        `${fmtInt(analytics.dataQuality.matchedWeatherEvents, 'id')}/${fmtInt(analytics.dataQuality.totalEventsEvaluated, 'id')} (${fmtInt(analytics.dataQuality.matchedActualCount, 'id')} METAR, ${fmtInt(analytics.dataQuality.matchedModelCount, 'id')} NWP)`,
         'Cakupan Koordinat Peta GIS',
-        `${analytics.dataQuality.mappedGeoCount} titik valid (${analytics.dataQuality.unmappedGeoCount} tanpa GPS)`
+        `${fmtInt(analytics.dataQuality.mappedGeoCount, 'id')} titik valid (${fmtInt(analytics.dataQuality.unmappedGeoCount, 'id')} tanpa GPS)`
       ]
     ],
     styles: { fontSize: 7.4, cellPadding: 2.2, textColor: [30, 41, 59] },
@@ -194,11 +196,11 @@ export function exportWbwhiAnalyticsPdf(
     body: analytics.runwayExposure.map((r) => [
       `${r.runwayId}\n(${r.trueBearings})`,
       fmtNum(r.currentHeadwindKt, 'kt', 1),
-      r.currentCrosswindKt !== null ? `${r.currentCrosswindKt.toFixed(1)} kt (${r.crosswindFrom || '-'})` : 'N/A',
+      r.currentCrosswindKt !== null ? `${fmtDec(r.currentCrosswindKt, 1, 'id')} kt (${r.crosswindFrom || '-'})` : 'N/A',
       r.windStatus,
-      String(r.historicalHighWindEvents),
-      String(r.wildlifeEventsNearRunway),
-      String(r.strikesOnRunway)
+      fmtInt(r.historicalHighWindEvents, 'id'),
+      fmtInt(r.wildlifeEventsNearRunway, 'id'),
+      fmtInt(r.strikesOnRunway, 'id')
     ]),
     styles: { fontSize: 7.2, cellPadding: 2.0, textColor: [30, 41, 59] },
     headStyles: { fillColor: [241, 245, 249], textColor: [15, 23, 42], fontStyle: 'bold' },
@@ -208,7 +210,7 @@ export function exportWbwhiAnalyticsPdf(
   y = (doc.lastAutoTable?.finalY ?? y + 28) + 5;
 
   // Section 3: Zone 1-6 x Weather Matrix
-  y = drawSectionHeading(doc, y, '3. MATRIKS ZONA 1–6 AIRSIDE TERHADAP KONDISI METEOROLOGI');
+  y = drawSectionHeading(doc, y, '3. MATRIKS ZONA 1–6 AREA PATROLI WHU TERHADAP KONDISI METEOROLOGI');
   autoTable(doc, {
     startY: y,
     theme: 'grid',
@@ -249,9 +251,9 @@ export function exportWbwhiAnalyticsPdf(
     head: [['Parameter Meteorologi', 'Sampel (n)', 'Pearson r', 'Spearman rho', 'Kecukupan Sampel', 'Rata-rata Saat Kejadian']],
     body: analytics.topCorrelations.map((c) => [
       c.label,
-      String(c.sampleSize),
-      c.eventPearsonR !== null ? c.eventPearsonR.toFixed(3) : 'N/A',
-      c.eventSpearmanRho !== null ? c.eventSpearmanRho.toFixed(3) : 'N/A',
+      fmtInt(c.sampleSize, 'id'),
+      c.eventPearsonR !== null ? fmtDec(c.eventPearsonR, 3, 'id') : 'N/A',
+      c.eventSpearmanRho !== null ? fmtDec(c.eventSpearmanRho, 3, 'id') : 'N/A',
       c.sufficiency,
       fmtNum(c.meanAtEvents, c.unit, 1)
     ]),
@@ -296,7 +298,7 @@ export function exportWbwhiAnalyticsPdf(
     body: [
       ...analytics.executiveNarratives.map((line, i) => [`${i + 1}. ${line}`]),
       [
-        'Atribusi Data: Observasi aktual mengutamakan METAR resmi Bandara Soekarno-Hatta (WIII) via AviationWeather.gov/NOAA. Parameter model tambahan dan histori per jam menggunakan Open-Meteo NWP pada koordinat ARP WIII (-6.1256, 106.6559). Korelasi statistik bersifat asosiatif dan memerlukan verifikasi lapangan WHU.'
+        `Atribusi Data: Observasi aktual mengutamakan METAR resmi Bandara Soekarno-Hatta (WIII) via AviationWeather.gov/NOAA. Parameter model tambahan dan histori per jam menggunakan Open-Meteo NWP pada koordinat ARP WIII (${fmtDec(-6.1256, 4, 'id')}, ${fmtDec(106.6559, 4, 'id')}). Korelasi statistik bersifat asosiatif dan memerlukan verifikasi lapangan WHU.`
       ]
     ],
     styles: { fontSize: 7.2, cellPadding: 2.3, textColor: [30, 41, 59], overflow: 'linebreak' },
@@ -308,6 +310,14 @@ export function exportWbwhiAnalyticsPdf(
     'ANALITIK CUACA & BAHAYA SATWA (WBWHI WIII)',
     `WBWHI-WIII-${analytics.filtersApplied.days || 'ALL'}`
   );
+  return doc;
+}
+
+export function exportWbwhiAnalyticsPdf(
+  analytics: WbwhiAnalyticsSummaryResponse,
+  options?: { periodLabel?: string; operatorName?: string }
+): void {
+  const doc = buildWbwhiAnalyticsPdfDocument(analytics, options);
   const stamp = new Date().toISOString().slice(0, 10);
   doc.save(`WBWHI_Analytics_WIII_${stamp}.pdf`);
 }

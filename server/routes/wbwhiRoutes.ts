@@ -54,7 +54,7 @@ wbwhiRouter.get(
       res.json(summary);
     } catch (err: any) {
       console.error('Error in GET /api/wbwhi/weather/summary:', err);
-      res.status(500).json({ error: 'Gagal memuat ringkasan meteorologi WBWHI' });
+      res.status(500).json({ errorCode: 'WBWHI_ERROR', error: 'Gagal memuat ringkasan meteorologi WBWHI' });
     }
   }
 );
@@ -96,7 +96,7 @@ wbwhiRouter.get(
       });
     } catch (err: any) {
       console.error('Error in GET /api/wbwhi/weather/observations:', err);
-      res.status(500).json({ error: 'Gagal memuat riwayat observasi cuaca' });
+      res.status(500).json({ errorCode: 'WBWHI_ERROR', error: 'Gagal memuat riwayat observasi cuaca' });
     }
   }
 );
@@ -136,7 +136,7 @@ wbwhiRouter.get(
       });
     } catch (err: any) {
       console.error('Error in GET /api/wbwhi/weather/forecasts:', err);
-      res.status(500).json({ error: 'Gagal memuat data prakiraan cuaca' });
+      res.status(500).json({ errorCode: 'WBWHI_ERROR', error: 'Gagal memuat data prakiraan cuaca' });
     }
   }
 );
@@ -159,7 +159,7 @@ wbwhiRouter.get(
       });
     } catch (err: any) {
       console.error('Error in GET /api/wbwhi/weather/sources:', err);
-      res.status(500).json({ error: 'Gagal memuat status sumber data cuaca' });
+      res.status(500).json({ errorCode: 'WBWHI_ERROR', error: 'Gagal memuat status sumber data cuaca' });
     }
   }
 );
@@ -225,6 +225,7 @@ wbwhiRouter.put(
 
       if (!canConfigure) {
         return res.status(403).json({
+          errorCode: 'AUTH_FORBIDDEN',
           error: 'Akses Ditolak (403 Forbidden)',
           message: 'Hanya SuperAdmin atau AirportAdmin yang dapat mengubah konfigurasi sumber data WBWHI.'
         });
@@ -290,11 +291,13 @@ wbwhiRouter.post(
       const incoming = body && Array.isArray(body.events) ? body.events : null;
       if (!incoming) {
         return res.status(400).json({
+          errorCode: 'VALIDATION_REQUIRED',
           error: 'Format payload tidak valid. Properti events (array) wajib disertakan.'
         });
       }
       if (incoming.length > 5000) {
         return res.status(400).json({
+          errorCode: 'VALIDATION_REQUIRED',
           error: 'Jumlah event per sinkronisasi maksimal 5.000 baris.'
         });
       }

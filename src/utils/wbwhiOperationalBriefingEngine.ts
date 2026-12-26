@@ -37,6 +37,12 @@ export interface FormWeatherSuggestion {
   cuaca: Cuaca;
   suhu: string;
   visibilityText: string;
+  arahAngin: string;
+  variasiArahAngin: string;
+  kecepatanAngin: string;
+  awan: string;
+  fenomenaCuaca: string;
+  jamMetar: string;
   runwayConditionHint: string;
   sourceLabel: string;
   dataType: 'ACTUAL_OBSERVATION' | 'MODEL_OBSERVATION';
@@ -46,7 +52,7 @@ export interface FormWeatherSuggestion {
 }
 
 /**
- * Deterministically maps a real WBWHI WeatherObservationRecord into WHU form fields (Cuaca, Suhu, Visibility).
+ * Deterministically maps a real WBWHI WeatherObservationRecord into WHU form fields (Cuaca, Suhu, Visibility, Wind, Cloud, METAR time).
  * Returns null if observation is missing so callers never fabricate defaults.
  */
 export function mapWeatherObservationToFormFields(
@@ -58,6 +64,7 @@ export function mapWeatherObservationToFormFields(
   const rain = obs.rainfallMm;
   const vis = obs.visibilityM;
   const oktas = obs.cloudCoverageOktas;
+  const raw = (obs.rawReport || '').toUpperCase();
 
   let cuaca: Cuaca = 'Cerah';
   if (obs.thunderstorm || (rain !== null && rain >= 5) || wx.includes('+RA') || wx.includes('TS')) {
@@ -86,6 +93,42 @@ export function mapWeatherObservationToFormFields(
     visibilityText = vis >= 10000 ? '> 10 km' : vis >= 1000 ? `${(vis / 1000).toFixed(1)} km (${Math.round(vis)} m)` : `${Math.round(vis)} m`;
   }
 
+  // Extract wind direction, variable wind sector (e.g. 240V300 or VRB), speed & clouds from observation/rawReport
+  let arahAngin = '';
+  if (raw.includes('VRB')) {
+    arahAngin = 'VRB (Variabel)';
+  } else if (obs.windSpeedKt === 0) {
+    arahAngin = 'CALM (000°)';
+  } else if (obs.windDirectionDeg !== null && Number.isFinite(obs.windDirectionDeg)) {
+    arahAngin = `${String(Math.round(obs.windDirectionDeg)).padStart(3, '0')}°${obs.windDirectionCardinal ? ` (${obs.windDirectionCardinal})` : ''}`;
+  } else if (obs.windDirectionCardinal) {
+    arahAngin = obs.windDirectionCardinal;
+  }
+
+  const varMatch = raw.match(/\b(\d{3}V\d{3})\b/);
+  const variasiArahAngin = varMatch ? varMatch[1] : raw.includes('VRB') ? 'VRB' : 'Tidak ada';
+
+  const kecepatanAngin =
+    obs.windSpeedKt !== null && Number.isFinite(obs.windSpeedKt)
+      ? `${Math.round(obs.windSpeedKt)} kt${obs.windGustKt ? ` (gust ${Math.round(obs.windGustKt)} kt)` : ''}`
+      : '';
+
+  const cloudMatches = raw.match(/\b(FEW|SCT|BKN|OVC|VV)\d{3}(?:CB|TCU)?\b/g);
+  const awan = cloudMatches && cloudMatches.length > 0
+    ? cloudMatches.join(', ')
+    : raw.includes('CAVOK')
+    ? 'CAVOK (Tidak ada awan signifikan < 5000 ft)'
+    : raw.includes('NSC') || raw.includes('NCD')
+    ? 'NSC (No Significant Cloud)'
+    : oktas !== null && Number.isFinite(oktas)
+    ? `${oktas}/8 okta`
+    : '';
+
+  const fenomenaCuaca = (obs.weatherPhenomena || '').trim() || obs.weatherDescription || 'Nihil';
+
+  const timeMatch = (obs.observationTimestampWib || '').match(/(\d{1,2}:\d{2})/);
+  const jamMetar = timeMatch ? `${timeMatch[1]} WIB` : (obs.observationTimestampWib || '');
+
   const runwayConditionHint =
     obs.thunderstorm || (rain !== null && rain >= 0.5)
       ? 'Basah / Waspada Genangan Strip'
@@ -102,6 +145,12 @@ export function mapWeatherObservationToFormFields(
     cuaca,
     suhu,
     visibilityText,
+    arahAngin,
+    variasiArahAngin,
+    kecepatanAngin,
+    awan,
+    fenomenaCuaca,
+    jamMetar,
     runwayConditionHint,
     sourceLabel: obs.source === 'METAR_WIII' ? 'METAR WIII (Aktual)' : 'Open-Meteo (Model Suplemen)',
     dataType: obs.dataType,

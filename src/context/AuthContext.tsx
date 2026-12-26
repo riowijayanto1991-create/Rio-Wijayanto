@@ -13,6 +13,8 @@ import { auth, BOOTSTRAP_ADMIN_EMAIL, DEFAULT_AIRPORT_ID } from '../lib/firebase
 import { UserRole, Permission, AllowlistUserEntry } from '../types/security';
 import { clearOperationalLocalCache, getAllowlistProfileByEmail } from '../services/firestoreService';
 import { recordAuditEvent } from '../services/auditService';
+import { isJsonApiResponse } from '../utils/apiClient';
+import { getDeviceStoredLanguage, translateErrorCodeStatic } from '../i18n/translator';
 
 export interface AuthUser {
   id: string;
@@ -117,34 +119,57 @@ function inferTestAccountFlag(emailLower: string, allowlistFlag?: boolean): bool
 }
 
 function mapFirebaseErrorMessage(err: any): string {
+  const lang = getDeviceStoredLanguage();
   const code = String(err?.code || '');
   switch (code) {
     case 'auth/invalid-credential':
     case 'auth/wrong-password':
     case 'auth/user-not-found':
-      return 'Email atau kata sandi salah. Pastikan akun Anda sudah terdaftar oleh Administrator.';
-    case 'auth/invalid-email':
-      return 'Format alamat email tidak valid.';
-    case 'auth/too-many-requests':
-      return 'Terlalu banyak percobaan login gagal. Silakan tunggu beberapa menit lalu coba lagi.';
-    case 'auth/popup-closed-by-user':
-      return 'Jendela login Google ditutup sebelum proses selesai.';
-    case 'auth/popup-blocked':
-      return 'Popup login diblokir oleh browser. Izinkan popup untuk situs ini lalu coba lagi.';
-    case 'auth/network-request-failed':
-      return 'Tidak ada koneksi internet. Periksa sinyal Anda lalu coba lagi.';
     case 'auth/user-disabled':
-      return 'Akun ini telah dinonaktifkan. Hubungi Administrator WHU.';
+    case 'auth/invalid-email':
+    case 'AUTH_LOGIN_FAILED':
+      return translateErrorCodeStatic(lang, 'AUTH_LOGIN_FAILED');
+    case 'auth/too-many-requests':
+      return translateErrorCodeStatic(lang, 'AUTH_TOO_MANY_REQUESTS');
+    case 'auth/popup-closed-by-user':
+      return translateErrorCodeStatic(lang, 'AUTH_POPUP_CLOSED');
+    case 'auth/popup-blocked':
+      return translateErrorCodeStatic(lang, 'AUTH_POPUP_BLOCKED');
+    case 'auth/network-request-failed':
+      return translateErrorCodeStatic(lang, 'AUTH_NETWORK_ERROR');
     case 'auth/unauthorized-domain':
-      return `Domain ${typeof window !== 'undefined' ? window.location.hostname : 'ini'} belum ditambahkan ke Authorized Domains di Firebase Console (Authentication -> Settings).`;
+      return translateErrorCodeStatic(lang, 'AUTH_UNAUTHORIZED_DOMAIN');
     case 'auth/operation-not-allowed':
-      return 'Metode login Email/Kata Sandi belum diaktifkan di Firebase Console (Authentication -> Sign-in method).';
+      return translateErrorCodeStatic(lang, 'AUTH_OPERATION_NOT_ALLOWED');
     default:
-      return err?.message || 'Gagal melakukan autentikasi. Silakan coba lagi.';
+      if (err?.message && (err.message === translateErrorCodeStatic('id', 'AUTH_LOGIN_FAILED') || err.message === translateErrorCodeStatic('en', 'AUTH_LOGIN_FAILED'))) {
+        return err.message;
+      }
+      return translateErrorCodeStatic(lang, 'AUTH_LOGIN_FAILED');
   }
 }
 
 const LOGIN_ALIAS_STORAGE_KEY = 'whu_login_aliases_v1';
+const AUTH_INIT_FAILSAFE_MS = 5000;
+const AUTH_NETWORK_STEP_TIMEOUT_MS = 6000;
+
+function withTimeout<T>(promise: Promise<T>, ms: number, timeoutMessage: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = window.setTimeout(() => {
+      reject(new Error(timeoutMessage));
+    }, ms);
+    promise.then(
+      (value) => {
+        window.clearTimeout(timer);
+        resolve(value);
+      },
+      (err) => {
+        window.clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
+}
 
 function normalizeAliasKey(raw: string): string {
   return String(raw || '').trim().toLowerCase();
@@ -198,28 +223,36 @@ function lookupLocalLoginAlias(identifier: string): string | null {
 }
 
 async function resolveIdentifierToEmail(rawInput: string): Promise<string> {
+  const lang = getDeviceStoredLanguage();
   const trimmed = String(rawInput || '').trim();
   if (!trimmed) {
-    throw new Error('Harap masukkan NIK, username, atau email terdaftar Anda.');
+    throw new Error(translateErrorCodeStatic(lang, 'AUTH_MISSING_CREDENTIALS'));
   }
   if (trimmed.includes('@')) {
     return trimmed.toLowerCase();
   }
 
   try {
-    const res = await fetch('/api/auth/resolve-identifier', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ identifier: trimmed })
-    });
-    if (res.ok) {
-      const data = await res.json();
-      if (data?.email) {
-        return String(data.email).trim().toLowerCase();
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = controller ? window.setTimeout(() => controller.abort(), 5000) : undefined;
+    try {
+      const res = await fetch('/api/auth/resolve-identifier', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ identifier: trimmed }),
+        signal: controller?.signal
+      });
+      if (res.ok && isJsonApiResponse(res)) {
+        const data = await res.json();
+        if (data?.email) {
+          return String(data.email).trim().toLowerCase();
+        }
       }
+    } finally {
+      if (timer !== undefined) window.clearTimeout(timer);
     }
   } catch {
-    // Offline or server unreachable — fall through to local device alias cache
+    // Offline or static hosting — fall through to local device alias cache
   }
 
   const localMatch = lookupLocalLoginAlias(trimmed);
@@ -227,9 +260,7 @@ async function resolveIdentifierToEmail(rawInput: string): Promise<string> {
     return localMatch;
   }
 
-  throw new Error(
-    'NIK atau username belum ditemukan. Untuk login pertama kali di perangkat baru, masuk dengan alamat Email terdaftar Anda atau minta Admin menyinkronkan daftar pengguna.'
-  );
+  throw new Error(translateErrorCodeStatic(lang, 'AUTH_LOGIN_FAILED'));
 }
 
 function isSameAuthUser(a: AuthUser | null, b: AuthUser | null): boolean {
@@ -307,9 +338,10 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   }, []);
 
   const resolveAllowlistedUser = useCallback(async (fbUser: FirebaseUser): Promise<AuthUser | null> => {
+    const lang = getDeviceStoredLanguage();
     const emailLower = (fbUser.email || '').trim().toLowerCase();
     if (!emailLower) {
-      await performFullSignOut('Akun tidak memiliki alamat email yang valid.');
+      await performFullSignOut(translateErrorCodeStatic(lang, 'AUTH_LOGIN_FAILED'));
       return null;
     }
 
@@ -328,16 +360,18 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     let allowEntry: AllowlistUserEntry | null = null;
 
     try {
-      allowEntry = await getAllowlistProfileByEmail(emailLower);
+      allowEntry = await withTimeout(
+        getAllowlistProfileByEmail(emailLower),
+        AUTH_NETWORK_STEP_TIMEOUT_MS,
+        'offline_timeout'
+      );
     } catch (err: any) {
       if (!isBootstrapAdmin) {
         const errMsg = String(err?.message || '').toLowerCase();
-        if (errMsg.includes('offline') || errMsg.includes('unavailable')) {
-          throw new Error('Tidak ada sinyal untuk memverifikasi izin akun Anda.');
+        if (errMsg.includes('offline') || errMsg.includes('unavailable') || errMsg.includes('timeout')) {
+          throw new Error(translateErrorCodeStatic(lang, 'API_OFFLINE'));
         }
-        await performFullSignOut(
-          'Akses ditolak. Akun Anda tidak terdaftar pada daftar izin Administrator WHU.'
-        );
+        await performFullSignOut(translateErrorCodeStatic(lang, 'AUTH_LOGIN_FAILED'));
         return null;
       }
     }
@@ -345,8 +379,8 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     if (!isBootstrapAdmin && (!allowEntry || !allowEntry.isActive)) {
       await performFullSignOut(
         allowEntry && !allowEntry.isActive
-          ? 'Akun Anda sedang dinonaktifkan oleh Administrator WHU.'
-          : 'Akses ditolak. Email Anda belum didaftarkan oleh Administrator WHU (pendaftaran mandiri dinonaktifkan).'
+          ? translateErrorCodeStatic(lang, 'AUTH_ACCOUNT_NOT_ACTIVATED')
+          : translateErrorCodeStatic(lang, 'AUTH_LOGIN_FAILED')
       );
       return null;
     }
@@ -377,8 +411,18 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       authMethod: 'firebase'
     };
 
-    const idToken = await fbUser.getIdToken(false);
-    if (sessionTokenRef.current !== idToken) {
+    let idToken = '';
+    try {
+      idToken = await withTimeout(
+        fbUser.getIdToken(false),
+        AUTH_NETWORK_STEP_TIMEOUT_MS,
+        'ID_TOKEN_TIMEOUT'
+      );
+    } catch {
+      idToken = sessionTokenRef.current || '';
+    }
+
+    if (idToken && sessionTokenRef.current !== idToken) {
       sessionTokenRef.current = idToken;
       setSessionToken(idToken);
     }
@@ -402,45 +446,63 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     const sessionKey = `${fbUser.uid}:${effectiveRole}`;
     if (loggedLoginUidRef.current !== sessionKey) {
       loggedLoginUidRef.current = sessionKey;
-      await recordAuditEvent({
+      // Non-blocking audit record so slow Firestore/API never holds up login UI
+      void recordAuditEvent({
         action: 'LOGIN_SUCCESS',
         entityType: 'SESSION',
         entityId: fbUser.uid,
         actorRole: effectiveRole,
         details: `Login terverifikasi sebagai ${resolved.role}${resolved.isTestAccount ? ' [AKUN UJI]' : ''}`,
         result: 'SUCCESS'
-      });
+      }).catch(() => {});
     }
 
-    // Fetch system security summary & register self login alias once per session
-    if (syncedMetaUidRef.current !== sessionKey) {
+    // Fetch system security summary & register self login alias in background (never block auth loading gate)
+    if (idToken && syncedMetaUidRef.current !== sessionKey) {
       syncedMetaUidRef.current = sessionKey;
-      try {
-        const res = await fetch('/api/auth/me', {
-          headers: {
-            Authorization: `Bearer ${idToken}`,
-            'X-Airport-Id': DEFAULT_AIRPORT_ID
+      void (async () => {
+        try {
+          const meController = typeof AbortController !== 'undefined' ? new AbortController() : null;
+          const meTimer = meController ? window.setTimeout(() => meController.abort(), AUTH_NETWORK_STEP_TIMEOUT_MS) : undefined;
+          try {
+            const res = await fetch('/api/auth/me', {
+              headers: {
+                Authorization: `Bearer ${idToken}`,
+                'X-Airport-Id': DEFAULT_AIRPORT_ID
+              },
+              signal: meController?.signal
+            });
+            if (res.ok && isJsonApiResponse(res)) {
+              const data = await res.json();
+              if (data?.systemSecurity) {
+                setActiveSuperAdmins(data.systemSecurity.activeSuperAdmins ?? 1);
+                setSuperAdminWarning(data.systemSecurity.superAdminWarning ?? null);
+              }
+            }
+          } finally {
+            if (meTimer !== undefined) window.clearTimeout(meTimer);
           }
-        });
-        if (res.ok) {
-          const data = await res.json();
-          if (data?.systemSecurity) {
-            setActiveSuperAdmins(data.systemSecurity.activeSuperAdmins ?? 1);
-            setSuperAdminWarning(data.systemSecurity.superAdminWarning ?? null);
+
+          const syncController = typeof AbortController !== 'undefined' ? new AbortController() : null;
+          const syncTimer = syncController ? window.setTimeout(() => syncController.abort(), AUTH_NETWORK_STEP_TIMEOUT_MS) : undefined;
+          try {
+            await fetch('/api/auth/sync-login-aliases', {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${idToken}`,
+                'X-Airport-Id': DEFAULT_AIRPORT_ID
+              },
+              body: JSON.stringify({}),
+              signal: syncController?.signal
+            });
+          } finally {
+            if (syncTimer !== undefined) window.clearTimeout(syncTimer);
           }
+        } catch {
+          // Ignore offline warning
         }
-        await fetch('/api/auth/sync-login-aliases', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${idToken}`,
-            'X-Airport-Id': DEFAULT_AIRPORT_ID
-          },
-          body: JSON.stringify({})
-        }).catch(() => {});
-      } catch {
-        // Ignore offline warning
-      }
+      })();
     }
 
     return resolved;
@@ -448,6 +510,15 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
 
   useEffect(() => {
     let active = true;
+
+    // Failsafe guard: never trap the user on the initial splash spinner if Firebase Auth initialization stalls
+    const failsafeTimer = window.setTimeout(() => {
+      if (active && !initialAuthResolvedRef.current) {
+        initialAuthResolvedRef.current = true;
+        setIsAuthLoading(false);
+      }
+    }, AUTH_INIT_FAILSAFE_MS);
+
     const unsubscribe = onAuthStateChanged(auth, async (fbUser) => {
       if (!active) return;
       if (!initialAuthResolvedRef.current) {
@@ -473,6 +544,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         setCurrentUser(null);
         setSessionToken(null);
       } finally {
+        window.clearTimeout(failsafeTimer);
         if (active) {
           initialAuthResolvedRef.current = true;
           setIsAuthLoading(false);
@@ -482,6 +554,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
 
     return () => {
       active = false;
+      window.clearTimeout(failsafeTimer);
       unsubscribe();
     };
   }, [resolveAllowlistedUser]);
@@ -489,9 +562,10 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   // Listen for session-expired events from apiClient
   useEffect(() => {
     const handleExpired = (e: Event) => {
-      const custom = e as CustomEvent<{ message?: string }>;
+      const lang = getDeviceStoredLanguage();
+      const custom = e as CustomEvent<{ message?: string; errorCode?: string }>;
       void performFullSignOut(
-        custom.detail?.message || 'Sesi Anda telah kedaluwarsa. Silakan masuk kembali.',
+        custom.detail?.message || translateErrorCodeStatic(lang, custom.detail?.errorCode || 'AUTH_SESSION_EXPIRED'),
         'SESSION_EXPIRED'
       );
     };
@@ -516,8 +590,9 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
 
     const interval = window.setInterval(async () => {
       if (Date.now() - lastActivityRef.current > IDLE_TIMEOUT_MS) {
+        const lang = getDeviceStoredLanguage();
         await performFullSignOut(
-          'Sesi berakhir otomatis karena tidak ada aktivitas selama 30 menit. Silakan login kembali.',
+          translateErrorCodeStatic(lang, 'AUTH_IDLE_TIMEOUT'),
           'SESSION_IDLE_TIMEOUT'
         );
         return;
@@ -538,44 +613,62 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   }, [currentUser?.id, performFullSignOut, resolveAllowlistedUser]);
 
   const signInWithEmail = async (identifierOrEmail: string, password: string) => {
+    const lang = getDeviceStoredLanguage();
     setAuthBannerMessage(null);
+    if (!identifierOrEmail.trim() || !password) {
+      throw new Error(translateErrorCodeStatic(lang, 'AUTH_MISSING_CREDENTIALS'));
+    }
+
     let resolvedEmail: string;
     try {
       resolvedEmail = await resolveIdentifierToEmail(identifierOrEmail);
-    } catch (resolveErr: any) {
-      throw new Error(resolveErr?.message || 'NIK, username, atau email tidak dikenali.');
+    } catch {
+      throw new Error(translateErrorCodeStatic(lang, 'AUTH_LOGIN_FAILED'));
     }
 
     try {
       const cred = await signInWithEmailAndPassword(auth, resolvedEmail, password);
       if (!cred.user.emailVerified) {
         setPendingVerificationEmail((cred.user.email || resolvedEmail).toLowerCase());
-        throw new Error('Email Anda belum diverifikasi. Periksa kotak masuk email Anda atau kirim ulang tautan verifikasi.');
+        throw Object.assign(new Error(translateErrorCodeStatic(lang, 'AUTH_EMAIL_UNVERIFIED')), {
+          isVerificationPending: true
+        });
       }
-      await resolveAllowlistedUser(cred.user);
+      const allowedUser = await resolveAllowlistedUser(cred.user);
+      if (!allowedUser) {
+        throw new Error(translateErrorCodeStatic(lang, 'AUTH_LOGIN_FAILED'));
+      }
     } catch (err: any) {
+      if (err?.isVerificationPending) {
+        throw err;
+      }
       throw new Error(mapFirebaseErrorMessage(err));
     }
   };
 
   const signInWithGoogle = async () => {
+    const lang = getDeviceStoredLanguage();
     setAuthBannerMessage(null);
     try {
       const provider = new GoogleAuthProvider();
       provider.setCustomParameters({ prompt: 'select_account' });
       const cred = await signInWithPopup(auth, provider);
-      await resolveAllowlistedUser(cred.user);
+      const allowedUser = await resolveAllowlistedUser(cred.user);
+      if (!allowedUser) {
+        throw new Error(translateErrorCodeStatic(lang, 'AUTH_LOGIN_FAILED'));
+      }
     } catch (err: any) {
       throw new Error(mapFirebaseErrorMessage(err));
     }
   };
 
   const sendPasswordReset = async (identifierOrEmail: string) => {
+    const lang = getDeviceStoredLanguage();
     let resolvedEmail: string;
     try {
       resolvedEmail = await resolveIdentifierToEmail(identifierOrEmail);
-    } catch (resolveErr: any) {
-      throw new Error(resolveErr?.message || 'NIK, username, atau email tidak ditemukan.');
+    } catch {
+      throw new Error(translateErrorCodeStatic(lang, 'AUTH_LOGIN_FAILED'));
     }
     try {
       await sendPasswordResetEmail(auth, resolvedEmail);
@@ -585,8 +678,9 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   };
 
   const resendVerificationEmail = async () => {
+    const lang = getDeviceStoredLanguage();
     if (!auth.currentUser) {
-      throw new Error('Silakan masuk terlebih dahulu sebelum mengirim ulang email verifikasi.');
+      throw new Error(translateErrorCodeStatic(lang, 'AUTH_NOT_AUTHENTICATED'));
     }
     try {
       await sendEmailVerification(auth.currentUser);

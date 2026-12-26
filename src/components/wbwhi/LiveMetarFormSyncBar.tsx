@@ -5,6 +5,8 @@ import {
   FormWeatherSuggestion,
   mapWeatherObservationToFormFields
 } from '../../utils/wbwhiOperationalBriefingEngine';
+import { useI18n } from '../../i18n/I18nContext';
+import { getDomainLabel } from '../../i18n/domainCodes';
 
 interface LiveMetarFormSyncBarProps {
   onApplyWeather: (suggestion: FormWeatherSuggestion) => void;
@@ -19,6 +21,7 @@ export const LiveMetarFormSyncBar: React.FC<LiveMetarFormSyncBarProps> = ({
   isEditMode = false,
   compact = false
 }) => {
+  const { lang, t } = useI18n();
   const [suggestion, setSuggestion] = useState<FormWeatherSuggestion | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
@@ -32,11 +35,11 @@ export const LiveMetarFormSyncBar: React.FC<LiveMetarFormSyncBarProps> = ({
       const chosen = summary.latestActualMetar || summary.latestModelObservation;
       setSuggestion(mapWeatherObservationToFormFields(chosen));
     } catch (err: any) {
-      setError(err?.message || 'Data cuaca WIII tidak tersedia');
+      setError(err?.message || t('forms.metarBar.unavailable'));
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [t]);
 
   useEffect(() => {
     loadWeather();
@@ -68,7 +71,7 @@ export const LiveMetarFormSyncBar: React.FC<LiveMetarFormSyncBarProps> = ({
         />
         <div className="min-w-0">
           {loading && !suggestion ? (
-            <span className="text-slate-500 dark:text-slate-400">Memuat observasi meteorologi WIII terbaru...</span>
+            <span className="text-slate-500 dark:text-slate-400">{t('forms.metarBar.loading')}</span>
           ) : error ? (
             <span className="text-amber-700 dark:text-amber-300 inline-flex items-center gap-1">
               <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
@@ -78,10 +81,14 @@ export const LiveMetarFormSyncBar: React.FC<LiveMetarFormSyncBarProps> = ({
             <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-slate-700 dark:text-slate-300">
               <span className="font-semibold text-slate-900 dark:text-white">{suggestion.sourceLabel}</span>
               <span aria-hidden="true">·</span>
-              <span className="font-mono tabular-nums">{suggestion.observationTimestampWib}</span>
+              <span className="font-mono tabular-nums">
+                {lang === 'en'
+                  ? suggestion.observationTimestampWib.replace(/\bWIB\b(?!\s*\(UTC\+7\))/g, 'WIB (UTC+7)')
+                  : suggestion.observationTimestampWib}
+              </span>
               <span aria-hidden="true">·</span>
               <span className="font-semibold">
-                {suggestion.cuaca} {suggestion.suhu ? `(${suggestion.suhu})` : ''}
+                {getDomainLabel('weather', suggestion.cuaca, lang)} {suggestion.suhu ? `(${suggestion.suhu})` : ''}
               </span>
               <span aria-hidden="true">·</span>
               <span className="font-mono tabular-nums">{suggestion.windSummary}</span>
@@ -94,13 +101,13 @@ export const LiveMetarFormSyncBar: React.FC<LiveMetarFormSyncBarProps> = ({
               {isEditMode && (
                 <>
                   <span aria-hidden="true">·</span>
-                  <span className="text-slate-500 dark:text-slate-400">Mode edit (klik hanya jika ingin memperbarui)</span>
+                  <span className="text-slate-500 dark:text-slate-400">{t('forms.metarBar.editHint')}</span>
                 </>
               )}
             </div>
           ) : (
             <span className="text-slate-500 dark:text-slate-400">
-              Belum ada observasi cuaca WIII tersimpan. Jalankan Refresh Data Cuaca terlebih dahulu.
+              {t('forms.metarBar.empty')}
             </span>
           )}
         </div>
@@ -111,7 +118,7 @@ export const LiveMetarFormSyncBar: React.FC<LiveMetarFormSyncBarProps> = ({
           type="button"
           onClick={loadWeather}
           disabled={loading}
-          title="Muat ulang pembacaan cuaca WIII"
+          title={t('forms.metarBar.reloadTitle')}
           className="p-1.5 rounded-md border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 cursor-pointer disabled:opacity-50"
         >
           <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
@@ -126,10 +133,10 @@ export const LiveMetarFormSyncBar: React.FC<LiveMetarFormSyncBarProps> = ({
           {applied ? (
             <>
               <Check className="w-3.5 h-3.5 shrink-0" />
-              <span>Diterapkan ke Form</span>
+              <span>{t('forms.metarBar.applied')}</span>
             </>
           ) : (
-            <span>Terapkan Cuaca Aktual WIII</span>
+            <span>{t('forms.metarBar.apply')}</span>
           )}
         </button>
       </div>

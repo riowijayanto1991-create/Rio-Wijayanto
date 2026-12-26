@@ -16,7 +16,11 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
   const [showGuideModal, setShowGuideModal] = useState<boolean>(false);
   const [isDismissed, setIsDismissed] = useState<boolean>(() => {
-    return sessionStorage.getItem('whu_pwa_banner_dismissed') === 'true';
+    try {
+      return sessionStorage.getItem('whu_pwa_banner_dismissed') === 'true';
+    } catch {
+      return false;
+    }
   });
 
   // If already running inside standalone installed app, do not show install prompt
@@ -46,7 +50,11 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
 
   const handleDismissBanner = () => {
     setIsDismissed(true);
-    sessionStorage.setItem('whu_pwa_banner_dismissed', 'true');
+    try {
+      sessionStorage.setItem('whu_pwa_banner_dismissed', 'true');
+    } catch {
+      // ignore storage errors
+    }
   };
 
   // Render Guide Modal
@@ -233,7 +241,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
 
     return (
       <>
-        <div className="md:hidden fixed bottom-3 left-3 right-3 z-40 bg-slate-900/95 backdrop-blur-md border border-sky-500/40 rounded-2xl p-3 shadow-2xl flex items-center justify-between space-x-3 animate-in slide-in-from-bottom duration-300">
+        <div className="md:hidden fixed bottom-20 left-3 right-3 z-40 bg-slate-900/95 backdrop-blur-md border border-sky-500/40 rounded-2xl p-3 shadow-2xl flex items-center justify-between space-x-3 animate-in slide-in-from-bottom duration-300">
           <div className="flex items-center space-x-2.5 min-w-0">
             <div className="w-9 h-9 rounded-xl bg-sky-500/20 border border-sky-400/30 flex items-center justify-center shrink-0">
               <Smartphone className="w-5 h-5 text-sky-400" />

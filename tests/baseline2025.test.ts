@@ -33,7 +33,8 @@ for (let i = BASELINE_2025_START_MONTH_INDEX; i < 12; i++) {
 const speciesStrikes2025Sum = BIRD_SPECIES_MASTER.reduce((sum, sp) => sum + sp.strikes2025, 0);
 assert.equal(speciesStrikes2025Sum, 29, 'BIRD_SPECIES_MASTER strikes2025 sum should equal 29 (Jul-Dec 2025)');
 
-// 3. compileMultiYearWildlifeMetrics with default initial documents produces accurate 2025 baseline
+// 3. INITIAL_MONTHLY_DOCUMENTS is empty (zero seed data) and compileMultiYearWildlifeMetrics still produces accurate 2025 baseline
+assert.equal(INITIAL_MONTHLY_DOCUMENTS.length, 0, 'INITIAL_MONTHLY_DOCUMENTS seed array must be empty');
 const analytics = compileMultiYearWildlifeMetrics([], [], [], INITIAL_MONTHLY_DOCUMENTS);
 assert.equal(analytics.data2025.length, 12);
 
@@ -56,7 +57,19 @@ assert.equal(analytics.yearlyTotals.year2025.strikeRate, 1.53);
 
 // 4. Stale Firestore 2025 seed stub cannot override official Jul-Dec 2025 baseline
 const staleSeedDoc: MonthlyReportDocument = {
-  ...INITIAL_MONTHLY_DOCUMENTS.find((d) => d.id === 'monthly-2025-12-001')!,
+  id: 'monthly-2025-12-001',
+  title: 'Stale Seed Stub Desember 2025',
+  periodeBulan: 'Desember',
+  periodeTahun: 2025,
+  kategoriLaporan: 'Laporan Bulanan Lengkap (Comprehensive WHMS)',
+  fileName: 'Seed_Des_2025.pdf',
+  fileType: 'pdf',
+  fileMime: 'application/pdf',
+  fileSize: 1024,
+  uploadedAt: '2026-01-02T00:00:00.000Z',
+  uploadedBy: 'Seed',
+  catatanRingkasan: 'Legacy seed stub',
+  statusVerifikasi: 'Arsip Resmi',
   totalStrikeBulanIni: 2,
   totalOccurrenceBulanIni: 9,
   totalSatwaBulanIni: 1680

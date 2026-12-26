@@ -1,3 +1,5 @@
+import type { SelectedRegulationRef } from './regulations';
+
 export type LikelihoodLetter = 'A' | 'B' | 'C' | 'D' | 'E';
 export type LikelihoodNumber = 1 | 2 | 3 | 4 | 5;
 
@@ -63,6 +65,7 @@ export interface WHMPSpecies {
   species_number?: number;
   common_name_id: string;
   common_name_en: string;
+  nama_inggris?: string;
   latin_name_as_written: string; // Exactly as written in WHMP document
   latin_name_corrected: string;  // Taxonomically validated name
   taxonomic_status: TaxonomicStatus;
@@ -115,6 +118,7 @@ export interface LikelihoodComputationConfig {
   approvedBy?: string;
   approvedAt?: string;
   approvalRemarks?: string;
+  dasarRujukan?: SelectedRegulationRef[];
 }
 
 export type ProposedSpeciesStatus = 'PROPOSED' | 'UNDER_REVIEW' | 'APPROVED' | 'REJECTED';

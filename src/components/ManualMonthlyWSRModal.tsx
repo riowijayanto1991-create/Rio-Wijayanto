@@ -16,10 +16,11 @@ import {
   Sparkles,
   ShieldAlert
 } from 'lucide-react';
-import { WildlifeStrikeReport, ManualMonthlyWSREntry } from '../types';
+import { WildlifeStrikeReport, ManualMonthlyWSREntry, StrikeDamageCategory } from '../types';
 import { 
   saveManualMonthlyWSRToFirestore, 
-  clearManualMonthlyWSRFromFirestore 
+  clearManualMonthlyWSRFromFirestore,
+  subscribeToExecutiveReportConfig
 } from '../services/firestoreService';
 import { getNormalizedMonthIndex } from '../utils/dateUtils';
 import {
@@ -27,6 +28,13 @@ import {
   BASELINE_2025_START_MONTH_INDEX
 } from '../data/wildlifePopulationAnalyticsData';
 import { useAuth } from '../context/AuthContext';
+import {
+  DEFAULT_DAMAGING_CATEGORIES,
+  isCategoryConsideredDamaging,
+  normalizeStrikeRateSettings,
+  resolveStrikeDamageCategory
+} from '../utils/strikeRateEngine';
+import { fmtDec, fmtInt } from '../utils/numberFormat';
 
 interface ManualMonthlyWSRModalProps {
   isOpen: boolean;
@@ -42,7 +50,7 @@ interface ManualMonthlyWSRModalProps {
 
 const MONTH_METADATA = [
   { index: 0, name: 'Januari', short: 'Jan', season: 'Musim Migrasi EAAF & Hujan Monsun', icon: '🌧️' },
-  { index: 1, name: 'Februari', short: 'Feb', season: 'Puncak Migrasi & Genangan Airside', icon: '🌊' },
+  { index: 1, name: 'Februari', short: 'Feb', season: 'Puncak Migrasi & Genangan Area Patroli', icon: '🌊' },
   { index: 2, name: 'Maret', short: 'Mar', season: 'Pancaroba Awal / Transisi', icon: '⛅' },
   { index: 3, name: 'April', short: 'Apr', season: 'Pancaroba / Serangga Rumput', icon: '🦗' },
   { index: 4, name: 'Mei', short: 'Mei', season: 'Musim Kemarau Awal', icon: '☀️' },
@@ -75,6 +83,16 @@ export const ManualMonthlyWSRModal: React.FC<ManualMonthlyWSRModalProps> = ({
   const [successToast, setSuccessToast] = useState<string | null>(null);
   const [errorToast, setErrorToast] = useState<string | null>(null);
   const [officerName, setOfficerName] = useState<string>(user?.fullName || 'Petugas Unit WHU');
+  const [damagingCategories, setDamagingCategories] = useState<StrikeDamageCategory[]>(DEFAULT_DAMAGING_CATEGORIES);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const unsub = subscribeToExecutiveReportConfig((cfg) => {
+      const settings = normalizeStrikeRateSettings(cfg?.strikeRateSettings);
+      setDamagingCategories(settings.damagingCategories);
+    });
+    return () => unsub();
+  }, [isOpen]);
 
   // Initialize or re-sync form data whenever modal opens or year / manualEntries change
   useEffect(() => {
@@ -86,7 +104,20 @@ export const ManualMonthlyWSRModal: React.FC<ManualMonthlyWSRModalProps> = ({
     MONTH_METADATA.forEach(m => {
       const existing = manualEntries[m.index];
       if (existing) {
-        initial[m.index] = { ...existing };
+        const tot = Math.max(0, Number(existing.totalStrike) || 0);
+        const dam = Math.min(tot, Math.max(0, Number(existing.strikeWithDamage) || 0));
+        const confNoDmg = existing.confirmedNoDamage !== undefined
+          ? Math.min(Math.max(0, tot - dam), Math.max(0, Number(existing.confirmedNoDamage) || 0))
+          : 0;
+        const dmgUnknown = Math.max(0, tot - dam - confNoDmg);
+        initial[m.index] = {
+          ...existing,
+          totalStrike: tot,
+          strikeWithDamage: dam,
+          confirmedNoDamage: confNoDmg,
+          damageUnknown: dmgUnknown,
+          strikeNoDamage: confNoDmg
+        };
       } else {
         initial[m.index] = {
           monthIndex: m.index,
@@ -94,6 +125,8 @@ export const ManualMonthlyWSRModal: React.FC<ManualMonthlyWSRModalProps> = ({
           year: yNum,
           totalStrike: 0,
           strikeWithDamage: 0,
+          confirmedNoDamage: 0,
+          damageUnknown: 0,
           strikeNoDamage: 0,
           totalOccurrence: 0,
           totalPatroli: 0,
@@ -124,30 +157,45 @@ export const ManualMonthlyWSRModal: React.FC<ManualMonthlyWSRModalProps> = ({
         year: Number(year) || 2026,
         totalStrike: 0,
         strikeWithDamage: 0,
+        confirmedNoDamage: 0,
+        damageUnknown: 0,
         strikeNoDamage: 0
       };
 
       const numVal = typeof val === 'number' ? Math.max(0, val) : Math.max(0, parseInt(val, 10) || 0);
 
-      const updated = { ...current };
+      const updated: ManualMonthlyWSREntry = { ...current };
 
       if (field === 'totalStrike') {
         updated.totalStrike = numVal;
-        // Keep damage <= total
         if (updated.strikeWithDamage > numVal) {
           updated.strikeWithDamage = numVal;
         }
-        updated.strikeNoDamage = Math.max(0, updated.totalStrike - updated.strikeWithDamage);
+        const maxNoDmg = Math.max(0, updated.totalStrike - updated.strikeWithDamage);
+        const curNoDmg = Math.min(maxNoDmg, Math.max(0, Number(updated.confirmedNoDamage) || 0));
+        updated.confirmedNoDamage = curNoDmg;
+        updated.strikeNoDamage = curNoDmg;
+        updated.damageUnknown = Math.max(0, updated.totalStrike - updated.strikeWithDamage - curNoDmg);
       } else if (field === 'strikeWithDamage') {
         updated.strikeWithDamage = numVal;
         if (numVal > updated.totalStrike) {
           updated.totalStrike = numVal;
         }
-        updated.strikeNoDamage = Math.max(0, updated.totalStrike - updated.strikeWithDamage);
+        const maxNoDmg = Math.max(0, updated.totalStrike - updated.strikeWithDamage);
+        const curNoDmg = Math.min(maxNoDmg, Math.max(0, Number(updated.confirmedNoDamage) || 0));
+        updated.confirmedNoDamage = curNoDmg;
+        updated.strikeNoDamage = curNoDmg;
+        updated.damageUnknown = Math.max(0, updated.totalStrike - updated.strikeWithDamage - curNoDmg);
+      } else if (field === 'confirmedNoDamage') {
+        const maxNoDmg = Math.max(0, updated.totalStrike - updated.strikeWithDamage);
+        const curNoDmg = Math.min(maxNoDmg, numVal);
+        updated.confirmedNoDamage = curNoDmg;
+        updated.strikeNoDamage = curNoDmg;
+        updated.damageUnknown = Math.max(0, updated.totalStrike - updated.strikeWithDamage - curNoDmg);
       } else if (field === 'notes') {
         updated.notes = String(val);
       } else {
-        (updated as any)[field] = numVal;
+        (updated as unknown as Record<string, unknown>)[field] = numVal;
       }
 
       return {
@@ -157,14 +205,17 @@ export const ManualMonthlyWSRModal: React.FC<ManualMonthlyWSRModalProps> = ({
     });
   };
 
-  // Quick Action 1: Autofill from current Live Strike Reports
+  // Quick Action 1: Autofill from current Live Strike Reports (never counts Damage Unknown as No Damage)
   const handleAutofillFromLive = () => {
     const counts = new Array(12).fill(0);
     const damageCounts = new Array(12).fill(0);
+    const noDamageCounts = new Array(12).fill(0);
+    const unknownCounts = new Array(12).fill(0);
 
     const targetYearNum = Number(year);
 
     currentLiveStrikes.forEach(s => {
+      if (s.isDraft || s.isTestData) return;
       let mIdx = -1;
       let yMatch = false;
 
@@ -187,8 +238,13 @@ export const ManualMonthlyWSRModal: React.FC<ManualMonthlyWSRModalProps> = ({
 
       if (mIdx >= 0 && mIdx < 12) {
         counts[mIdx]++;
-        if (s.indikasiKerusakan === 'Ada') {
+        const cat = resolveStrikeDamageCategory(s);
+        if (isCategoryConsideredDamaging(cat, damagingCategories)) {
           damageCounts[mIdx]++;
+        } else if (cat === 'No Damage') {
+          noDamageCounts[mIdx]++;
+        } else {
+          unknownCounts[mIdx]++;
         }
       }
     });
@@ -202,15 +258,21 @@ export const ManualMonthlyWSRModal: React.FC<ManualMonthlyWSRModalProps> = ({
           year: targetYearNum,
           totalStrike: 0,
           strikeWithDamage: 0,
+          confirmedNoDamage: 0,
+          damageUnknown: 0,
           strikeNoDamage: 0
         };
         const strikeCount = counts[m.index];
         const damageCount = damageCounts[m.index];
+        const confirmedNoDmg = noDamageCounts[m.index];
+        const unknownCount = Math.max(0, strikeCount - damageCount - confirmedNoDmg);
         next[m.index] = {
           ...curr,
           totalStrike: strikeCount,
           strikeWithDamage: damageCount,
-          strikeNoDamage: Math.max(0, strikeCount - damageCount),
+          confirmedNoDamage: confirmedNoDmg,
+          damageUnknown: unknownCount,
+          strikeNoDamage: confirmedNoDmg,
           notes: curr.notes || (strikeCount > 0 ? `Sinkronisasi dari ${strikeCount} laporan live lapangan` : '')
         };
       });
@@ -232,6 +294,8 @@ export const ManualMonthlyWSRModal: React.FC<ManualMonthlyWSRModalProps> = ({
           year: Number(year),
           totalStrike: 0,
           strikeWithDamage: 0,
+          confirmedNoDamage: 0,
+          damageUnknown: 0,
           strikeNoDamage: 0,
           totalOccurrence: 0,
           totalPatroli: 0,
@@ -243,11 +307,14 @@ export const ManualMonthlyWSRModal: React.FC<ManualMonthlyWSRModalProps> = ({
         const damageVal = isPreBaseline ? 0 : (base?.damage || 0);
         const occVal = isPreBaseline ? 0 : (base?.occurrences || 0);
         const satwaVal = isPreBaseline ? 0 : (base?.birds || 0);
+        const unknownVal = Math.max(0, baselineVal - damageVal);
         next[m.index] = {
           ...curr,
           totalStrike: baselineVal,
           strikeWithDamage: damageVal,
-          strikeNoDamage: Math.max(0, baselineVal - damageVal),
+          confirmedNoDamage: 0,
+          damageUnknown: unknownVal,
+          strikeNoDamage: 0,
           totalOccurrence: occVal,
           totalSatwa: satwaVal,
           notes:
@@ -277,6 +344,8 @@ export const ManualMonthlyWSRModal: React.FC<ManualMonthlyWSRModalProps> = ({
           year: Number(year),
           totalStrike: 0,
           strikeWithDamage: 0,
+          confirmedNoDamage: 0,
+          damageUnknown: 0,
           strikeNoDamage: 0,
           totalOccurrence: 0,
           totalPatroli: 0,
@@ -320,15 +389,19 @@ export const ManualMonthlyWSRModal: React.FC<ManualMonthlyWSRModalProps> = ({
 
       MONTH_METADATA.forEach(m => {
         const item = formData[m.index];
-        const tot = Number(item?.totalStrike) || 0;
-        const dam = Number(item?.strikeWithDamage) || 0;
+        const tot = Math.max(0, Number(item?.totalStrike) || 0);
+        const dam = Math.min(tot, Math.max(0, Number(item?.strikeWithDamage) || 0));
+        const confNoDmg = Math.min(Math.max(0, tot - dam), Math.max(0, Number(item?.confirmedNoDamage) || 0));
+        const dmgUnknown = Math.max(0, tot - dam - confNoDmg);
         cleanedEntries[m.index] = {
           monthIndex: m.index,
           monthName: m.name,
           year: Number(year),
           totalStrike: tot,
-          strikeWithDamage: Math.min(dam, tot),
-          strikeNoDamage: Math.max(0, tot - Math.min(dam, tot)),
+          strikeWithDamage: dam,
+          confirmedNoDamage: confNoDmg,
+          damageUnknown: dmgUnknown,
+          strikeNoDamage: confNoDmg,
           totalOccurrence: Number(item?.totalOccurrence) || 0,
           totalPatroli: Number(item?.totalPatroli) || 0,
           totalSatwa: Number(item?.totalSatwa) || 0,
@@ -358,25 +431,39 @@ export const ManualMonthlyWSRModal: React.FC<ManualMonthlyWSRModalProps> = ({
   const annualStats = useMemo(() => {
     let total = 0;
     let damage = 0;
+    let confirmedNoDmg = 0;
+    let unknownDmg = 0;
     let peakCount = -1;
     let peakName = '-';
 
     MONTH_METADATA.forEach(m => {
       const item = formData[m.index];
       const count = Number(item?.totalStrike) || 0;
-      const dam = Number(item?.strikeWithDamage) || 0;
+      const dam = Math.min(count, Number(item?.strikeWithDamage) || 0);
+      const conf = Math.min(Math.max(0, count - dam), Number(item?.confirmedNoDamage) || 0);
+      const unk = Math.max(0, count - dam - conf);
       total += count;
       damage += dam;
+      confirmedNoDmg += conf;
+      unknownDmg += unk;
       if (count > peakCount) {
         peakCount = count;
         peakName = m.name;
       }
     });
 
-    const damagePercent = total > 0 ? Math.round((damage / total) * 100) : 0;
-    const avgPerMonth = (total / 12).toFixed(1);
+    const confirmedTotal = damage + confirmedNoDmg;
+    const damagePercentText =
+      total === 0
+        ? '—'
+        : confirmedTotal === 0
+        ? 'Belum dapat dihitung'
+        : unknownDmg > 0
+        ? `≥ ${((damage / total) * 100).toFixed(2).replace('.', ',')}%`
+        : `${((damage / total) * 100).toFixed(2).replace('.', ',')}%`;
+    const avgPerMonth = fmtDec(total / 12, 1, 'id');
 
-    return { total, damage, damagePercent, avgPerMonth, peakName, peakCount };
+    return { total, damage, confirmedNoDmg, unknownDmg, confirmedTotal, damagePercentText, avgPerMonth, peakName, peakCount };
   }, [formData]);
 
   return (
@@ -519,20 +606,23 @@ export const ManualMonthlyWSRModal: React.FC<ManualMonthlyWSRModalProps> = ({
         <div className="px-6 py-3 bg-indigo-50/60 border-b border-indigo-100 grid grid-cols-2 sm:grid-cols-4 gap-3 shrink-0">
           <div className="bg-white p-2.5 rounded-xl border border-indigo-100 shadow-2xs">
             <span className="text-[11px] text-slate-500 block">Total WSR ({year}):</span>
-            <span className="text-lg font-bold font-mono text-indigo-900">{annualStats.total}</span>
+            <span className="text-lg font-bold font-mono text-indigo-900">{fmtInt(annualStats.total)}</span>
             <span className="text-[10px] text-slate-400 ml-1">Kejadian</span>
           </div>
 
           <div className="bg-white p-2.5 rounded-xl border border-indigo-100 shadow-2xs">
-            <span className="text-[11px] text-slate-500 block">Dengan Kerusakan (Damage):</span>
-            <span className="text-lg font-bold font-mono text-rose-600">{annualStats.damage}</span>
-            <span className="text-[10px] text-rose-500 ml-1">({annualStats.damagePercent}%)</span>
+            <span className="text-[11px] text-slate-500 block">Damaging Strike &amp; Persentase:</span>
+            <span className="text-lg font-bold font-mono text-rose-600">{fmtInt(annualStats.damage)}</span>
+            <span className="text-[10px] text-rose-600 ml-1 font-semibold">({annualStats.damagePercentText})</span>
+            <span className="text-[10px] text-slate-500 block">
+              terkonfirmasi {fmtInt(annualStats.confirmedTotal)} dari {fmtInt(annualStats.total)} strike
+            </span>
           </div>
 
           <div className="bg-white p-2.5 rounded-xl border border-indigo-100 shadow-2xs">
-            <span className="text-[11px] text-slate-500 block">Rata-rata Per Bulan:</span>
-            <span className="text-lg font-bold font-mono text-slate-800">{annualStats.avgPerMonth}</span>
-            <span className="text-[10px] text-slate-400 ml-1">Strike/bln</span>
+            <span className="text-[11px] text-slate-500 block">No Damage vs Unknown:</span>
+            <span className="text-sm font-bold font-mono text-emerald-700">{fmtInt(annualStats.confirmedNoDmg)} No Damage</span>
+            <span className="text-[11px] font-mono text-slate-600 block">{fmtInt(annualStats.unknownDmg)} Damage Unknown</span>
           </div>
 
           <div className="bg-white p-2.5 rounded-xl border border-indigo-100 shadow-2xs">
@@ -646,12 +736,26 @@ export const ManualMonthlyWSRModal: React.FC<ManualMonthlyWSRModalProps> = ({
                       </div>
                     </div>
 
-                    {/* Breakdown sub-bar: Tanpa Kerusakan & Status */}
-                    <div className="flex items-center justify-between text-[11px] px-2 py-1.5 rounded-lg bg-slate-100 text-slate-600">
-                      <span>Tanpa Kerusakan:</span>
-                      <span className="font-mono font-semibold text-slate-900">
-                        {item.strikeNoDamage} Kasus
-                      </span>
+                    {/* Breakdown sub-bar: Confirmed No Damage & Damage Unknown */}
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between gap-2 text-[11px] px-2 py-1.5 rounded-lg bg-emerald-50/70 border border-emerald-200/70 text-emerald-900">
+                        <label className="font-semibold">No Damage (Terkonfirmasi):</label>
+                        <input
+                          type="number"
+                          min="0"
+                          max={Math.max(0, (item.totalStrike || 0) - (item.strikeWithDamage || 0))}
+                          value={(item.confirmedNoDamage || 0) === 0 ? '' : item.confirmedNoDamage}
+                          onChange={(e) => handleInputChange(m.index, 'confirmedNoDamage', e.target.value)}
+                          placeholder="0"
+                          className="w-20 px-2 py-0.5 text-right text-xs font-bold font-mono bg-white border border-emerald-300 rounded-md focus:border-emerald-500 focus:outline-hidden"
+                        />
+                      </div>
+                      <div className="flex items-center justify-between text-[11px] px-2 py-1 rounded-lg bg-slate-100 text-slate-700">
+                        <span>Damage Unknown (Belum Terverifikasi):</span>
+                        <span className="font-mono font-semibold text-slate-900">
+                          {Math.max(0, (item.totalStrike || 0) - (item.strikeWithDamage || 0) - (item.confirmedNoDamage || 0))} Kasus
+                        </span>
+                      </div>
                     </div>
 
                     {/* Expandable Extra Operational Context */}

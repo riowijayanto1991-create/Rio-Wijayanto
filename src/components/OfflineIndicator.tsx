@@ -34,7 +34,7 @@ export const OfflineIndicator: React.FC = () => {
       <div
         role="status"
         aria-live="polite"
-        className="no-print fixed bottom-4 left-3 right-3 sm:right-auto sm:max-w-md z-50 flex items-center gap-2.5 rounded-xl bg-amber-600/95 backdrop-blur-md px-3.5 py-2.5 text-xs font-medium text-white shadow-xl border border-amber-400/40"
+        className="no-print fixed bottom-20 lg:bottom-4 left-3 right-3 sm:right-auto sm:max-w-md z-50 flex items-center gap-2.5 rounded-xl bg-amber-600/95 backdrop-blur-md px-3.5 py-2.5 text-xs font-medium text-white shadow-xl border border-amber-400/40"
       >
         <WifiOff className="w-4 h-4 text-white shrink-0" />
         <div className="leading-snug">
@@ -54,7 +54,7 @@ export const OfflineIndicator: React.FC = () => {
       <div
         role="status"
         aria-live="polite"
-        className="no-print fixed bottom-4 left-3 right-3 sm:right-auto sm:max-w-md z-50 flex items-center justify-between gap-3 rounded-xl bg-sky-900/95 backdrop-blur-md px-3.5 py-2.5 text-xs font-medium text-white shadow-xl border border-sky-500/40"
+        className="no-print fixed bottom-20 lg:bottom-4 left-3 right-3 sm:right-auto sm:max-w-md z-50 flex items-center justify-between gap-3 rounded-xl bg-sky-900/95 backdrop-blur-md px-3.5 py-2.5 text-xs font-medium text-white shadow-xl border border-sky-500/40"
       >
         <div className="flex items-center gap-2.5">
           <CloudUpload className="w-4 h-4 text-sky-300 shrink-0 animate-bounce" />
@@ -80,7 +80,7 @@ export const OfflineIndicator: React.FC = () => {
       <div
         role="status"
         aria-live="polite"
-        className="no-print fixed bottom-4 left-3 right-3 sm:right-auto sm:max-w-sm z-50 flex items-center gap-2 rounded-xl bg-emerald-700/95 backdrop-blur-md px-3.5 py-2.5 text-xs font-semibold text-white shadow-xl border border-emerald-400/40"
+        className="no-print fixed bottom-20 lg:bottom-4 left-3 right-3 sm:right-auto sm:max-w-sm z-50 flex items-center gap-2 rounded-xl bg-emerald-700/95 backdrop-blur-md px-3.5 py-2.5 text-xs font-semibold text-white shadow-xl border border-emerald-400/40"
       >
         <CheckCircle2 className="w-4 h-4 text-emerald-200 shrink-0" />
         <span>Terkirim — seluruh laporan offline berhasil disinkronkan ke cloud.</span>

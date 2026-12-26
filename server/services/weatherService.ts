@@ -17,8 +17,15 @@ import {
   interpretWmoCode
 } from '../../src/utils/weatherCalculations';
 import { wbwhiWeatherStore } from './wbwhi/weatherStore';
+import {
+  getLastOpenMeteoFreshSyncMs,
+  getOpenMeteoCooldownRemainingSec,
+  markOpenMeteoRateLimited,
+  recordOpenMeteoFreshSync,
+  resetOpenMeteoStateForTests
+} from './openMeteoCooldown';
 
-// In-memory cache, in-flight request deduplication, and upstream 429 cooldown
+// In-memory cache and in-flight request deduplication
 interface CachedEntry {
   data: AirportWeatherResponse;
   timestamp: number;
@@ -26,17 +33,16 @@ interface CachedEntry {
 
 const weatherCache: Record<string, CachedEntry> = {};
 const inflightWeatherRequests = new Map<string, Promise<AirportWeatherResponse>>();
-const upstreamCooldownUntil = new Map<string, number>();
 
 const MIN_FORCE_REFRESH_INTERVAL_MS = 20 * 1000;
-const DEFAULT_429_COOLDOWN_MS = 3 * 60 * 1000;
+const DEFAULT_429_COOLDOWN_SECONDS = 300;
 
 export function resetWeatherServiceCacheForTests(): void {
   for (const k of Object.keys(weatherCache)) {
     delete weatherCache[k];
   }
   inflightWeatherRequests.clear();
-  upstreamCooldownUntil.clear();
+  resetOpenMeteoStateForTests();
 }
 
 function getAirportConfig(airportId: string = 'WIII'): AirportConfig {
@@ -113,7 +119,7 @@ async function fetchOfficialMetar(icao: string): Promise<MetarData | null> {
     const url = `https://aviationweather.gov/api/data/metar?ids=${encodeURIComponent(icao)}&format=json`;
     const res = await fetch(url, {
       signal: controller.signal,
-      headers: { 'User-Agent': 'SoekarnoHattaWHMS/1.0 (Airside Wildlife Safety)' }
+      headers: { 'User-Agent': 'SoekarnoHattaWHMS/1.0 (WHU Wildlife Management)' }
     });
     if (!res.ok) return null;
     const json: any[] = await res.json();
@@ -164,7 +170,9 @@ async function fetchOfficialMetar(icao: string): Promise<MetarData | null> {
  */
 function buildFromPersistedWbwhiStore(
   config: AirportConfig,
-  notice: string
+  notice: string,
+  liveMetarOverride?: MetarData | null,
+  markAsStale: boolean = true
 ): AirportWeatherResponse {
   const latestModel = wbwhiWeatherStore.getLatestObservation('OPEN_METEO');
   const latestMetarObs = wbwhiWeatherStore.getLatestObservation('METAR_WIII');
@@ -173,26 +181,28 @@ function buildFromPersistedWbwhiStore(
     .queryForecasts({ source: 'OPEN_METEO', horizon: 'HOURLY', activeOnly: true })
     .slice(0, 12);
 
-  const metar: MetarData | null = latestMetarObs
-    ? {
-        raw: latestMetarObs.rawReport || `METAR ${config.icao}`,
-        station: latestMetarObs.airportIcao,
-        observationTimeUtc: latestMetarObs.observationTimestampUtc,
-        observationTimeWib: formatAirportTime(latestMetarObs.observationTimestampUtc, config.timezone, { showDate: true }),
-        temp_c: latestMetarObs.temperatureC,
-        dewpoint_c: latestMetarObs.dewPointC,
-        windDir_deg: latestMetarObs.windDirectionDeg,
-        windSpeed_kt: latestMetarObs.windSpeedKt,
-        visibility_m: latestMetarObs.visibilityM,
-        qnh_hpa: latestMetarObs.atmosphericPressureHpa,
-        flightCategory: latestMetarObs.flightCategory,
-        cloudsSummary:
-          latestMetarObs.cloudCeilingFt !== null
-            ? `${latestMetarObs.cloudCoverageOktas ?? ''} oktas (${latestMetarObs.cloudCeilingFt}ft)`
-            : latestMetarObs.weatherPhenomena,
-        sourceName: latestMetarObs.sourceName
-      }
-    : null;
+  const metar: MetarData | null = liveMetarOverride
+    ? liveMetarOverride
+    : latestMetarObs
+      ? {
+          raw: latestMetarObs.rawReport || `METAR ${config.icao}`,
+          station: latestMetarObs.airportIcao,
+          observationTimeUtc: latestMetarObs.observationTimestampUtc,
+          observationTimeWib: formatAirportTime(latestMetarObs.observationTimestampUtc, config.timezone, { showDate: true }),
+          temp_c: latestMetarObs.temperatureC,
+          dewpoint_c: latestMetarObs.dewPointC,
+          windDir_deg: latestMetarObs.windDirectionDeg,
+          windSpeed_kt: latestMetarObs.windSpeedKt,
+          visibility_m: latestMetarObs.visibilityM,
+          qnh_hpa: latestMetarObs.atmosphericPressureHpa,
+          flightCategory: latestMetarObs.flightCategory,
+          cloudsSummary:
+            latestMetarObs.cloudCeilingFt !== null
+              ? `${latestMetarObs.cloudCoverageOktas ?? ''} oktas (${latestMetarObs.cloudCeilingFt}ft)`
+              : latestMetarObs.weatherPhenomena,
+          sourceName: latestMetarObs.sourceName
+        }
+      : null;
 
   if (!primaryObs) {
     const nowDate = new Date();
@@ -225,7 +235,7 @@ function buildFromPersistedWbwhiStore(
         thermalHeightIsEstimated: true,
         thermalHeightFormulaNote: 'Menunggu sinkronisasi sumber meteorologi resmi.'
       },
-      metar: null,
+      metar,
       forecast12h: [],
       meta: {
         fetchedAtUtc: nowUtc,
@@ -235,7 +245,7 @@ function buildFromPersistedWbwhiStore(
         ageMinutes: 999,
         primarySource: config.sources.primary,
         secondarySource: config.sources.secondary,
-        disclaimer: `${config.sources.primaryDisclaimer} (${notice})`
+        disclaimer: notice ? `${config.sources.primaryDisclaimer} (${notice})` : config.sources.primaryDisclaimer
       }
     };
   }
@@ -309,11 +319,11 @@ function buildFromPersistedWbwhiStore(
       fetchedAtUtc: primaryObs.observationTimestampUtc,
       fetchedAtWib: formatAirportTime(obsDate, config.timezone, { showDate: true, showSeconds: true }),
       lastUpdatedFormattedWib: formatAirportTime(obsDate, config.timezone),
-      isStale: true,
+      isStale: markAsStale ? true : staleness.isStale,
       ageMinutes: staleness.ageMinutes,
       primarySource: primaryObs.sourceName,
       secondarySource: config.sources.secondary,
-      disclaimer: `${config.sources.primaryDisclaimer} (${notice})`
+      disclaimer: notice ? `${config.sources.primaryDisclaimer} (${notice})` : config.sources.primaryDisclaimer
     }
   };
 }
@@ -341,15 +351,27 @@ export async function getAirportWeather(
     }
   }
 
-  // Respect active upstream rate-limit cooldown without hammering Open-Meteo
-  const cooldownUntil = upstreamCooldownUntil.get(cacheKey) || 0;
-  if (now < cooldownUntil) {
-    const remainingSec = Math.max(1, Math.ceil((cooldownUntil - now) / 1000));
-    const notice = `Penyedia cuaca sedang membatasi laju permintaan; menampilkan data tersimpan (coba lagi dalam ${remainingSec} dtk)`;
+  // Reuse fresh WBWHI Open-Meteo sync from this process instead of hitting Open-Meteo twice
+  const lastWbwhiSyncMs = getLastOpenMeteoFreshSyncMs();
+  if (!forceRefresh && lastWbwhiSyncMs > 0 && now - lastWbwhiSyncMs < ttlMs) {
+    const latestModel = wbwhiWeatherStore.getLatestObservation('OPEN_METEO');
+    if (latestModel) {
+      const liveMetar = await fetchOfficialMetar(config.icao);
+      const reusedPayload = buildFromPersistedWbwhiStore(config, '', liveMetar, false);
+      weatherCache[cacheKey] = { data: reusedPayload, timestamp: lastWbwhiSyncMs };
+      return reusedPayload;
+    }
+  }
+
+  // Respect shared upstream rate-limit cooldown without hammering Open-Meteo
+  const remainingCooldownSec = getOpenMeteoCooldownRemainingSec(now);
+  if (remainingCooldownSec > 0) {
+    const notice = `Penyedia cuaca sedang membatasi laju permintaan; menampilkan data tersimpan (coba lagi dalam ${remainingCooldownSec} dtk)`;
     if (cached) {
       return withRefreshedStaleness(cached.data, config, notice);
     }
-    return buildFromPersistedWbwhiStore(config, notice);
+    const liveMetar = await fetchOfficialMetar(config.icao);
+    return buildFromPersistedWbwhiStore(config, notice, liveMetar, true);
   }
 
   // Coalesce concurrent upstream fetches for the same airport
@@ -369,28 +391,34 @@ export async function getAirportWeather(
     try {
       const resp = await fetch(openMeteoUrl, {
         signal: controller.signal,
-        headers: { 'User-Agent': 'SoekarnoHattaWHMS/1.0 (Airside Wildlife Safety)' }
+        headers: { 'User-Agent': 'SoekarnoHattaWHMS/1.0 (WHU Wildlife Management)' }
       });
-      if (!resp.ok) {
-        if (resp.status === 429) {
-          const retryHeader = resp.headers.get('retry-after');
-          const retrySec = retryHeader && /^\d+$/.test(retryHeader.trim())
-            ? Math.min(300, Math.max(30, parseInt(retryHeader.trim(), 10)))
-            : DEFAULT_429_COOLDOWN_MS / 1000;
-          upstreamCooldownUntil.set(cacheKey, Date.now() + retrySec * 1000);
+      if (resp.status === 429) {
+        const cooldownSec = markOpenMeteoRateLimited(
+          resp.headers.get('retry-after'),
+          DEFAULT_429_COOLDOWN_SECONDS
+        );
+        console.info(`Open-Meteo rate-limited (HTTP 429); using archived weather for ${cooldownSec}s cooldown.`);
+        const notice = 'Pembatasan permintaan sementara dari penyedia cuaca; data arsip WIII ditampilkan';
+        if (cached) {
+          return withRefreshedStaleness(cached.data, config, notice);
         }
-        throw new Error(`Open-Meteo error status ${resp.status}`);
+        const liveMetar = await fetchOfficialMetar(config.icao);
+        return buildFromPersistedWbwhiStore(config, notice, liveMetar, true);
+      }
+      if (!resp.ok) {
+        throw new Error(`Open-Meteo HTTP ${resp.status}`);
       }
       openMeteoData = await resp.json();
+      recordOpenMeteoFreshSync();
     } catch (err: any) {
-      console.warn('Open-Meteo fetch fallback triggered:', err?.message || err);
-      const notice = String(err?.message || '').includes('429')
-        ? 'Pembatasan permintaan sementara dari penyedia cuaca; data arsip WIII ditampilkan'
-        : 'Gagal menghubungi server cuaca terbaru; data arsip WIII ditampilkan';
+      console.info('Open-Meteo fallback active:', err?.message || 'network unavailable');
+      const notice = 'Gagal menghubungi server cuaca terbaru; data arsip WIII ditampilkan';
       if (cached) {
         return withRefreshedStaleness(cached.data, config, notice);
       }
-      return buildFromPersistedWbwhiStore(config, notice);
+      const liveMetar = await fetchOfficialMetar(config.icao);
+      return buildFromPersistedWbwhiStore(config, notice, liveMetar, true);
     } finally {
       clearTimeout(timeoutId);
     }

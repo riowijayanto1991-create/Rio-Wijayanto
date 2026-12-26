@@ -56,7 +56,7 @@ export interface BirdSpeciesStats {
 
 export const MONTH_NAMES_INFO = [
   { short: 'Jan', full: 'Januari', season: 'migrasi' as const, seasonLabel: 'Musim Migrasi Burung Air (EAAF) & Curah Hujan Tinggi', weather: 'Hujan Monsun Barat' },
-  { short: 'Feb', full: 'Februari', season: 'migrasi' as const, seasonLabel: 'Puncak Musim Migrasi Burung Air Lintas Benua', weather: 'Curah Hujan Tinggi & Genangan Airside' },
+  { short: 'Feb', full: 'Februari', season: 'migrasi' as const, seasonLabel: 'Puncak Musim Migrasi Burung Air Lintas Benua', weather: 'Curah Hujan Tinggi & Genangan Area Patroli' },
   { short: 'Mar', full: 'Maret', season: 'pancaroba' as const, seasonLabel: 'Pancaroba Awal (Transisi Hujan-Kemarau)', weather: 'Pancaroba & Angin Fluktuatif' },
   { short: 'Apr', full: 'April', season: 'pancaroba' as const, seasonLabel: 'Pancaroba (Pergerakan Serangga & Pipit)', weather: 'Lembab & Terik Siang Hari' },
   { short: 'Mei', full: 'Mei', season: 'pancaroba' as const, seasonLabel: 'Pancaroba Akhir Menuju Kemarau', weather: 'Cerah Berawan & Terik' },
@@ -87,39 +87,6 @@ export const BASELINE_2025_DATA = [
   { monthIdx: 11, strikes: 8, damage: 1, occurrences: 17, birds: 2450, movements: 32800, dominant: 'Blekok Sawah' }
 ];
 
-// Baseline data for 2026 (Full Year: Jan - Des 2026)
-// Bulan Jan-Agt 2026 terisi data resmi realisasi AP2 (26 strike, 86 occurrence, 3.978 satwa teramati)
-export const BASELINE_2026_DATA = [
-  { monthIdx: 0, strikes: 0, damage: 0, occurrences: 9,  birds: 385, movements: 31200, dominant: 'Blekok Sawah' },
-  { monthIdx: 1, strikes: 4, damage: 0, occurrences: 15, birds: 311, movements: 30100, dominant: 'Kuntul' },
-  { monthIdx: 2, strikes: 3, damage: 0, occurrences: 11, birds: 317, movements: 32400, dominant: 'Kuntul' },
-  { monthIdx: 3, strikes: 3, damage: 0, occurrences: 14, birds: 583, movements: 33500, dominant: 'Blekok Sawah' },
-  { monthIdx: 4, strikes: 1, damage: 0, occurrences: 17, birds: 625, movements: 34200, dominant: 'Blekok Sawah' },
-  { monthIdx: 5, strikes: 7, damage: 0, occurrences: 9,  birds: 632, movements: 34800, dominant: 'Blekok Sawah' },
-  { monthIdx: 6, strikes: 6, damage: 0, occurrences: 5,  birds: 507, movements: 35600, dominant: 'Blekok Sawah' },
-  { monthIdx: 7, strikes: 2, damage: 0, occurrences: 6,  birds: 618, movements: 35100, dominant: 'Kuntul' },
-  { monthIdx: 8, strikes: 1, damage: 0, occurrences: 5,  birds: 450, movements: 33900, dominant: 'Blekok Sawah' },
-  { monthIdx: 9, strikes: 2, damage: 0, occurrences: 6,  birds: 520, movements: 34500, dominant: 'Kuntul' },
-  { monthIdx: 10, strikes: 2, damage: 0, occurrences: 7, birds: 610, movements: 34200, dominant: 'Kuntul' },
-  { monthIdx: 11, strikes: 2, damage: 0, occurrences: 8, birds: 680, movements: 36200, dominant: 'Blekok Sawah' }
-];
-
-// Baseline data for 2027 (Proyeksi Target ICAO Safety Performance Indicator)
-export const BASELINE_2027_DATA = [
-  { monthIdx: 0, strikes: 3, damage: 0, occurrences: 8,  birds: 1420, movements: 33500, dominant: 'Kuntul Kerbau' },
-  { monthIdx: 1, strikes: 3, damage: 0, occurrences: 7,  birds: 1550, movements: 32100, dominant: 'Blekok Sawah' },
-  { monthIdx: 2, strikes: 2, damage: 0, occurrences: 6,  birds: 1250, movements: 34800, dominant: 'Layang-layang' },
-  { monthIdx: 3, strikes: 1, damage: 0, occurrences: 5,  birds: 1020, movements: 36000, dominant: 'Walet Sapi' },
-  { monthIdx: 4, strikes: 1, damage: 0, occurrences: 4,  birds: 920,  movements: 36800, dominant: 'Pipit Bondol' },
-  { monthIdx: 5, strikes: 1, damage: 0, occurrences: 4,  birds: 780,  movements: 37200, dominant: 'Dara Laut' },
-  { monthIdx: 6, strikes: 1, damage: 0, occurrences: 4,  birds: 810,  movements: 38100, dominant: 'Elang Bondol' },
-  { monthIdx: 7, strikes: 1, damage: 0, occurrences: 5,  birds: 880,  movements: 37600, dominant: 'Tekukur' },
-  { monthIdx: 8, strikes: 2, damage: 0, occurrences: 5,  birds: 1050, movements: 36200, dominant: 'Layang-layang' },
-  { monthIdx: 9, strikes: 3, damage: 0, occurrences: 7,  birds: 1310, movements: 37000, dominant: 'Trinil Pantai' },
-  { monthIdx: 10, strikes: 4, damage: 0, occurrences: 8,  birds: 1620, movements: 36500, dominant: 'Kuntul Kerbau' },
-  { monthIdx: 11, strikes: 4, damage: 1, occurrences: 9,  birds: 1750, movements: 38800, dominant: 'Blekok Sawah' }
-];
-
 // Master list of Bird Species for Population Analysis & Bar Charts
 export const BIRD_SPECIES_MASTER: BirdSpeciesStats[] = [
   {
@@ -129,7 +96,7 @@ export const BIRD_SPECIES_MASTER: BirdSpeciesStats[] = [
     kategoriRisiko: 'TINGGI',
     bobotRataRataGram: 320,
     perilakuFlocking: 'Kawanan Sedang (10-50)',
-    habitatUtama: 'Drainase Terbuka, Parit Airside & Area Kolam Retensi',
+    habitatUtama: 'Drainase Terbuka, Parit Area Patroli & Area Kolam Retensi',
     populasi2025: 1100,
     populasi2026: 920,
     populasi2027: 850,

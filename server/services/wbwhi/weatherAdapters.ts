@@ -19,6 +19,11 @@ import {
   formatAirportTime,
   interpretWmoCode
 } from '../../../src/utils/weatherCalculations';
+import {
+  getOpenMeteoCooldownRemainingSec,
+  markOpenMeteoRateLimited,
+  recordOpenMeteoFreshSync
+} from '../openMeteoCooldown';
 
 const USER_AGENT = 'WHU-Operational-System-WIII/1.0 (PT Angkasa Pura Indonesia; CGK Wildlife Hazard Unit)';
 const WIII_LAT = -6.1256;
@@ -54,6 +59,9 @@ async function fetchJsonWithRetry(url: string, maxRetries: number = 3): Promise<
 
       if (res.status === 429) {
         const retryAfter = res.headers.get('retry-after');
+        if (url.includes('open-meteo.com')) {
+          markOpenMeteoRateLimited(retryAfter);
+        }
         const err: any = new Error(
           `HTTP 429 Too Many Requests${retryAfter ? ` (Retry-After: ${retryAfter}s)` : ''}`
         );
@@ -518,6 +526,11 @@ export async function fetchOpenMeteoWiiiAdapter(): Promise<{
   attempts: number;
   sourceTimestampUtc: string | null;
 }> {
+  const cooldownSec = getOpenMeteoCooldownRemainingSec();
+  if (cooldownSec > 0) {
+    throw new Error(`Open-Meteo cooldown aktif (${cooldownSec} detik); arsip tersimpan tetap digunakan`);
+  }
+
   const url =
     `https://api.open-meteo.com/v1/forecast?latitude=${WIII_LAT}&longitude=${WIII_LON}` +
     `&current=temperature_2m,relative_humidity_2m,dew_point_2m,precipitation,rain,weather_code,cloud_cover,surface_pressure,wind_speed_10m,wind_direction_10m,wind_gusts_10m,visibility` +
@@ -526,6 +539,7 @@ export async function fetchOpenMeteoWiiiAdapter(): Promise<{
     `&forecast_days=7&wind_speed_unit=kn&timezone=UTC`;
 
   const { data, attempts } = await fetchJsonWithRetry(url, 3);
+  recordOpenMeteoFreshSync();
   const retrievedAtUtc = new Date().toISOString();
 
   let currentModelObservation: WeatherObservationRecord | null = null;

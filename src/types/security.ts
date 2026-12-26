@@ -79,6 +79,7 @@ export interface AllowlistUserEntry {
   assignedAirports: string[];
   isActive: boolean;
   isTestAccount: boolean;
+  bahasa?: 'id' | 'en';
   createdAt: string;
   createdBy: string;
   updatedAt: string;

@@ -1,4 +1,5 @@
 // Utility functions for Airport Reference Point (ARP) & Operational Radius Validation
+import { AppLanguage } from '../i18n/types';
 
 export interface AirportReference {
   code: string;
@@ -32,8 +33,8 @@ export const OPERATIONAL_RADIUS_PRESETS: RadiusPreset[] = [
   },
   {
     radiusKm: 5.0,
-    label: '5.0 km - Perimeter Airside & Fasilitas (Kuning)',
-    description: 'Batas pagar perimeter bandara, taxiway, apron, dan fasilitas drainase airside (arsir kuning).',
+    label: '5.0 km - Perimeter & Fasilitas Bandara (Kuning)',
+    description: 'Batas pagar perimeter bandara, taxiway, apron, dan fasilitas drainase area operasi (arsir kuning).',
     badgeColor: 'amber'
   },
   {
@@ -43,6 +44,31 @@ export const OPERATIONAL_RADIUS_PRESETS: RadiusPreset[] = [
     badgeColor: 'orange'
   }
 ];
+
+const OPERATIONAL_RADIUS_PRESETS_EN: RadiusPreset[] = [
+  {
+    radiusKm: 3.0,
+    label: '3.0 km - Critical Hazard & Infield Zone (Red)',
+    description: 'Core runway strip and central infield area with the highest wildlife hazard risk (red hatch).',
+    badgeColor: 'rose'
+  },
+  {
+    radiusKm: 5.0,
+    label: '5.0 km - Operational Perimeter & Facilities (Yellow)',
+    description: 'Airport perimeter fence boundary, taxiways, aprons, and operational drainage facilities (yellow hatch).',
+    badgeColor: 'amber'
+  },
+  {
+    radiusKm: 13.0,
+    label: '13.0 km - ICAO 7 NM Monitoring Zone (Orange)',
+    description: 'Standard ICAO Doc 9137 Part 3 & Doc 9388 radius for evaluating external wildlife attractants and movement (orange hatch).',
+    badgeColor: 'orange'
+  }
+];
+
+export function getOperationalRadiusPresets(lang: AppLanguage = 'id'): RadiusPreset[] {
+  return lang === 'en' ? OPERATIONAL_RADIUS_PRESETS_EN : OPERATIONAL_RADIUS_PRESETS;
+}
 
 export interface CoordinatePreset {
   name: string;
@@ -120,6 +146,57 @@ export const AIRPORT_COORDINATE_PRESETS: CoordinatePreset[] = [
   }
 ];
 
+const COORDINATE_PRESET_EN_LABELS: Record<string, { name: string; grid: string; note: string }> = {
+  ARP: {
+    name: 'Airport Reference Point (ARP WIII)',
+    grid: 'ARP',
+    note: 'Soekarno-Hatta geometric center reference (0.0 km)'
+  },
+  'Grid E7': {
+    name: 'Runway 07R / 25L Infield',
+    grid: 'Grid E7',
+    note: 'Runway 1 grass infield area (± 0.75 km from ARP)'
+  },
+  'Grid C8': {
+    name: 'Runway 07L / 25R (TWY C3)',
+    grid: 'Grid C8',
+    note: 'Runway 2 and Taxiway C3 area (± 0.99 km from ARP)'
+  },
+  'Grid A7': {
+    name: 'Runway 3 North Central',
+    grid: 'Grid A7',
+    note: 'North side Runway 3 strip (± 2.31 km from ARP)'
+  },
+  'Grid D2': {
+    name: 'West Retention Basin (Drainage)',
+    grid: 'Grid D2',
+    note: 'Water retention basin near west perimeter (± 2.00 km from ARP)'
+  },
+  'Grid G12': {
+    name: 'South Threshold 25L (Approach)',
+    grid: 'Grid G12',
+    note: 'South end approach of Runway 25L (± 2.01 km from ARP)'
+  },
+  'Off-Grid Utara': {
+    name: 'Tanjung Pasir Coastal Marsh',
+    grid: 'Off-Grid North',
+    note: 'Northern migratory bird habitat (± 12.5 km from ARP - Outside 8 km)'
+  },
+  'Off-Airport': {
+    name: 'Central Jakarta City (Alert Test)',
+    grid: 'Off-Airport',
+    note: 'Off-airport reference point for testing out-of-bounds alerts (± 19.6 km from ARP)'
+  }
+};
+
+export function getAirportCoordinatePresets(lang: AppLanguage = 'id'): CoordinatePreset[] {
+  if (lang !== 'en') return AIRPORT_COORDINATE_PRESETS;
+  return AIRPORT_COORDINATE_PRESETS.map((p) => {
+    const en = COORDINATE_PRESET_EN_LABELS[p.grid];
+    return en ? { ...p, ...en } : p;
+  });
+}
+
 /**
  * Calculates great-circle distance between two coordinate pairs using Haversine formula
  * @returns distance in kilometers
@@ -170,23 +247,31 @@ export function calculateBearingDegree(
 }
 
 /**
- * Converts degree bearing into Indonesian cardinal direction name
+ * Converts degree bearing into Indonesian or English cardinal direction name
  */
-export function getCardinalDirectionIndonesian(degrees: number): string {
+export function getCardinalDirection(degrees: number, lang: AppLanguage = 'id'): string {
   const directions = [
-    { label: 'Utara', min: 337.5, max: 360 },
-    { label: 'Utara', min: 0, max: 22.5 },
-    { label: 'Timur Laut', min: 22.5, max: 67.5 },
-    { label: 'Timur', min: 67.5, max: 112.5 },
-    { label: 'Tenggara', min: 112.5, max: 157.5 },
-    { label: 'Selatan', min: 157.5, max: 202.5 },
-    { label: 'Barat Daya', min: 202.5, max: 247.5 },
-    { label: 'Barat', min: 247.5, max: 292.5 },
-    { label: 'Barat Laut', min: 292.5, max: 337.5 }
+    { id: 'Utara', en: 'North', min: 337.5, max: 360 },
+    { id: 'Utara', en: 'North', min: 0, max: 22.5 },
+    { id: 'Timur Laut', en: 'Northeast', min: 22.5, max: 67.5 },
+    { id: 'Timur', en: 'East', min: 67.5, max: 112.5 },
+    { id: 'Tenggara', en: 'Southeast', min: 112.5, max: 157.5 },
+    { id: 'Selatan', en: 'South', min: 157.5, max: 202.5 },
+    { id: 'Barat Daya', en: 'Southwest', min: 202.5, max: 247.5 },
+    { id: 'Barat', en: 'West', min: 247.5, max: 292.5 },
+    { id: 'Barat Laut', en: 'Northwest', min: 292.5, max: 337.5 }
   ];
 
   const match = directions.find(d => degrees >= d.min && degrees < d.max);
-  return match ? match.label : 'Utara';
+  if (!match) return lang === 'en' ? 'North' : 'Utara';
+  return lang === 'en' ? match.en : match.id;
+}
+
+/**
+ * Legacy Indonesian alias retained for existing callers
+ */
+export function getCardinalDirectionIndonesian(degrees: number): string {
+  return getCardinalDirection(degrees, 'id');
 }
 
 export interface CoordinateCheckResult {
@@ -212,7 +297,8 @@ export function evaluatePatrolCoordinates(
   latInput: string | number | undefined | null,
   lonInput: string | number | undefined | null,
   maxRadiusKm: number = 8.0,
-  arp: AirportReference = DEFAULT_AIRPORT_ARP
+  arp: AirportReference = DEFAULT_AIRPORT_ARP,
+  lang: AppLanguage = 'id'
 ): CoordinateCheckResult {
   if (latInput === undefined || lonInput === undefined || latInput === '' || lonInput === '') {
     return {
@@ -227,7 +313,10 @@ export function evaluatePatrolCoordinates(
       bearingDegree: 0,
       cardinalDirection: '-',
       statusLevel: 'empty',
-      message: 'Koordinat belum dimasukkan. Masukkan latitude & longitude atau gunakan GPS.',
+      message:
+        lang === 'en'
+          ? 'Coordinates not entered yet. Enter latitude & longitude or acquire GPS.'
+          : 'Koordinat belum dimasukkan. Masukkan latitude & longitude atau gunakan GPS.',
       arpUsed: arp
     };
   }
@@ -248,14 +337,17 @@ export function evaluatePatrolCoordinates(
       bearingDegree: 0,
       cardinalDirection: '-',
       statusLevel: 'invalid_format',
-      message: 'Format koordinat tidak valid. Nilai latitude (-90 s/d 90) dan longitude (-180 s/d 180).',
+      message:
+        lang === 'en'
+          ? 'Invalid coordinate format. Latitude must be (-90 to 90) and longitude (-180 to 180).'
+          : 'Format koordinat tidak valid. Nilai latitude (-90 s/d 90) dan longitude (-180 s/d 180).',
       arpUsed: arp
     };
   }
 
   const distance = calculateHaversineDistanceKm(arp.latitude, arp.longitude, lat, lon);
   const bearing = calculateBearingDegree(arp.latitude, arp.longitude, lat, lon);
-  const direction = getCardinalDirectionIndonesian(bearing);
+  const direction = getCardinalDirection(bearing, lang);
   const isWithin = distance <= maxRadiusKm;
   const excess = isWithin ? 0 : Number((distance - maxRadiusKm).toFixed(2));
   const margin = isWithin ? Number((maxRadiusKm - distance).toFixed(2)) : 0;
@@ -273,8 +365,12 @@ export function evaluatePatrolCoordinates(
     cardinalDirection: direction,
     statusLevel: isWithin ? 'valid_inside' : 'warning_outside',
     message: isWithin
-      ? `Koordinat valid di dalam radius operasional bandara (${distance} km dari ARP).`
-      : `PERINGATAN: Titik koordinat berjarak ${distance} km dari ARP, melampaui batas radius ${maxRadiusKm} km (+${excess} km ke arah ${direction}).`,
+      ? lang === 'en'
+        ? `Coordinates valid within airport operational radius (${distance} km from ARP).`
+        : `Koordinat valid di dalam radius operasional bandara (${distance} km dari ARP).`
+      : lang === 'en'
+        ? `WARNING: Coordinates are ${distance} km from ARP, exceeding the ${maxRadiusKm} km radius limit (+${excess} km ${direction}).`
+        : `PERINGATAN: Titik koordinat berjarak ${distance} km dari ARP, melampaui batas radius ${maxRadiusKm} km (+${excess} km ke arah ${direction}).`,
     arpUsed: arp
   };
 }

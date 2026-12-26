@@ -7,6 +7,8 @@ import {
   getCurrentTimeString,
   calculateDurationInMinutes 
 } from '../utils/dateUtils';
+import { useI18n } from '../i18n/I18nContext';
+import { formatLocaleDate, getTimezoneSuffix } from '../utils/i18nFormat';
 
 interface DateTimeCalendarPickerProps {
   // Date props
@@ -42,6 +44,8 @@ export const DateTimeCalendarPicker: React.FC<DateTimeCalendarPickerProps> = ({
   onDurasiChange,
   accentColor = 'sky'
 }) => {
+  const { lang, t } = useI18n();
+
   // Internal date input state (YYYY-MM-DD)
   const [dateValue, setDateValue] = useState<string>(() => {
     return parseIndonesianDateToYYYYMMDD(hariTanggal);
@@ -71,7 +75,7 @@ export const DateTimeCalendarPicker: React.FC<DateTimeCalendarPickerProps> = ({
     if (parsed && parsed !== dateValue) {
       setDateValue(parsed);
     }
-  }, [hariTanggal]);
+  }, [hariTanggal, dateValue]);
 
   // Sync single timeValue when external waktu changes
   useEffect(() => {
@@ -97,6 +101,7 @@ export const DateTimeCalendarPicker: React.FC<DateTimeCalendarPickerProps> = ({
   const handleDateChange = (newIsoDate: string) => {
     setDateValue(newIsoDate);
     if (newIsoDate) {
+      // Keep canonical Indonesian format in persisted string for roster/history compatibility
       const formatted = formatDateToIndonesian(newIsoDate);
       onHariTanggalChange(formatted);
     } else {
@@ -143,7 +148,7 @@ export const DateTimeCalendarPicker: React.FC<DateTimeCalendarPickerProps> = ({
     } else if (start) {
       rangeText = `${start} WIB`;
     } else if (end) {
-      rangeText = `s/d ${end} WIB`;
+      rangeText = `- ${end} WIB`;
     }
 
     if (onWaktuPatroliChange) {
@@ -177,6 +182,12 @@ export const DateTimeCalendarPicker: React.FC<DateTimeCalendarPickerProps> = ({
     accentColor === 'amber' ? 'hover:bg-amber-100 text-amber-700' :
     accentColor === 'red' ? 'hover:bg-rose-100 text-rose-700' : 'hover:bg-sky-100 text-sky-700';
 
+  const displayDateText = hariTanggal
+    ? formatLocaleDate(dateValue || hariTanggal, lang)
+    : '';
+
+  const tzSuffix = getTimezoneSuffix(lang);
+
   return (
     <div className="space-y-3">
       {/* 1. Pengisian Tanggal dengan Sistem Kalender */}
@@ -184,7 +195,7 @@ export const DateTimeCalendarPicker: React.FC<DateTimeCalendarPickerProps> = ({
         <div className="flex items-center justify-between mb-1">
           <label className="font-semibold text-slate-700 text-xs flex items-center gap-1.5">
             <Calendar className="w-3.5 h-3.5 text-slate-500" />
-            <span>Hari / Tanggal Kegiatan:</span>
+            <span>{t('forms.picker.dayDateLabel')}</span>
             <span className="text-red-500">*</span>
           </label>
           <button
@@ -193,7 +204,7 @@ export const DateTimeCalendarPicker: React.FC<DateTimeCalendarPickerProps> = ({
             className={`text-[11px] font-medium px-2 py-0.5 rounded transition cursor-pointer flex items-center gap-1 ${btnBg}`}
           >
             <RotateCcw className="w-3 h-3" />
-            Set Hari Ini
+            {t('forms.picker.setTodayBtn')}
           </button>
         </div>
 
@@ -205,23 +216,23 @@ export const DateTimeCalendarPicker: React.FC<DateTimeCalendarPickerProps> = ({
               value={dateValue}
               onChange={(e) => handleDateChange(e.target.value)}
               className={`w-full px-3 py-2 text-xs border border-slate-300 rounded bg-white shadow-2xs font-mono font-semibold cursor-pointer ${ringColor}`}
-              title="Klik ikon kalender untuk memilih tanggal"
+              title={t('forms.picker.dateTitle')}
               required
             />
           </div>
 
-          {/* Formatted Indonesian Day & Date display */}
+          {/* Formatted Locale Day & Date display */}
           <div className="sm:col-span-7">
             <div className={`px-3 py-2 text-xs rounded border flex items-center justify-between min-h-[34px] ${badgeBg}`}>
               <div className="truncate">
-                {hariTanggal ? (
-                  <span className="font-bold">{hariTanggal}</span>
+                {displayDateText ? (
+                  <span className="font-bold">{displayDateText}</span>
                 ) : (
-                  <span className="text-slate-400 italic">Pilih tanggal pada sistem kalender di samping...</span>
+                  <span className="text-slate-400 italic">{t('forms.picker.datePlaceholder')}</span>
                 )}
               </div>
               <span className="text-[10px] uppercase font-mono px-1.5 py-0.5 rounded bg-white/70 border border-slate-300/60 shrink-0 ml-1">
-                Kalender ID
+                {t('forms.picker.calendarTag')}
               </span>
             </div>
           </div>
@@ -234,7 +245,7 @@ export const DateTimeCalendarPicker: React.FC<DateTimeCalendarPickerProps> = ({
           <div className="flex items-center justify-between mb-1">
             <label className="font-semibold text-slate-700 text-xs flex items-center gap-1.5">
               <Clock className="w-3.5 h-3.5 text-slate-500" />
-              <span>Waktu Kejadian (Pukul):</span>
+              <span>{t('forms.picker.occurrenceTimeLabel')}</span>
               <span className="text-red-500">*</span>
             </label>
             <button
@@ -243,7 +254,7 @@ export const DateTimeCalendarPicker: React.FC<DateTimeCalendarPickerProps> = ({
               className={`text-[11px] font-medium px-2 py-0.5 rounded transition cursor-pointer flex items-center gap-1 ${btnBg}`}
             >
               <Clock className="w-3 h-3" />
-              Waktu Sekarang
+              {t('forms.picker.nowTimeBtn')}
             </button>
           </div>
 
@@ -254,7 +265,7 @@ export const DateTimeCalendarPicker: React.FC<DateTimeCalendarPickerProps> = ({
                 value={timeValue}
                 onChange={(e) => handleSingleTimeChange(e.target.value)}
                 className={`w-full px-3 py-2 text-xs border border-slate-300 rounded bg-white font-mono font-bold cursor-pointer ${ringColor}`}
-                title="Pilih jam dan menit kejadian"
+                title={t('forms.picker.occurrenceTimeLabel')}
                 required
               />
             </div>
@@ -263,7 +274,7 @@ export const DateTimeCalendarPicker: React.FC<DateTimeCalendarPickerProps> = ({
                 type="text"
                 value={waktu}
                 onChange={(e) => onWaktuChange && onWaktuChange(e.target.value)}
-                placeholder="e.g. 07:45 WIB"
+                placeholder={`e.g. 07:45 ${tzSuffix}`}
                 className={`w-full px-3 py-2 text-xs border border-slate-300 rounded font-semibold bg-white ${ringColor}`}
               />
             </div>
@@ -275,7 +286,7 @@ export const DateTimeCalendarPicker: React.FC<DateTimeCalendarPickerProps> = ({
           <div className="flex items-center justify-between mb-1">
             <label className="font-semibold text-slate-700 text-xs flex items-center gap-1.5">
               <Clock className="w-3.5 h-3.5 text-slate-500" />
-              <span>Waktu Patroli (Jam Mulai s/d Selesai) &amp; Durasi:</span>
+              <span>{t('forms.picker.patrolTimeRangeLabel')}</span>
               <span className="text-red-500">*</span>
             </label>
             <button
@@ -284,14 +295,14 @@ export const DateTimeCalendarPicker: React.FC<DateTimeCalendarPickerProps> = ({
               className={`text-[11px] font-medium px-2 py-0.5 rounded transition cursor-pointer flex items-center gap-1 ${btnBg}`}
             >
               <Clock className="w-3 h-3" />
-              Mulai Sekarang
+              {t('forms.picker.startNowBtn')}
             </button>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
             {/* Start Time */}
             <div className="sm:col-span-3">
-              <label className="block text-[10px] text-slate-500 mb-0.5 font-medium">Jam Mulai:</label>
+              <label className="block text-[10px] text-slate-500 mb-0.5 font-medium">{t('forms.picker.startTimeLabel')}</label>
               <input
                 type="time"
                 value={startTime}
@@ -302,7 +313,7 @@ export const DateTimeCalendarPicker: React.FC<DateTimeCalendarPickerProps> = ({
 
             {/* End Time */}
             <div className="sm:col-span-3">
-              <label className="block text-[10px] text-slate-500 mb-0.5 font-medium">Jam Selesai:</label>
+              <label className="block text-[10px] text-slate-500 mb-0.5 font-medium">{t('forms.picker.endTimeLabel')}</label>
               <input
                 type="time"
                 value={endTime}
@@ -313,24 +324,24 @@ export const DateTimeCalendarPicker: React.FC<DateTimeCalendarPickerProps> = ({
 
             {/* Waktu Patroli string output */}
             <div className="sm:col-span-3">
-              <label className="block text-[10px] text-slate-500 mb-0.5 font-medium">Format Laporan:</label>
+              <label className="block text-[10px] text-slate-500 mb-0.5 font-medium">{t('forms.picker.reportFormatLabel')}</label>
               <input
                 type="text"
                 value={waktuPatroli}
                 onChange={(e) => onWaktuPatroliChange && onWaktuPatroliChange(e.target.value)}
-                placeholder="08:00 - 10:30 WIB"
+                placeholder={`08:00 - 10:30 ${tzSuffix}`}
                 className={`w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded font-semibold bg-white ${ringColor}`}
               />
             </div>
 
             {/* Durasi */}
             <div className="sm:col-span-3">
-              <label className="block text-[10px] text-slate-500 mb-0.5 font-medium">Total Durasi:</label>
+              <label className="block text-[10px] text-slate-500 mb-0.5 font-medium">{t('forms.picker.totalDurationLabel')}</label>
               <input
                 type="text"
                 value={durasi}
                 onChange={(e) => onDurasiChange && onDurasiChange(e.target.value)}
-                placeholder="150 Menit"
+                placeholder={t('forms.picker.durationMinutesValue', { minutes: 150 })}
                 className={`w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded font-bold bg-white text-slate-800 ${ringColor}`}
               />
             </div>

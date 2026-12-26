@@ -102,7 +102,8 @@ assert(formatWindSpeed(10, 'imperial').unit === 'mph', 'Imperial wind unit is mp
 
 // Visibility
 assert(formatVisibility(10, 'aviation').unit === 'km', 'Aviation visibility is in km');
-assert(formatVisibility(3.5, 'aviation').secondary?.includes('3,500 m') || false, 'Visibility < 5km includes meters secondary');
+assert(formatVisibility(3.5, 'aviation', 'en').secondary?.includes('3,500 m') || false, 'Visibility < 5km includes en-US meters secondary');
+assert(formatVisibility(3.5, 'aviation', 'id').secondary?.includes('3.500 m') || false, 'Visibility < 5km includes id-ID meters secondary');
 assert(formatVisibility(10, 'imperial').unit === 'mi', 'Imperial visibility is in miles');
 
 // Pressure

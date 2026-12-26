@@ -25,12 +25,14 @@ export interface ZoneConfigDocument {
 
 export type ZoneStatus = 'belum' | 'nihil' | 'ada_temuan' | 'tidak_diamati';
 
-export type ObservationBehavior = 'terbang' | 'bertengger' | 'mencari makan' | 'berkumpul';
+export type ObservationBehavior = 'terbang' | 'bertengger' | 'mencari makan' | 'berkumpul' | 'pelumpuhan';
 
 export interface PatrolZoneEntry {
   zoneId: number;
   status: ZoneStatus;
+  statusCode?: 'PENDING' | 'NONE' | 'FOUND' | 'NOT_OBSERVED';
   alasan?: string;
+  alasanCode?: string;
   durasiMenit?: number;
   jumlahTitik?: number;
 }
@@ -40,10 +42,12 @@ export interface PatrolZoneFinding {
   zoneId: number;
   subAreaId?: string;
   subAreaNama?: string;
+  sisi?: string;
   speciesId: string;
   speciesNama: string;
   count: number;
   behavior?: ObservationBehavior | '';
+  behaviorCode?: string;
   note?: string;
 }
 
@@ -71,7 +75,7 @@ export interface SpeciesCatalogOption {
   id: string;
   nama: string;
   namaIlmiah: string;
-  namaInggris: string;
+  namaInggris?: string;
   kelompok: string;
   isFrequent: boolean;
 }

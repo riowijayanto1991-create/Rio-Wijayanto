@@ -19,6 +19,7 @@ import {
   fetchTafWiiiAdapter
 } from './weatherAdapters';
 import { wbwhiWeatherStore } from './weatherStore';
+import { recordOpenMeteoFreshSync } from '../openMeteoCooldown';
 
 let activeRefreshPromise: Promise<{
   status: 'SUCCESS' | 'PARTIAL' | 'ERROR';
@@ -50,11 +51,36 @@ export async function triggerWeatherRefresh(
     let successCount = 0;
     const errors: string[] = [];
 
+    const latestOpenMeteo = wbwhiWeatherStore.getLatestObservation('OPEN_METEO');
+    const storedHourlyCount = wbwhiWeatherStore.queryForecasts({
+      source: 'OPEN_METEO',
+      horizon: 'HOURLY',
+      activeOnly: true
+    }).length;
+    const openMeteoAgeMs = latestOpenMeteo?.retrievedAtUtc
+      ? Date.now() - new Date(latestOpenMeteo.retrievedAtUtc).getTime()
+      : Infinity;
+    const skipStartupOpenMeteo =
+      trigger === 'STARTUP' &&
+      storedHourlyCount > 0 &&
+      Number.isFinite(openMeteoAgeMs) &&
+      openMeteoAgeMs >= 0 &&
+      openMeteoAgeMs < 10 * 60 * 1000;
+
     const [metarRes, tafRes, bmkgRes, openMeteoRes] = await Promise.allSettled([
       fetchMetarWiiiAdapter(24),
       fetchTafWiiiAdapter(),
       fetchBmkgForecastAdapter(config.bmkgAdm4Code),
-      fetchOpenMeteoWiiiAdapter()
+      skipStartupOpenMeteo
+        ? Promise.resolve({
+            currentModelObservation: latestOpenMeteo,
+            hourlyForecasts: [],
+            dailyForecasts: [],
+            attempts: 0,
+            sourceTimestampUtc: latestOpenMeteo?.observationTimestampUtc || null,
+            reusedCachedArchive: true
+          })
+        : fetchOpenMeteoWiiiAdapter()
     ]);
 
     // 1. METAR WIII (Primary Actual Airport Observation)
@@ -106,16 +132,24 @@ export async function triggerWeatherRefresh(
 
     // 4. Open-Meteo NWP Model (Supplementary current model + 48h hourly & 7d outlook)
     if (openMeteoRes.status === 'fulfilled') {
-      maxAttempts = Math.max(maxAttempts, openMeteoRes.value.attempts);
-      if (openMeteoRes.value.currentModelObservation) {
-        const { inserted, deduped } = wbwhiWeatherStore.appendObservations([
-          openMeteoRes.value.currentModelObservation
-        ]);
-        totalInserted += inserted;
-        totalDeduped += deduped;
+      const reused = Boolean((openMeteoRes.value as any).reusedCachedArchive);
+      maxAttempts = Math.max(maxAttempts, openMeteoRes.value.attempts || 1);
+      if (reused) {
+        const retrievedMs = openMeteoRes.value.currentModelObservation?.retrievedAtUtc
+          ? new Date(openMeteoRes.value.currentModelObservation.retrievedAtUtc).getTime()
+          : Date.now();
+        recordOpenMeteoFreshSync(Number.isFinite(retrievedMs) ? retrievedMs : Date.now());
+      } else {
+        if (openMeteoRes.value.currentModelObservation) {
+          const { inserted, deduped } = wbwhiWeatherStore.appendObservations([
+            openMeteoRes.value.currentModelObservation
+          ]);
+          totalInserted += inserted;
+          totalDeduped += deduped;
+        }
+        wbwhiWeatherStore.upsertForecasts('OPEN_METEO', 'HOURLY', openMeteoRes.value.hourlyForecasts);
+        wbwhiWeatherStore.upsertForecasts('OPEN_METEO', 'DAILY_7D', openMeteoRes.value.dailyForecasts);
       }
-      wbwhiWeatherStore.upsertForecasts('OPEN_METEO', 'HOURLY', openMeteoRes.value.hourlyForecasts);
-      wbwhiWeatherStore.upsertForecasts('OPEN_METEO', 'DAILY_7D', openMeteoRes.value.dailyForecasts);
       wbwhiWeatherStore.recordSourceResult('OPEN_METEO', {
         success: true,
         sourceTimestampUtc: openMeteoRes.value.sourceTimestampUtc

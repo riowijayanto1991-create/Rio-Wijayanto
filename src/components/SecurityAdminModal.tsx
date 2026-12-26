@@ -141,7 +141,7 @@ export const SecurityAdminModal: React.FC<SecurityAdminModalProps> = ({
         url += `&action=${encodeURIComponent(auditActionFilter.trim())}`;
       }
       const res = await authFetch(url, { skipAuthErrorEvent: true });
-      if (res.ok) {
+      if (res.ok && (res.headers.get('content-type') || '').toLowerCase().includes('application/json')) {
         const data = await res.json();
         setServerLogs(data.logs || []);
       }
@@ -156,7 +156,7 @@ export const SecurityAdminModal: React.FC<SecurityAdminModalProps> = ({
     setVerifyingChain(true);
     try {
       const res = await authFetch('/api/audit-logs/verify-chain', { skipAuthErrorEvent: true });
-      if (res.ok) {
+      if (res.ok && (res.headers.get('content-type') || '').toLowerCase().includes('application/json')) {
         const data: ChainVerificationResult = await res.json();
         setChainResult(data);
       }
@@ -1090,6 +1090,7 @@ export const SecurityAdminModal: React.FC<SecurityAdminModalProps> = ({
                   <option value="DataReviewer">Supervisor / Danpleton (Lihat Unit &amp; Mengesahkan)</option>
                   <option value="AirportAdmin">Administrator (Konfigurasi &amp; Kelola Pengguna)</option>
                   {isSuperAdmin && <option value="SuperAdmin">Administrator Utama (SuperAdmin)</option>}
+                  <option value="Viewer">Viewer (Baca Saja / Auditor)</option>
                 </select>
               </div>
 

@@ -30,6 +30,8 @@ import {
   fetchGeminiQuota,
   GeminiQuotaStatus
 } from '../utils/geminiAiService';
+import { useI18n } from '../i18n/I18nContext';
+import { formatLocaleDateTime, formatLocaleNumber } from '../utils/i18nFormat';
 
 interface GeminiWildlifeAnalyticsModalProps {
   isOpen: boolean;
@@ -51,6 +53,7 @@ export const GeminiWildlifeAnalyticsModal: React.FC<GeminiWildlifeAnalyticsModal
   currentAnalysis,
   onAnalysisUpdated,
 }) => {
+  const { lang, t, translateError } = useI18n();
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [customQuery, setCustomQuery] = useState<string>('');
   const [activeCategoryFilter, setActiveCategoryFilter] = useState<'ALL' | 'HABITAT' | 'TAKTIK_PENGUSIRAN' | 'OPERASIONAL_ATC' | 'MONITORING'>('ALL');
@@ -87,7 +90,9 @@ export const GeminiWildlifeAnalyticsModal: React.FC<GeminiWildlifeAnalyticsModal
     } catch (err: any) {
       console.error('Failed to run Gemini analysis:', err);
       setErrorMessage(
-        err?.message || 'Gagal menjalankan analisis Gemini AI. Pastikan Anda telah login dan terhubung ke internet.'
+        err?.errorCode
+          ? translateError(err.errorCode, err?.message)
+          : err?.message || t('gemini.errorFallback')
       );
     } finally {
       setIsLoading(false);
@@ -106,25 +111,25 @@ export const GeminiWildlifeAnalyticsModal: React.FC<GeminiWildlifeAnalyticsModal
         return {
           bg: 'bg-rose-500/20 text-rose-300 border-rose-500/30',
           dot: 'bg-rose-500',
-          label: 'TINGKAT RISIKO KRITIS',
+          label: t('gemini.riskCritical'),
         };
       case 'TINGGI':
         return {
           bg: 'bg-amber-500/20 text-amber-300 border-amber-500/30',
           dot: 'bg-amber-500',
-          label: 'TINGKAT RISIKO TINGGI',
+          label: t('gemini.riskHigh'),
         };
       case 'SEDANG':
         return {
           bg: 'bg-sky-500/20 text-sky-300 border-sky-500/30',
           dot: 'bg-sky-500',
-          label: 'TINGKAT RISIKO SEDANG',
+          label: t('gemini.riskModerate'),
         };
       default:
         return {
           bg: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30',
           dot: 'bg-emerald-500',
-          label: 'TINGKAT RISIKO RENDAH',
+          label: t('gemini.riskLow'),
         };
     }
   };
@@ -135,10 +140,10 @@ export const GeminiWildlifeAnalyticsModal: React.FC<GeminiWildlifeAnalyticsModal
   }) || [];
 
   const presets = [
-    { label: 'Analisis Komprehensif (ICAO Doc 9137)', query: '' },
-    { label: 'Fokus Titik Rawan Runway & Hotspot', query: 'Fokuskan analisis pada hotspot koridor runway, threshold take-off, dan saluran air.' },
-    { label: 'Pola Temporal Fajar/Senja', query: 'Analisis korelasi jam fajar (05:30-08:00) dan senja terhadap pergerakan kawanan burung.' },
-    { label: 'Manajemen Habitat & Rumput KP 434', query: 'Rumuskan rekomendasi pemotongan rumput dan eliminasi genangan air menurut regulasi KP 434.' },
+    { label: t('gemini.preset1Label'), query: '' },
+    { label: t('gemini.preset2Label'), query: t('gemini.preset2Query') },
+    { label: t('gemini.preset3Label'), query: t('gemini.preset3Query') },
+    { label: t('gemini.preset4Label'), query: t('gemini.preset4Query') },
   ];
 
   return (
@@ -154,14 +159,14 @@ export const GeminiWildlifeAnalyticsModal: React.FC<GeminiWildlifeAnalyticsModal
             <div>
               <div className="flex items-center gap-2">
                 <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 uppercase tracking-wider">
-                  AI GEMINI 3.8 FLASH ANALYTICS
+                  {t('gemini.badge')}
                 </span>
                 <span className="text-[11px] text-slate-400 font-medium">
-                  ICAO Doc 9137 Part 3 &amp; KP 434
+                  {t('gemini.regRef')}
                 </span>
               </div>
               <h2 className="text-lg sm:text-xl font-bold text-white tracking-tight mt-0.5">
-                Analisis Tren &amp; Rekomendasi Mitigasi Wildlife Hazard
+                {t('gemini.title')}
               </h2>
             </div>
           </div>
@@ -170,7 +175,7 @@ export const GeminiWildlifeAnalyticsModal: React.FC<GeminiWildlifeAnalyticsModal
             type="button"
             onClick={onClose}
             className="p-2 rounded-xl text-slate-400 hover:text-white hover:bg-white/10 transition cursor-pointer"
-            aria-label="Tutup"
+            aria-label={t('common.close')}
           >
             <X className="w-5 h-5" />
           </button>
@@ -181,7 +186,7 @@ export const GeminiWildlifeAnalyticsModal: React.FC<GeminiWildlifeAnalyticsModal
           {/* Preset Buttons */}
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-xs font-semibold text-slate-400 flex items-center gap-1">
-              <Flame className="w-3.5 h-3.5 text-amber-400" /> Presets:
+              <Flame className="w-3.5 h-3.5 text-amber-400" /> {t('gemini.presetsLabel')}
             </span>
             {presets.map((p, idx) => (
               <button
@@ -206,7 +211,7 @@ export const GeminiWildlifeAnalyticsModal: React.FC<GeminiWildlifeAnalyticsModal
                 type="text"
                 value={customQuery}
                 onChange={(e) => setCustomQuery(e.target.value)}
-                placeholder="Ajukan pertanyaan khusus ke Gemini (cth: 'Bagaimana tren satwa di Runway 07R saat musim hujan?')..."
+                placeholder={t('gemini.queryPlaceholder')}
                 className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500"
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') handleRunAnalysis();
@@ -222,21 +227,26 @@ export const GeminiWildlifeAnalyticsModal: React.FC<GeminiWildlifeAnalyticsModal
               {isLoading ? (
                 <>
                   <RefreshCw className="w-4 h-4 animate-spin text-white" />
-                  <span>Menganalisis Pola...</span>
+                  <span>{t('gemini.analyzingBtn')}</span>
                 </>
               ) : (
                 <>
                   <Sparkles className="w-4 h-4 text-sky-200" />
-                  <span>Jalankan Analisis Gemini</span>
+                  <span>{t('gemini.runBtn')}</span>
                 </>
               )}
             </button>
           </div>
           {quota && (
             <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
-              <span>Layanan AI terproteksi server-side (tanpa kunci API di browser)</span>
+              <span>{t('gemini.serverProtected')}</span>
               <span className="font-mono text-sky-300">
-                Kuota AI Anda: {quota.remainingHourly}/{quota.hourlyLimit} per jam • {quota.remainingDaily}/{quota.dailyLimit} per hari
+                {t('gemini.quotaText', {
+                  remHr: quota.remainingHourly,
+                  limHr: quota.hourlyLimit,
+                  remDay: quota.remainingDaily,
+                  limDay: quota.dailyLimit
+                })}
               </span>
             </div>
           )}
@@ -248,7 +258,7 @@ export const GeminiWildlifeAnalyticsModal: React.FC<GeminiWildlifeAnalyticsModal
             <div className="p-3.5 rounded-xl bg-rose-950/70 border border-rose-500/40 text-rose-200 text-xs flex items-start gap-2.5">
               <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
               <div className="flex-1">
-                <p className="font-bold text-rose-100">Analisis Gemini AI Tidak Dapat Diproses</p>
+                <p className="font-bold text-rose-100">{t('gemini.errorHeading')}</p>
                 <p className="mt-0.5 text-rose-200/90">{errorMessage}</p>
               </div>
             </div>
@@ -258,9 +268,13 @@ export const GeminiWildlifeAnalyticsModal: React.FC<GeminiWildlifeAnalyticsModal
               <div className="w-14 h-14 rounded-2xl bg-indigo-500/20 border border-indigo-500/40 flex items-center justify-center text-indigo-400 animate-pulse">
                 <Sparkles className="w-8 h-8" />
               </div>
-              <h3 className="text-base font-bold text-white">Memproses Data Historis dengan Gemini 3.8 Flash...</h3>
+              <h3 className="text-base font-bold text-white">{t('gemini.loadingTitle')}</h3>
               <p className="text-xs text-slate-400 max-w-md">
-                Mengevaluasi {patrols.length} laporan patroli, {occurrences.length} occurrence, dan {strikes.length} insiden strike untuk mengidentifikasi pola tersembunyi dan rekomendasi mitigasi ICAO Doc 9137.
+                {t('gemini.loadingDesc', {
+                  patrols: patrols.length,
+                  occurrences: occurrences.length,
+                  strikes: strikes.length
+                })}
               </p>
             </div>
           )}
@@ -271,9 +285,9 @@ export const GeminiWildlifeAnalyticsModal: React.FC<GeminiWildlifeAnalyticsModal
                 <Sparkles className="w-7 h-7" />
               </div>
               <div>
-                <h3 className="text-base font-bold text-white">Belum Ada Analisis Terkini</h3>
+                <h3 className="text-base font-bold text-white">{t('gemini.emptyTitle')}</h3>
                 <p className="text-xs text-slate-400 max-w-md mt-1">
-                  Klik tombol <strong>"Jalankan Analisis Gemini"</strong> di atas untuk memproses data historis laporan bandara dan menghasilkan pola kejadian serta rekomendasi mitigasi otomatis.
+                  {t('gemini.emptyDesc')}
                 </p>
               </div>
               <button
@@ -282,7 +296,7 @@ export const GeminiWildlifeAnalyticsModal: React.FC<GeminiWildlifeAnalyticsModal
                 className="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-xs transition flex items-center gap-2 cursor-pointer shadow"
               >
                 <Sparkles className="w-4 h-4" />
-                <span>Mulai Analisis Sekarang</span>
+                <span>{t('gemini.startNowBtn')}</span>
               </button>
             </div>
           )}
@@ -301,13 +315,13 @@ export const GeminiWildlifeAnalyticsModal: React.FC<GeminiWildlifeAnalyticsModal
                           <span>{badge.label}</span>
                         </div>
                         <span className="text-xs text-slate-400">
-                          Skor Indeks Risiko: <strong className="text-white font-mono text-sm">{currentAnalysis.riskScore}</strong> / 100
+                          {t('gemini.riskScoreLabel')} <strong className="text-white font-mono text-sm">{currentAnalysis.riskScore}</strong> / 100
                         </span>
                       </div>
 
                       <div className="flex items-center gap-2 text-xs text-slate-400">
                         <Clock className="w-3.5 h-3.5" />
-                        <span>Dibuat: {new Date(currentAnalysis.generatedAt).toLocaleString('id-ID')}</span>
+                        <span>{t('gemini.generatedAt', { time: formatLocaleDateTime(currentAnalysis.generatedAt, lang) })}</span>
                         <span className="px-2 py-0.5 rounded bg-slate-700 text-slate-300 text-[10px] font-mono">
                           {currentAnalysis.modelUsed}
                         </span>
@@ -318,7 +332,7 @@ export const GeminiWildlifeAnalyticsModal: React.FC<GeminiWildlifeAnalyticsModal
                     <div>
                       <h4 className="text-xs font-bold uppercase tracking-wider text-indigo-300 mb-1.5 flex items-center gap-1.5">
                         <ShieldCheck className="w-4 h-4 text-indigo-400" />
-                        Ringkasan Eksekutif Keselamatan Sisi Udara
+                        {t('gemini.execSummaryTitle')}
                       </h4>
                       <p className="text-xs sm:text-sm text-slate-200 leading-relaxed bg-slate-950/60 p-3.5 rounded-xl border border-slate-800">
                         {currentAnalysis.executiveSummary}
@@ -328,20 +342,28 @@ export const GeminiWildlifeAnalyticsModal: React.FC<GeminiWildlifeAnalyticsModal
                     {/* Analyzed Scope Quick Stats */}
                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-1">
                       <div className="bg-slate-900/80 p-2.5 rounded-xl border border-slate-800">
-                        <span className="text-[10px] text-slate-400 uppercase font-semibold">Patroli Dievaluasi</span>
-                        <div className="text-sm font-bold text-white mt-0.5">{currentAnalysis.dataAnalyzed.totalPatrols} Laporan</div>
+                        <span className="text-[10px] text-slate-400 uppercase font-semibold">{t('gemini.scopePatrols')}</span>
+                        <div className="text-sm font-bold text-white mt-0.5">
+                          {t('gemini.scopePatrolsVal', { count: formatLocaleNumber(currentAnalysis.dataAnalyzed.totalPatrols, lang) })}
+                        </div>
                       </div>
                       <div className="bg-slate-900/80 p-2.5 rounded-xl border border-slate-800">
-                        <span className="text-[10px] text-slate-400 uppercase font-semibold">Laporan Occurrence</span>
-                        <div className="text-sm font-bold text-amber-400 mt-0.5">{currentAnalysis.dataAnalyzed.totalOccurrences} Kejadian</div>
+                        <span className="text-[10px] text-slate-400 uppercase font-semibold">{t('gemini.scopeOcc')}</span>
+                        <div className="text-sm font-bold text-amber-400 mt-0.5">
+                          {t('gemini.scopeOccVal', { count: formatLocaleNumber(currentAnalysis.dataAnalyzed.totalOccurrences, lang) })}
+                        </div>
                       </div>
                       <div className="bg-slate-900/80 p-2.5 rounded-xl border border-slate-800">
-                        <span className="text-[10px] text-slate-400 uppercase font-semibold">Wildlife Strike</span>
-                        <div className="text-sm font-bold text-rose-400 mt-0.5">{currentAnalysis.dataAnalyzed.totalStrikes} Insiden</div>
+                        <span className="text-[10px] text-slate-400 uppercase font-semibold">{t('gemini.scopeStrike')}</span>
+                        <div className="text-sm font-bold text-rose-400 mt-0.5">
+                          {t('gemini.scopeStrikeVal', { count: formatLocaleNumber(currentAnalysis.dataAnalyzed.totalStrikes, lang) })}
+                        </div>
                       </div>
                       <div className="bg-slate-900/80 p-2.5 rounded-xl border border-slate-800">
-                        <span className="text-[10px] text-slate-400 uppercase font-semibold">Populasi Teramati</span>
-                        <div className="text-sm font-bold text-sky-400 mt-0.5">{currentAnalysis.dataAnalyzed.totalWildlifeObserved} Ekor</div>
+                        <span className="text-[10px] text-slate-400 uppercase font-semibold">{t('gemini.scopePop')}</span>
+                        <div className="text-sm font-bold text-sky-400 mt-0.5">
+                          {t('gemini.scopePopVal', { count: formatLocaleNumber(currentAnalysis.dataAnalyzed.totalWildlifeObserved, lang) })}
+                        </div>
                       </div>
                     </div>
                   </div>
@@ -353,10 +375,10 @@ export const GeminiWildlifeAnalyticsModal: React.FC<GeminiWildlifeAnalyticsModal
                 <div className="flex items-center justify-between">
                   <h3 className="font-bold text-sm text-white flex items-center gap-2">
                     <Layers className="w-4 h-4 text-sky-400" />
-                    <span>Pola Bahaya &amp; Karakteristik Terdeteksi (Pattern Recognition)</span>
+                    <span>{t('gemini.patternsTitle')}</span>
                   </h3>
                   <span className="text-xs text-slate-400">
-                    {currentAnalysis.identifiedPatterns.length} Pola Teridentifikasi
+                    {t('gemini.patternsCount', { count: currentAnalysis.identifiedPatterns.length })}
                   </span>
                 </div>
 
@@ -393,7 +415,7 @@ export const GeminiWildlifeAnalyticsModal: React.FC<GeminiWildlifeAnalyticsModal
 
                         <div className="pt-2 border-t border-white/10 space-y-1 text-[10px]">
                           <div className="text-slate-400">
-                            <strong>Bukti Data:</strong> {pat.evidenceData}
+                            <strong>{t('gemini.evidenceLabel')}</strong> {pat.evidenceData}
                           </div>
                           <div className="text-sky-300 font-semibold flex items-center gap-1">
                             <MapPin className="w-3 h-3" />
@@ -411,7 +433,7 @@ export const GeminiWildlifeAnalyticsModal: React.FC<GeminiWildlifeAnalyticsModal
                 <div className="bg-slate-800/70 border border-slate-700/80 rounded-2xl p-4 space-y-3">
                   <h3 className="font-bold text-xs uppercase tracking-wider text-amber-300 flex items-center gap-1.5">
                     <AlertTriangle className="w-4 h-4 text-amber-400" />
-                    Titik Rawan Hotspot &amp; Rekomendasi Frekuensi Patroli
+                    {t('gemini.hotspotTitle')}
                   </h3>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     {currentAnalysis.hotspotAlerts.map((spot, idx) => (
@@ -426,13 +448,13 @@ export const GeminiWildlifeAnalyticsModal: React.FC<GeminiWildlifeAnalyticsModal
                           </span>
                         </div>
                         <p className="text-slate-300 text-[11px]">
-                          <strong>Faktor Risiko:</strong> {spot.riskFactor}
+                          <strong>{t('gemini.riskFactorLabel')}</strong> {spot.riskFactor}
                         </p>
                         <p className="text-slate-300 text-[11px]">
-                          <strong>Spesies Dominan:</strong> {spot.dominantSpecies}
+                          <strong>{t('gemini.dominantSpeciesLabel')}</strong> {spot.dominantSpecies}
                         </p>
                         <p className="text-emerald-400 font-medium text-[11px] pt-1">
-                          ↳ Rekomendasi Patroli: {spot.recommendedPatrolFrequency}
+                          {t('gemini.patrolRecLabel', { rec: spot.recommendedPatrolFrequency })}
                         </p>
                       </div>
                     ))}
@@ -446,10 +468,10 @@ export const GeminiWildlifeAnalyticsModal: React.FC<GeminiWildlifeAnalyticsModal
                   <div>
                     <h3 className="font-bold text-sm text-white flex items-center gap-2">
                       <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-                      <span>Matriks Rekomendasi Mitigasi Otomatis (Action Plan)</span>
+                      <span>{t('gemini.actionPlanTitle')}</span>
                     </h3>
                     <p className="text-xs text-slate-400">
-                      Rekomendasi tindakan mitigasi teknis dan operasional yang dihasilkan otomatis sesuai regulasi ICAO.
+                      {t('gemini.actionPlanSub')}
                     </p>
                   </div>
 
@@ -466,7 +488,7 @@ export const GeminiWildlifeAnalyticsModal: React.FC<GeminiWildlifeAnalyticsModal
                             : 'text-slate-400 hover:text-white'
                         }`}
                       >
-                        {cat === 'ALL' ? 'Semua' : cat.replace('_', ' ')}
+                        {cat === 'ALL' ? t('gemini.filterAll') : cat.replace('_', ' ')}
                       </button>
                     ))}
                   </div>
@@ -505,14 +527,14 @@ export const GeminiWildlifeAnalyticsModal: React.FC<GeminiWildlifeAnalyticsModal
                           </div>
 
                           <div className="text-xs text-slate-400 self-end sm:self-center">
-                            Penanggung Jawab: <strong className="text-slate-200">{mit.responsibleUnit}</strong>
+                            {t('gemini.picLabel')} <strong className="text-slate-200">{mit.responsibleUnit}</strong>
                           </div>
                         </div>
 
                         {/* Action Steps List */}
                         <div className="space-y-1.5">
                           <span className="text-[11px] font-semibold text-slate-300 uppercase tracking-wider">
-                            Langkah Tindakan Konkret:
+                            {t('gemini.actionStepsLabel')}
                           </span>
                           <ul className="space-y-1 text-xs text-slate-200 pl-1">
                             {mit.actionSteps.map((step, sIdx) => (
@@ -527,7 +549,7 @@ export const GeminiWildlifeAnalyticsModal: React.FC<GeminiWildlifeAnalyticsModal
                         {/* Expected Impact */}
                         <div className="bg-slate-950/60 p-2.5 rounded-lg border border-slate-800/80 text-[11px] text-emerald-300 flex items-center gap-2">
                           <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-                          <span><strong>Ekspektasi Dampak:</strong> {mit.expectedImpact}</span>
+                          <span><strong>{t('gemini.expectedImpactLabel')}</strong> {mit.expectedImpact}</span>
                         </div>
                       </div>
                     );
@@ -542,29 +564,31 @@ export const GeminiWildlifeAnalyticsModal: React.FC<GeminiWildlifeAnalyticsModal
                     <div className="flex items-center gap-2">
                       <Radio className="w-4 h-4 text-indigo-400 animate-pulse" />
                       <h4 className="font-bold text-xs uppercase tracking-wider text-indigo-200">
-                        Draf Rekomendasi NOTAM Wildlife Hazard (Aeronautical Information Service)
+                        {t('gemini.notamTitle')}
                       </h4>
                     </div>
                     <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
                       currentAnalysis.notamAdvisory.recommended ? 'bg-amber-500/20 text-amber-300 border border-amber-500/30' : 'bg-slate-800 text-slate-400'
                     }`}>
-                      {currentAnalysis.notamAdvisory.recommended ? 'DIREKOMENDASIKAN TERBIT' : 'OPSIONAL'}
+                      {currentAnalysis.notamAdvisory.recommended ? t('gemini.notamRecommended') : t('gemini.notamOptional')}
                     </span>
                   </div>
 
                   <div className="bg-slate-950 p-3 rounded-xl border border-slate-800 font-mono text-xs text-amber-300 select-all">
-                    {currentAnalysis.notamAdvisory.proposedText || 'Tidak ada draft NOTAM spesifik yang diusulkan.'}
+                    {currentAnalysis.notamAdvisory.proposedText || t('gemini.notamEmpty')}
                   </div>
 
                   <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 text-xs text-slate-400">
-                    <span>Target Runway: <strong className="text-white">{currentAnalysis.notamAdvisory.targetRunway}</strong> | Masa Berlaku: {currentAnalysis.notamAdvisory.validitySuggestion}</span>
+                    <span>
+                      {t('gemini.notamTarget')} <strong className="text-white">{currentAnalysis.notamAdvisory.targetRunway}</strong> | {t('gemini.notamValidity')} {currentAnalysis.notamAdvisory.validitySuggestion}
+                    </span>
                     <button
                       type="button"
                       onClick={() => handleCopyText(currentAnalysis.notamAdvisory.proposedText, 'notam')}
                       className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-xs transition flex items-center gap-1.5 cursor-pointer"
                     >
                       {copiedKey === 'notam' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                      <span>{copiedKey === 'notam' ? 'Tersalin' : 'Salin Teks NOTAM'}</span>
+                      <span>{copiedKey === 'notam' ? t('gemini.copiedBtn') : t('gemini.copyNotamBtn')}</span>
                     </button>
                   </div>
                 </div>
@@ -575,7 +599,7 @@ export const GeminiWildlifeAnalyticsModal: React.FC<GeminiWildlifeAnalyticsModal
                 <div className="bg-slate-800/60 p-4 rounded-xl border border-slate-700/80 space-y-1.5">
                   <h4 className="text-xs font-bold uppercase tracking-wider text-sky-400 flex items-center gap-1.5">
                     <Calendar className="w-4 h-4 text-sky-400" />
-                    Proyeksi Tren &amp; Prakiraan Dinamika Satwa 30 Hari Ke Depan
+                    {t('gemini.projectedTitle')}
                   </h4>
                   <p className="text-xs text-slate-300 leading-relaxed">
                     {currentAnalysis.projectedTrendNext30Days}
@@ -589,7 +613,7 @@ export const GeminiWildlifeAnalyticsModal: React.FC<GeminiWildlifeAnalyticsModal
         {/* Footer */}
         <div className="p-4 bg-slate-900 border-t border-slate-800 shrink-0 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs">
           <div className="text-slate-400 text-center sm:text-left">
-            <span>Sistem Pelaporan WHMS • Terintegrasi Server-Side Gemini 3.8 Flash SDK</span>
+            <span>{t('gemini.footerLeft')}</span>
           </div>
 
           <div className="flex items-center gap-2 w-full sm:w-auto">
@@ -597,11 +621,11 @@ export const GeminiWildlifeAnalyticsModal: React.FC<GeminiWildlifeAnalyticsModal
               <button
                 type="button"
                 onClick={() => {
-                  const summaryText = `*LAPORAN ANALISIS TREN WILDLIFE HAZARD (GEMINI AI)*\n` +
-                    `Status Risiko: ${currentAnalysis.overallRiskLevel} (Skor: ${currentAnalysis.riskScore}/100)\n` +
-                    `Waktu Analisis: ${new Date(currentAnalysis.generatedAt).toLocaleString('id-ID')}\n\n` +
-                    `*Ringkasan:* ${currentAnalysis.executiveSummary}\n\n` +
-                    `*Rekomendasi Utama:*\n` +
+                  const summaryText = `${t('gemini.briefingHeader')}\n` +
+                    `${t('gemini.briefingStatus', { level: currentAnalysis.overallRiskLevel, score: currentAnalysis.riskScore })}\n` +
+                    `${t('gemini.briefingTime', { time: formatLocaleDateTime(currentAnalysis.generatedAt, lang) })}\n\n` +
+                    `${t('gemini.briefingSummary', { summary: currentAnalysis.executiveSummary })}\n\n` +
+                    `${t('gemini.briefingRecs')}\n` +
                     currentAnalysis.mitigationRecommendations.slice(0, 3).map((m, i) => `${i + 1}. [${m.category}] ${m.title} (${m.urgency})`).join('\n') +
                     `\n\n_Generated by WHMS PT Angkasa Pura Indonesia_`;
                   handleCopyText(summaryText, 'all');
@@ -609,7 +633,7 @@ export const GeminiWildlifeAnalyticsModal: React.FC<GeminiWildlifeAnalyticsModal
                 className="flex-1 sm:flex-initial px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 font-semibold transition flex items-center justify-center gap-1.5 cursor-pointer"
               >
                 {copiedKey === 'all' ? <Check className="w-4 h-4 text-emerald-400" /> : <Copy className="w-4 h-4" />}
-                <span>{copiedKey === 'all' ? 'Tersalin' : 'Salin Ringkasan Briefing'}</span>
+                <span>{copiedKey === 'all' ? t('gemini.copiedBtn') : t('gemini.copyBriefingBtn')}</span>
               </button>
             )}
 
@@ -618,7 +642,7 @@ export const GeminiWildlifeAnalyticsModal: React.FC<GeminiWildlifeAnalyticsModal
               onClick={onClose}
               className="flex-1 sm:flex-initial px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-semibold transition cursor-pointer"
             >
-              Tutup
+              {t('common.close')}
             </button>
           </div>
         </div>

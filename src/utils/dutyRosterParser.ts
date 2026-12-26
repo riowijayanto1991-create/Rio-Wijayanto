@@ -687,7 +687,7 @@ export async function parseDutyRosterWithAi(params: {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ text, filename })
     });
-    if (res.ok) {
+    if (res.ok && (res.headers.get('content-type') || '').toLowerCase().includes('application/json')) {
       const data = await res.json();
       if (data && data.personnelList && data.personnelList.length > 0) {
         return data as ParsedRosterScheduleResult;

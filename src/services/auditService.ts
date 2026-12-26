@@ -45,7 +45,10 @@ export async function recordAuditEvent(input: AuditEventInput): Promise<void> {
   };
 
   try {
-    await setDoc(doc(db, 'audit_logs', id), firestorePayload);
+    await Promise.race([
+      setDoc(doc(db, 'audit_logs', id), firestorePayload),
+      new Promise<void>((resolve) => setTimeout(resolve, 6000))
+    ]);
   } catch {
     // Do not block primary operation if offline or quota-limited
   }
@@ -53,20 +56,27 @@ export async function recordAuditEvent(input: AuditEventInput): Promise<void> {
   // Also mirror into backend tamper-evident SHA-256 ledger when authenticated & online
   if (typeof navigator === 'undefined' || navigator.onLine) {
     try {
-      await authFetch('/api/auth/audit/event', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        skipAuthErrorEvent: true,
-        airportId: input.airportId || 'WIII',
-        body: JSON.stringify({
-          action: input.action,
-          entityType: input.entityType,
-          entityId: input.entityId,
-          details: input.details || '',
-          result: input.result || 'SUCCESS',
-          airportId: input.airportId || 'WIII'
-        })
-      });
+      const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const timer = controller ? setTimeout(() => controller.abort(), 6000) : undefined;
+      try {
+        await authFetch('/api/auth/audit/event', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          skipAuthErrorEvent: true,
+          airportId: input.airportId || 'WIII',
+          signal: controller?.signal,
+          body: JSON.stringify({
+            action: input.action,
+            entityType: input.entityType,
+            entityId: input.entityId,
+            details: input.details || '',
+            result: input.result || 'SUCCESS',
+            airportId: input.airportId || 'WIII'
+          })
+        });
+      } finally {
+        if (timer !== undefined) clearTimeout(timer);
+      }
     } catch {
       // Ignore offline/network audit mirror failures
     }

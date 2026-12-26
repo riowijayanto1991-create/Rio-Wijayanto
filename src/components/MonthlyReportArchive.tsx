@@ -37,6 +37,7 @@ import { getNormalizedMonthIndex } from '../utils/dateUtils';
 import { toNumber } from '../utils/monthlyExcelParser';
 import { exportArchiveStatsCorporatePDF } from '../utils/corporatePdfReport';
 import { useAuth } from '../context/AuthContext';
+import { useI18n } from '../i18n/I18nContext';
 
 interface MonthlyReportArchiveProps {
   documents: MonthlyReportDocument[];
@@ -52,6 +53,7 @@ export const MonthlyReportArchive: React.FC<MonthlyReportArchiveProps> = ({
   onOpenMonthlyDraft
 }) => {
   const { isAdmin, isSupervisor } = useAuth();
+  const { lang } = useI18n();
   const canUploadArchive = isAdmin || isSupervisor;
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [formatFilter, setFormatFilter] = useState<'all' | 'pdf' | 'word' | 'excel'>('all');
@@ -370,7 +372,8 @@ export const MonthlyReportArchive: React.FC<MonthlyReportArchiveProps> = ({
                 exportArchiveStatsCorporatePDF({
                   yearFilter,
                   buckets: monthlyChartData,
-                  documents: sorted
+                  documents: sorted,
+                  lang
                 })
               }
               className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-900 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"

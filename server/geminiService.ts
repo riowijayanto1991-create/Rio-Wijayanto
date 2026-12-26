@@ -448,7 +448,7 @@ function generateHeuristicAnalysis(ctx: {
           'Hindari pemotongan rumput pada pagi hari jam sibuk penerbangan karena potongan rumput mengekspos serangga.',
           'Pembersihan segera bangkai serangga dan residu rumput basah setelah pemotongan.'
         ],
-        responsibleUnit: 'Airside Civil Maintenance & WHU Unit',
+        responsibleUnit: 'Fasilitas & Civil Maintenance & WHU Unit',
         regulatoryRef: 'KP 434 Dirjen Hubud & ICAO Doc 9137 Part 3 Bab 4',
         expectedImpact: 'Mengurangi daya tarik serangga dan pakan satwa hingga 60%'
       },
@@ -487,7 +487,7 @@ function generateHeuristicAnalysis(ctx: {
       validitySuggestion: 'Berlaku 7 hari atau dievaluasi ulang setelah inspeksi habitat',
       targetRunway: 'RWY 07R/25L & RWY 07L/25R'
     },
-    projectedTrendNext30Days: `Dalam 30 hari ke depan, diperkirakan risiko insiden tetap berada di level ${overallRiskLevel}. Musim penghujan yang terus berlangsung meningkatkan populasi larva dan serangga di permukaan tanah infield, sehingga burung pemangsa serangga akan terus mencoba masuk ke airside. Penerapan disiplin pemotongan rumput dan siaga unit patroli bergerak sangat menentukan penekanan angka strike hingga target zero-accident.`,
+    projectedTrendNext30Days: `Dalam 30 hari ke depan, diperkirakan risiko insiden tetap berada di level ${overallRiskLevel}. Musim penghujan yang terus berlangsung meningkatkan populasi larva dan serangga di permukaan tanah infield, sehingga burung pemangsa serangga akan terus mencoba masuk ke area pergerakan pesawat. Penerapan disiplin pemotongan rumput dan siaga unit patroli bergerak sangat menentukan penekanan angka strike hingga target zero-accident.`,
     isHeuristicFallback: true
   };
 }
@@ -540,7 +540,7 @@ export async function parseMonthlyPdfWithGemini(params: {
   }
 
   try {
-    const prompt = `Anda adalah sistem AI Wildlife Hazard Management (WHMS) Bandara PT Angkasa Pura Indonesia (SOP ICAO Doc 9137 Part 3 & KP 326).
+    const prompt = `Anda adalah sistem AI Wildlife Hazard Management (WHMS) Bandara PT Angkasa Pura Indonesia (SOP ICAO Doc 9137 Part 3).
 Tugas Anda adalah membaca dan mengekstraksi seluruh data dari dokumen laporan bulanan/semesteran WHMS berikut:
 
 Nama File: ${filename}
@@ -552,7 +552,7 @@ Petunjuk Ekstraksi:
 2. Tentukan bulan dan tahun utama/terbaru (misal untuk Jan-Agt 2026, bulan utama adalah "Agustus", tahun 2026).
 3. Ekstraksi metrik kumulatif keseluruhan dokumen:
    - Total Strike (insiden tabrakan)
-   - Total Occurrence (laporan keberadaan satwa di airside)
+   - Total Occurrence (laporan keberadaan satwa di area patroli WHU)
    - Total Satwa / Burung Teramati
    - Spesies dominan (misal "Blekok Sawah & Burung Kuntul")
 4. Ekstraksi rincian tabel per bulan (monthlyBreakdown) untuk SETIAP bulan yang tercantum dalam dokumen:
